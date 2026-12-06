@@ -1846,11 +1846,12 @@
       };
     };
 
-    canvas.onmousedown = (e) => {
+    canvas.onpointerdown = (e) => {
       if (regions.length === 0) return;
       const p = getNorm(e);
       const W = canvas.width;
       const H = canvas.height;
+      const hitPx = e.pointerType === "touch" ? 26 : 16;
 
       // Check selected region handle first
       const sel = regions[state.selectedRegionIdx];
@@ -1858,19 +1859,21 @@
         if (sel.shape === 0) {
           const hx = sel.rect.x + sel.rect.w;
           const hy = sel.rect.y + sel.rect.h;
-          if (Math.hypot((p.x - hx) * W, (p.y - hy) * H) <= 14) {
+          if (Math.hypot((p.x - hx) * W, (p.y - hy) * H) <= hitPx) {
             dragMode = "resize";
             startNorm = p;
             startSnap = JSON.parse(JSON.stringify(sel));
+            canvas.setPointerCapture(e.pointerId);
             return;
           }
         } else {
           const hx = sel.circle_center.x + sel.circle_radius;
           const hy = sel.circle_center.y;
-          if (Math.hypot((p.x - hx) * W, (p.y - hy) * H) <= 14) {
+          if (Math.hypot((p.x - hx) * W, (p.y - hy) * H) <= hitPx) {
             dragMode = "resize";
             startNorm = p;
             startSnap = JSON.parse(JSON.stringify(sel));
+            canvas.setPointerCapture(e.pointerId);
             return;
           }
         }
@@ -1894,12 +1897,13 @@
           dragMode = "move";
           startNorm = p;
           startSnap = JSON.parse(JSON.stringify(r));
+          canvas.setPointerCapture(e.pointerId);
           return;
         }
       }
     };
 
-    window.onmousemove = (e) => {
+    canvas.onpointermove = (e) => {
       if (!dragMode || !startSnap) return;
       const reg = regions[state.selectedRegionIdx];
       if (!reg) return;
@@ -1930,7 +1934,7 @@
       drawRegionCanvas(canvas, clue, regions);
     };
 
-    window.onmouseup = () => {
+    canvas.onpointerup = canvas.onpointercancel = () => {
       if (dragMode) {
         dragMode = null;
         startSnap = null;

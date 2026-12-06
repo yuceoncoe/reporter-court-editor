@@ -1035,3 +1035,186 @@ kbd {
     grid-template-columns: 1fr;
   }
 }
+
+@media (max-width: 860px) {
+  html, body {
+    height: auto;
+    overflow-x: hidden;
+  }
+
+  .topbar {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px 12px;
+  }
+
+  .topbar-brand {
+    min-width: 0;
+    flex: 1 1 100%;
+  }
+
+  .topbar-brand h1 {
+    font-size: 15px;
+  }
+
+  .brand-sub {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 78vw;
+  }
+
+  .topbar-search {
+    order: 3;
+    flex: 1 1 100%;
+    max-width: none;
+  }
+
+  .topbar-search input {
+    font-size: 16px;
+  }
+
+  .topbar-actions {
+    order: 2;
+    width: 100%;
+    margin-left: 0;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 2px;
+    gap: 6px;
+  }
+
+  .topbar-actions .btn {
+    white-space: nowrap;
+    flex-shrink: 0;
+    padding: 6px 10px;
+    font-size: 12px;
+  }
+
+  .layout {
+    flex-direction: column;
+    height: auto;
+    min-height: calc(100vh - 110px);
+  }
+
+  .sidebar {
+    width: 100%;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+    padding: 8px 10px;
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    overflow: visible;
+  }
+
+  .nav-list {
+    flex-direction: row;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    gap: 6px;
+    padding-bottom: 2px;
+  }
+
+  .nav-item {
+    width: auto;
+    flex-shrink: 0;
+    white-space: nowrap;
+    padding: 7px 10px;
+    font-size: 13px;
+    gap: 6px;
+  }
+
+  .nav-icon {
+    width: auto;
+    font-size: 14px;
+  }
+
+  .sidebar-tip {
+    display: none;
+  }
+
+  .workspace {
+    padding: 14px 12px 72px;
+    overflow-y: visible;
+  }
+
+  .section-header h2 {
+    font-size: 18px;
+  }
+
+  .card-header {
+    flex-wrap: wrap;
+    padding: 10px 12px;
+  }
+
+  .card-body {
+    padding: 12px;
+  }
+
+  .card-title {
+    font-size: 14px;
+    word-break: break-word;
+  }
+
+  .tag-id {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .field-input, .field-textarea {
+    font-size: 16px;
+  }
+
+  .opening-row {
+    grid-template-columns: 1fr;
+  }
+
+  .opening-thumb {
+    width: 100%;
+    height: auto;
+    max-height: 180px;
+  }
+
+  .photo-list-panel {
+    max-height: 220px;
+  }
+
+  #region-canvas {
+    width: 100%;
+    height: auto;
+    touch-action: none;
+  }
+
+  .modal-backdrop {
+    padding: 10px;
+  }
+
+  .modal {
+    max-height: 90vh;
+  }
+
+  .modal-header, .modal-body, .modal-footer {
+    padding: 12px;
+  }
+
+  .modal-footer {
+    flex-wrap: wrap;
+  }
+
+  .modal-footer .spacer {
+    display: none;
+  }
+
+  .modal-footer #gh-commit-msg {
+    max-width: none !important;
+    width: 100%;
+  }
+
+  .toast-container {
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+  }
+}
