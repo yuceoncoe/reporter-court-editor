@@ -1,0 +1,1186 @@
+/**
+ * Pure client-side lossless Godot .tres parser, serializer, domain loader,
+ * unified diff generator, and CSV exporter/importer.
+ * Zero external dependencies — runs in any modern browser.
+ */
+window.TresCore = (() => {
+  "use strict";
+
+  const RE_HEADER = /^\[gd_resource\b[^\]]*\]$/;
+  const RE_LOAD_STEPS = /\bload_steps=(\d+)/;
+  const RE_EXT = /^\[ext_resource\b([^\]]*)\]$/;
+  const RE_SUB = /^\[sub_resource\b([^\]]*)\]$/;
+  const RE_RES = /^\[resource\]$/;
+  const RE_ATTR = /(\w+)="((?:[^"\\]|\\.)*)"/g;
+  const RE_PROP = /^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/;
+  const RE_RECT2 = /Rect2\(\s*([-+0-9.eE]+)\s*,\s*([-+0-9.eE]+)\s*,\s*([-+0-9.eE]+)\s*,\s*([-+0-9.eE]+)\s*\)/;
+  const RE_VEC2 = /Vector2\(\s*([-+0-9.eE]+)\s*,\s*([-+0-9.eE]+)\s*\)/;
+  const RE_EXT_REF = /^ExtResource\("([^"]+)"\)$/;
+  const RE_SUB_REF = /SubResource\("([^"]+)"\)/g;
+
+  const CLUE_KIND_LABELS = {
+    0: "물증",
+    1: "증언",
+    2: "사진",
+    3: "인물",
+    4: "녹취",
+    5: "메모",
+  };
+
+  const PHOTO_SUBJECT_NAMES = {};
+
+  function parseAttrs(str) {
+    const out = {};
+    let m;
+    RE_ATTR.lastIndex = 0;
+    while ((m = RE_ATTR.exec(str)) !== null) {
+      out[m[1]] = m[2];
+    }
+    return out;
+  }
+
+  function parseGdString(raw) {
+    let s = String(raw || "").trim();
+    if (s.length >= 2 && s[0] === '"' && s[s.length - 1] === '"') {
+      s = s.slice(1, -1);
+    }
+    let out = "";
+    for (let i = 0; i < s.length; i++) {
+      if (s[i] === "\\" && i + 1 < s.length) {
+        const nxt = s[i + 1];
+        if (nxt === "n") out += "\n";
+        else if (nxt === "r") out += "\r";
+        else if (nxt === "t") out += "\t";
+        else if (nxt === '"') out += '"';
+        else if (nxt === "\\") out += "\\";
+        else out += s[i] + nxt;
+        i++;
+      } else {
+        out += s[i];
+      }
+    }
+    return out;
+  }
+
+  function formatGdString(text) {
+    const escaped = String(text ?? "")
+      .replace(/\\/g, "\\\\")
+      .replace(/"/g, '\\"')
+      .replace(/\r\n/g, "\n")
+      .replace(/\r/g, "\n")
+      .replace(/\n/g, "\\n")
+      .replace(/\t/g, "\\t");
+    return `"${escaped}"`;
+  }
+
+  function parseGdStringName(raw) {
+    const s = String(raw || "").trim();
+    if (s.startsWith('&"') && s.endsWith('"')) return parseGdString(s.slice(1));
+    if (s.startsWith('"') && s.endsWith('"')) return parseGdString(s);
+    return s;
+  }
+
+  function formatGdStringName(name) {
+    return `&${formatGdString(name)}`;
+  }
+
+  function scanQuotedStrings(inner) {
+    const items = [];
+    let i = 0;
+    const n = inner.length;
+    while (i < n) {
+      if (inner[i] === '"') {
+        let j = i + 1;
+        while (j < n) {
+          if (inner[j] === "\\" && j + 1 < n) j += 2;
+          else if (inner[j] === '"') break;
+          else j++;
+        }
+        items.push(parseGdString(inner.slice(i, j + 1)));
+        i = j + 1;
+      } else {
+        i++;
+      }
+    }
+    return items;
+  }
+
+  function parseGdStringArray(raw) {
+    const s = String(raw || "").trim();
+    if (s.startsWith("PackedStringArray(") && s.endsWith(")")) {
+      return [scanQuotedStrings(s.slice("PackedStringArray(".length, -1)), "PackedStringArray"];
+    }
+    if (s.startsWith("Array[String]([") && s.endsWith("])")) {
+      return [scanQuotedStrings(s.slice("Array[String]([".length, -2)), "Array[String]"];
+    }
+    if (s.startsWith("[") && s.endsWith("]")) {
+      return [scanQuotedStrings(s.slice(1, -1)), "Array"];
+    }
+    return [[], "PackedStringArray"];
+  }
+
+  function formatGdStringArray(items, arrayKind = "PackedStringArray") {
+    const formatted = items.map((x) => formatGdString(x)).join(", ");
+    if (arrayKind === "Array[String]") return `Array[String]([${formatted}])`;
+    if (arrayKind === "Array") return `[${formatted}]`;
+    return `PackedStringArray(${formatted})`;
+  }
+
+  function fmtNum(val) {
+    let v = Math.round(Number(val || 0) * 10000) / 10000;
+    if (Object.is(v, -0)) v = 0;
+    let s = v.toFixed(4).replace(/0+$/, "").replace(/\.$/, "");
+    return s || "0";
+  }
+
+  function parseGdRect2(raw) {
+    const m = RE_RECT2.exec(raw || "");
+    if (!m) return { x: 0, y: 0, w: 0, h: 0 };
+    return { x: parseFloat(m[1]), y: parseFloat(m[2]), w: parseFloat(m[3]), h: parseFloat(m[4]) };
+  }
+
+  function formatGdRect2(r) {
+    return `Rect2(${fmtNum(r.x)}, ${fmtNum(r.y)}, ${fmtNum(r.w)}, ${fmtNum(r.h)})`;
+  }
+
+  function parseGdVec2(raw) {
+    const m = RE_VEC2.exec(raw || "");
+    if (!m) return { x: 0, y: 0 };
+    return { x: parseFloat(m[1]), y: parseFloat(m[2]) };
+  }
+
+  function formatGdVec2(v) {
+    return `Vector2(${fmtNum(v.x)}, ${fmtNum(v.y)})`;
+  }
+
+  function parseGdSubRefs(raw) {
+    const out = [];
+    let m;
+    RE_SUB_REF.lastIndex = 0;
+    while ((m = RE_SUB_REF.exec(raw || "")) !== null) out.push(m[1]);
+    return out;
+  }
+
+  class TresSection {
+    constructor(kind, headerLine, resType = "", id = "") {
+      this.kind = kind;
+      this.headerLine = headerLine;
+      this.resType = resType;
+      this.id = id;
+      this.lines = [];
+    }
+
+    getRaw(key) {
+      for (const line of this.lines) {
+        const m = RE_PROP.exec(line);
+        if (m && m[1] === key) return m[2];
+      }
+      return null;
+    }
+
+    setRaw(key, rawValue) {
+      const newLine = `${key} = ${rawValue}`;
+      for (let i = 0; i < this.lines.length; i++) {
+        const m = RE_PROP.exec(this.lines[i]);
+        if (m && m[1] === key) {
+          if (this.lines[i] === newLine) return false;
+          this.lines[i] = newLine;
+          return true;
+        }
+      }
+      let insertAt = this.lines.length;
+      while (insertAt > 0 && this.lines[insertAt - 1].trim() === "") insertAt--;
+      this.lines.splice(insertAt, 0, newLine);
+      return true;
+    }
+
+    deleteKey(key) {
+      for (let i = 0; i < this.lines.length; i++) {
+        const m = RE_PROP.exec(this.lines[i]);
+        if (m && m[1] === key) {
+          this.lines.splice(i, 1);
+          return true;
+        }
+      }
+      return false;
+    }
+
+    getString(key, def = "") {
+      const raw = this.getRaw(key);
+      return raw !== null ? parseGdString(raw) : def;
+    }
+
+    setString(key, val) {
+      return this.setRaw(key, formatGdString(val));
+    }
+
+    getStringName(key, def = "") {
+      const raw = this.getRaw(key);
+      return raw !== null ? parseGdStringName(raw) : def;
+    }
+
+    getInt(key, def = 0) {
+      const raw = this.getRaw(key);
+      if (raw === null) return def;
+      const n = parseInt(raw.trim(), 10);
+      return Number.isNaN(n) ? def : n;
+    }
+
+    getFloat(key, def = 0) {
+      const raw = this.getRaw(key);
+      if (raw === null) return def;
+      const n = parseFloat(raw.trim());
+      return Number.isNaN(n) ? def : n;
+    }
+
+    getBool(key, def = false) {
+      const raw = this.getRaw(key);
+      return raw === null ? def : raw.trim().toLowerCase() === "true";
+    }
+
+    getStringArray(key) {
+      const raw = this.getRaw(key);
+      return raw === null ? [[], "PackedStringArray"] : parseGdStringArray(raw);
+    }
+
+    setStringArray(key, items, defaultKind = "PackedStringArray") {
+      const raw = this.getRaw(key);
+      const kind = raw !== null ? parseGdStringArray(raw)[1] : defaultKind;
+      return this.setRaw(key, formatGdStringArray(items, kind));
+    }
+  }
+
+  class TresDocument {
+    constructor(text) {
+      this.originalText = text;
+      this.hasTrailingNewline = text.endsWith("\n");
+      this.headerLine = "";
+      this.preambleLines = [];
+      this.extResources = [];
+      this.sections = [];
+      this.loadStepsDirty = false;
+      this._parse(text);
+    }
+
+    _parse(text) {
+      const lines = text.replace(/\r\n/g, "\n").split("\n");
+      if (this.hasTrailingNewline && lines.length > 0 && lines[lines.length - 1] === "") {
+        lines.pop();
+      }
+      let current = null;
+      let seenSection = false;
+      for (const line of lines) {
+        if (!this.headerLine && RE_HEADER.test(line)) {
+          this.headerLine = line;
+          continue;
+        }
+        if (!seenSection) {
+          const mExt = RE_EXT.exec(line);
+          if (mExt) {
+            const attrs = parseAttrs(mExt[1]);
+            this.extResources.push({
+              rawLine: line,
+              resType: attrs.type || "",
+              path: attrs.path || "",
+              id: attrs.id || "",
+            });
+            this.preambleLines.push(line);
+            continue;
+          }
+        }
+        const mSub = RE_SUB.exec(line);
+        if (mSub) {
+          seenSection = true;
+          const attrs = parseAttrs(mSub[1]);
+          current = new TresSection("sub_resource", line, attrs.type || "", attrs.id || "");
+          this.sections.push(current);
+          continue;
+        }
+        if (RE_RES.test(line)) {
+          seenSection = true;
+          current = new TresSection("resource", line);
+          this.sections.push(current);
+          continue;
+        }
+        if (current === null) this.preambleLines.push(line);
+        else current.lines.push(line);
+      }
+    }
+
+    getResource() {
+      const sec = this.sections.find((s) => s.kind === "resource");
+      if (!sec) throw new Error("Missing [resource] section in .tres");
+      return sec;
+    }
+
+    getSubResource(id) {
+      return this.sections.find((s) => s.kind === "sub_resource" && s.id === id) || null;
+    }
+
+    getExtById(id) {
+      return this.extResources.find((e) => e.id === id) || null;
+    }
+
+    resolveExtPath(rawValue) {
+      if (!rawValue) return "";
+      const m = RE_EXT_REF.exec(rawValue.trim());
+      if (!m) return "";
+      const ext = this.getExtById(m[1]);
+      return ext ? ext.path : "";
+    }
+
+    ensureExtResource(resType, resPath, preferredId) {
+      const existing = this.extResources.find((e) => e.path === resPath && e.resType === resType);
+      if (existing) return existing.id;
+      const used = new Set(this.extResources.map((e) => e.id));
+      let newId = preferredId;
+      let suffix = 2;
+      while (used.has(newId)) newId = `${preferredId}_${suffix++}`;
+      const rawLine = `[ext_resource type="${resType}" path="${resPath}" id="${newId}"]`;
+      this.extResources.push({ rawLine, resType, path: resPath, id: newId });
+      let lastExt = -1;
+      this.preambleLines.forEach((l, idx) => {
+        if (RE_EXT.test(l)) lastExt = idx;
+      });
+      if (lastExt >= 0) this.preambleLines.splice(lastExt + 1, 0, rawLine);
+      else this.preambleLines.push(rawLine, "");
+      this.loadStepsDirty = true;
+      return newId;
+    }
+
+    removeExtResourceById(extId) {
+      const target = this.getExtById(extId);
+      if (!target) return;
+      this.extResources = this.extResources.filter((e) => e.id !== extId);
+      this.preambleLines = this.preambleLines.filter((l) => l !== target.rawLine);
+      this.loadStepsDirty = true;
+    }
+
+    addSubResource(subId, lines) {
+      const header = `[sub_resource type="Resource" id="${subId}"]`;
+      const sec = new TresSection("sub_resource", header, "Resource", subId);
+      sec.lines = [...lines, ""];
+      const resIdx = this.sections.findIndex((s) => s.kind === "resource");
+      if (resIdx >= 0) this.sections.splice(resIdx, 0, sec);
+      else this.sections.push(sec);
+      this.loadStepsDirty = true;
+      return sec;
+    }
+
+    removeSubResource(subId) {
+      const before = this.sections.length;
+      this.sections = this.sections.filter((s) => !(s.kind === "sub_resource" && s.id === subId));
+      if (this.sections.length !== before) {
+        this.loadStepsDirty = true;
+        return true;
+      }
+      return false;
+    }
+
+    serialize() {
+      let header = this.headerLine;
+      if (this.loadStepsDirty) {
+        const subCount = this.sections.filter((s) => s.kind === "sub_resource").length;
+        const steps = this.extResources.length + subCount + 1;
+        if (RE_LOAD_STEPS.test(header)) {
+          header = header.replace(RE_LOAD_STEPS, `load_steps=${steps}`);
+        }
+      }
+      const out = [header, ...this.preambleLines];
+      for (const sec of this.sections) {
+        out.push(sec.headerLine, ...sec.lines);
+      }
+      let result = out.join("\n");
+      if (this.hasTrailingNewline && !result.endsWith("\n")) result += "\n";
+      return result;
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Domain Builder (matches server.py /api/data schema 1:1)
+  // -------------------------------------------------------------------------
+  function buildDomainData(fileMap, resolveAssetUrl) {
+    const getDoc = (rel) => (fileMap.has(rel) ? new TresDocument(fileMap.get(rel)) : null);
+    const urlOf = (resPath) => (resPath && resPath.startsWith("res://") ? resolveAssetUrl(resPath.slice(6)) : "");
+
+    // Clues
+    const clueFiles = Array.from(fileMap.keys())
+      .filter((p) => p.startsWith("assets/data/clues/") && p.endsWith(".tres"))
+      .sort((a, b) => {
+        const na = a.split("/").pop();
+        const nb = b.split("/").pop();
+        const rank = (n) => (n.startsWith("ev") ? 0 : n.startsWith("person_") ? 1 : n.startsWith("photo_") ? 2 : 3);
+        return rank(na) - rank(nb) || na.localeCompare(nb);
+      });
+
+    const clues = clueFiles.map((rel) => {
+      const fname = rel.split("/").pop();
+      const doc = getDoc(rel);
+      const res = doc.getResource();
+      const photoResPath = doc.resolveExtPath(res.getRaw("photo"));
+      const kind = res.getInt("kind", 0);
+      return {
+        file: rel,
+        filename: fname,
+        id: res.getStringName("id", fname.replace(/\.tres$/, "")),
+        kind,
+        kind_label: CLUE_KIND_LABELS[kind] || "물증",
+        display_name: res.getString("display_name"),
+        description: res.getString("description"),
+        photo_caption: res.getString("photo_caption"),
+        person_note: res.getString("person_note"),
+        transcript_line: res.getString("transcript_line"),
+        memo_text: res.getString("memo_text"),
+        photo_subject: res.getInt("photo_subject", 0),
+        photo_path: photoResPath,
+        photo_url: urlOf(photoResPath),
+      };
+    });
+
+    // Opening
+    const opRel = Array.from(fileMap.keys()).filter((p) => p.startsWith("assets/data/opening/") && p.endsWith(".tres")).sort()[0] || "assets/data/opening/opening.tres";
+    const opening = { file: opRel, reporter_speaker: "기자", steps: [] };
+    const opDoc = getDoc(opRel);
+    if (opDoc) {
+      const res = opDoc.getResource();
+      opening.reporter_speaker = res.getString("reporter_speaker", "기자");
+      parseGdSubRefs(res.getRaw("steps")).forEach((sid, idx) => {
+        const sec = opDoc.getSubResource(sid);
+        if (!sec) return;
+        const imgPath = opDoc.resolveExtPath(sec.getRaw("image"));
+        opening.steps.push({
+          sub_id: sid,
+          index: idx + 1,
+          kind: sec.getInt("kind", 1),
+          speaker: sec.getString("speaker"),
+          text: sec.getString("text"),
+          note: sec.getString("note"),
+          image_path: imgPath,
+          image_url: urlOf(imgPath),
+        });
+      });
+    }
+
+    // Field floors & timeline
+    const floors = [];
+    const fieldFiles = Array.from(fileMap.keys()).filter((p) => p.startsWith("assets/data/field/") && p.endsWith(".tres")).sort();
+    for (const rel of fieldFiles) {
+      const raw = fileMap.get(rel) || "";
+      if (!raw.includes('script_class="FieldData"')) continue;
+      const fname = rel.split("/").pop();
+      const doc = getDoc(rel);
+      if (!doc) continue;
+      const res = doc.getResource();
+
+      const people = parseGdSubRefs(res.getRaw("people"))
+        .map((pid) => {
+          const psec = doc.getSubResource(pid);
+          if (!psec) return null;
+          const questions = parseGdSubRefs(psec.getRaw("questions"))
+            .map((qid) => {
+              const qsec = doc.getSubResource(qid);
+              if (!qsec) return null;
+              return {
+                sub_id: qid,
+                id: qsec.getStringName("id", qid),
+                label: qsec.getString("label"),
+                lines: qsec.getStringArray("lines")[0],
+                variant_lines: qsec.getStringArray("variant_lines")[0],
+                post_clue_lines: qsec.getStringArray("post_clue_lines")[0],
+                has_variant: qsec.getRaw("variant_lines") !== null,
+                has_post_clue: qsec.getRaw("post_clue_lines") !== null,
+                evidence_id: qsec.getStringName("evidence_id"),
+                first_phase: qsec.getInt("first_phase", 0),
+                required_clue: qsec.getStringName("required_clue"),
+              };
+            })
+            .filter(Boolean);
+          return {
+            sub_id: pid,
+            id: psec.getStringName("id", pid),
+            display_name: psec.getString("display_name"),
+            first_phase: psec.getInt("first_phase", 1),
+            last_phase: psec.getInt("last_phase", 0),
+            greeting_lines: psec.getStringArray("greeting_lines")[0],
+            leave_lines: psec.getStringArray("leave_lines")[0],
+            resume_line: psec.getString("resume_line"),
+            farewell_lines: psec.getStringArray("farewell_lines")[0],
+            repeat_line: psec.getString("repeat_line"),
+            questions,
+          };
+        })
+        .filter(Boolean);
+
+      const objects = parseGdSubRefs(res.getRaw("objects"))
+        .map((oid) => {
+          const osec = doc.getSubResource(oid);
+          if (!osec) return null;
+          const phase_states = parseGdSubRefs(osec.getRaw("phase_states"))
+            .map((sid) => {
+              const ssec = doc.getSubResource(sid);
+              if (!ssec) return null;
+              return {
+                sub_id: sid,
+                first_phase: ssec.getInt("first_phase", 1),
+                last_phase: ssec.getInt("last_phase", 0),
+                required_clue: ssec.getStringName("required_clue"),
+                gives_evidence: ssec.getBool("gives_evidence", false),
+                line: ssec.getString("line"),
+                result_lines: ssec.getStringArray("result_lines")[0],
+                has_result_lines: ssec.getRaw("result_lines") !== null,
+              };
+            })
+            .filter(Boolean);
+          return {
+            sub_id: oid,
+            id: osec.getStringName("id", oid),
+            display_name: osec.getString("display_name"),
+            lines: osec.getStringArray("lines")[0],
+            repeat_line: osec.getString("repeat_line"),
+            phase_states,
+          };
+        })
+        .filter(Boolean);
+
+      floors.push({
+        file: rel,
+        floor_id: res.getStringName("floor_id", fname),
+        floor_label: res.getString("floor_label", fname),
+        people,
+        objects,
+      });
+    }
+
+    const tlRel = fieldFiles.find((p) => (fileMap.get(p) || "").includes('script_class="FieldTimeline"')) || "assets/data/field/timeline.tres";
+    const timeline = { file: tlRel, phases: [], cutscenes: [] };
+    const tlDoc = getDoc(tlRel);
+    if (tlDoc) {
+      const res = tlDoc.getResource();
+      parseGdSubRefs(res.getRaw("phases")).forEach((pid) => {
+        const sec = tlDoc.getSubResource(pid);
+        if (sec) timeline.phases.push({ sub_id: pid, time_label: sec.getString("time_label"), card_line: sec.getString("card_line") });
+      });
+      parseGdSubRefs(res.getRaw("cutscenes")).forEach((cid) => {
+        const sec = tlDoc.getSubResource(cid);
+        if (sec) {
+          timeline.cutscenes.push({
+            sub_id: cid,
+            phase: sec.getInt("phase", 1),
+            floor_id: sec.getStringName("floor_id"),
+            speaker: sec.getString("speaker"),
+            lines: sec.getStringArray("lines")[0],
+            photo_card_caption: sec.getString("photo_card_caption"),
+          });
+        }
+      });
+    }
+
+    // Interviews
+    const sessions = [];
+    const ivFiles = Array.from(fileMap.keys()).filter((p) => p.startsWith("assets/data/interviews/") && p.endsWith(".tres")).sort();
+    for (const rel of ivFiles) {
+      const raw = fileMap.get(rel) || "";
+      if (!raw.includes('script_class="InterviewData"')) continue;
+      const fname = rel.split("/").pop();
+      const doc = getDoc(rel);
+      if (!doc) continue;
+      const res = doc.getResource();
+      const statements = parseGdSubRefs(res.getRaw("statements"))
+        .map((sid) => {
+          const ssec = doc.getSubResource(sid);
+          if (!ssec) return null;
+          const challenges = parseGdSubRefs(ssec.getRaw("challenges"))
+            .map((cid) => {
+              const csec = doc.getSubResource(cid);
+              if (!csec) return null;
+              return {
+                sub_id: cid,
+                clue_id: csec.getStringName("clue_id"),
+                reaction_line: csec.getString("reaction_line"),
+                level_lines: csec.getStringArray("level_lines")[0],
+                has_level_lines: csec.getRaw("level_lines") !== null,
+                reveal_statement_id: csec.getStringName("reveal_statement_id"),
+                reveal_info: csec.getString("reveal_info"),
+              };
+            })
+            .filter(Boolean);
+          return {
+            sub_id: sid,
+            id: ssec.getStringName("id", sid),
+            line: ssec.getString("line"),
+            is_hidden: ssec.getBool("is_hidden", false),
+            blocks_advance_line: ssec.getString("blocks_advance_line"),
+            has_blocks_advance_line: ssec.getRaw("blocks_advance_line") !== null,
+            challenges,
+          };
+        })
+        .filter(Boolean);
+
+      const choices = parseGdSubRefs(res.getRaw("choices"))
+        .map((chid) => {
+          const chsec = doc.getSubResource(chid);
+          if (!chsec) return null;
+          return {
+            sub_id: chid,
+            id: chsec.getStringName("id", chid),
+            question: chsec.getString("question"),
+            answer_line: chsec.getString("answer_line"),
+            available_after_statement_id: chsec.getStringName("available_after_statement_id"),
+            reveal_statement_id: chsec.getStringName("reveal_statement_id"),
+          };
+        })
+        .filter(Boolean);
+
+      sessions.push({
+        file: rel,
+        filename: fname,
+        title: (res.getString("detective_name") ? `${res.getString("detective_name")} — ` : "") + fname.replace(/\.tres$/, ""),
+        detective_name: res.getString("detective_name"),
+        wrong_reaction_line: res.getString("wrong_reaction_line"),
+        already_resolved_line: res.getString("already_resolved_line"),
+        closing_line: res.getString("closing_line"),
+        statements,
+        choices,
+      });
+    }
+
+    const attRel = "assets/data/interviews/attitude_tuning.tres";
+    const attitude = { file: attRel, accusation_line: "" };
+    const attDoc = getDoc(attRel);
+    if (attDoc) attitude.accusation_line = attDoc.getResource().getString("accusation_line");
+
+    // Court
+    const courtRel = Array.from(fileMap.keys()).filter((p) => p.startsWith("assets/data/court/") && p.endsWith(".tres")).sort()[0] || "assets/data/court/trial.tres";
+    const court = { file: courtRel, stages: [], endings: [], investigation: null };
+    const cDoc = getDoc(courtRel);
+    if (cDoc) {
+      const res = cDoc.getResource();
+      parseGdSubRefs(res.getRaw("stages")).forEach((sid) => {
+        const sec = cDoc.getSubResource(sid);
+        if (!sec) return;
+        court.stages.push({
+          sub_id: sid,
+          round_number: sec.getInt("round_number", 1),
+          witness_name: sec.getString("witness_name"),
+          testimony_text: sec.getString("testimony_text"),
+          prosecutor_line_broken: sec.getString("prosecutor_line_broken"),
+          missing_lines: sec.getStringArray("missing_lines")[0],
+          has_missing_lines: sec.getRaw("missing_lines") !== null,
+          prosecutor_line_standing: sec.getString("prosecutor_line_standing"),
+          correct_line: sec.getString("correct_line"),
+          wrong_line: sec.getString("wrong_line"),
+          correct_clue_ids: scanQuotedStrings(sec.getRaw("correct_clue_ids") || ""),
+        });
+      });
+
+      const seenEndings = new Set();
+      parseGdSubRefs(res.getRaw("endings")).forEach((eid) => {
+        const sec = cDoc.getSubResource(eid);
+        if (!sec) return;
+        seenEndings.add(eid);
+        court.endings.push({ sub_id: eid, id: sec.getStringName("id", eid), title: sec.getString("title"), text: sec.getString("text") });
+      });
+
+      const invRefs = parseGdSubRefs(res.getRaw("investigation"));
+      if (invRefs.length > 0) {
+        const isec = cDoc.getSubResource(invRefs[0]);
+        if (isec) {
+          court.investigation = {
+            sub_id: invRefs[0],
+            announce_line_culprit: isec.getString("announce_line_culprit"),
+            announce_line_wrong: isec.getString("announce_line_wrong"),
+            wrong_game_over_message: isec.getString("wrong_game_over_message"),
+          };
+          parseGdSubRefs(isec.getRaw("unlisted_ending")).forEach((ueid) => {
+            if (seenEndings.has(ueid)) return;
+            const usec = cDoc.getSubResource(ueid);
+            if (usec) {
+              seenEndings.add(ueid);
+              court.endings.push({ sub_id: ueid, id: usec.getStringName("id", ueid), title: usec.getString("title"), text: usec.getString("text") });
+            }
+          });
+        }
+      }
+    }
+
+    // Photo regions
+    const prRel = "assets/data/photo/photo_regions.tres";
+    const photo_regions = { file: prRel, tuning: {}, photos: [] };
+    const prDoc = getDoc(prRel);
+    if (prDoc) {
+      const res = prDoc.getResource();
+      photo_regions.tuning = {
+        reask_line: res.getString("reask_line"),
+        original_photo_hint_line: res.getString("original_photo_hint_line"),
+        exit_confirm_line: res.getString("exit_confirm_line"),
+        exit_evidence_line: res.getString("exit_evidence_line"),
+      };
+      parseGdSubRefs(res.getRaw("photos")).forEach((setId) => {
+        const setSec = prDoc.getSubResource(setId);
+        if (!setSec) return;
+        const regions = parseGdSubRefs(setSec.getRaw("regions"))
+          .map((regId) => {
+            const rsec = prDoc.getSubResource(regId);
+            if (!rsec) return null;
+            return {
+              sub_id: regId,
+              region_id: rsec.getStringName("region_id", regId),
+              shape: rsec.getInt("shape", 0),
+              rect: parseGdRect2(rsec.getRaw("rect")),
+              circle_center: parseGdVec2(rsec.getRaw("circle_center")),
+              circle_radius: rsec.getFloat("circle_radius", 0.1),
+              crop_name: rsec.getString("crop_name"),
+              memo_text: rsec.getString("memo_text"),
+            };
+          })
+          .filter(Boolean);
+        photo_regions.photos.push({ set_sub_id: setId, clue_id: setSec.getStringName("clue_id"), regions });
+      });
+    }
+
+    return {
+      clues,
+      opening,
+      field: { floors, timeline },
+      interviews: { sessions, attitude_tuning: attitude },
+      court,
+      photo_regions,
+      meta: {
+        clue_kind_labels: CLUE_KIND_LABELS,
+        photo_subject_names: PHOTO_SUBJECT_NAMES,
+        picture_aspect: (1.0 - 2.0 * 0.07) / ((1.0 - 0.22) / 0.82 - 0.07),
+      },
+    };
+  }
+
+  // -------------------------------------------------------------------------
+  // Apply Edits & Photo Region Updates
+  // -------------------------------------------------------------------------
+  function applyPhotoRegionsUpdate(doc, photos) {
+    const res = doc.getResource();
+    let setScriptId = "2_s";
+    let regScriptId = "3_r";
+    for (const ext of doc.extResources) {
+      if (ext.path.endsWith("photo_region_set.gd")) setScriptId = ext.id;
+      else if (ext.path.endsWith("photo_region.gd")) regScriptId = ext.id;
+    }
+
+    const oldSubIds = doc.sections.filter((s) => s.kind === "sub_resource").map((s) => s.id);
+    oldSubIds.forEach((id) => doc.removeSubResource(id));
+
+    const usedIds = new Set();
+    const uniqueId = (base) => {
+      const clean = String(base || "item").replace(/[^A-Za-z0-9_]/g, "_") || "item";
+      let cand = clean;
+      let i = 2;
+      while (usedIds.has(cand)) cand = `${clean}_${i++}`;
+      usedIds.add(cand);
+      return cand;
+    };
+
+    const builtSets = [];
+    for (const pe of photos || []) {
+      const clueId = String(pe.clue_id || "").trim();
+      const regions = pe.regions || [];
+      if (!clueId || regions.length === 0) continue;
+      const regRefs = [];
+      for (const reg of regions) {
+        const regIdName = String(reg.region_id || "").trim() || `${clueId}_region`;
+        const subId = uniqueId(reg.sub_id || `r_${regIdName}`);
+        const shape = Number(reg.shape || 0);
+        const lines = [
+          `script = ExtResource("${regScriptId}")`,
+          `region_id = ${formatGdStringName(regIdName)}`,
+        ];
+        if (shape !== 0) lines.push(`shape = ${shape}`);
+        if (reg.crop_name) lines.push(`crop_name = ${formatGdString(reg.crop_name)}`);
+        if (shape === 0) lines.push(`rect = ${formatGdRect2(reg.rect || {})}`);
+        else {
+          lines.push(`circle_center = ${formatGdVec2(reg.circle_center || {})}`);
+          lines.push(`circle_radius = ${fmtNum(reg.circle_radius ?? 0.1)}`);
+        }
+        lines.push(`memo_text = ${formatGdString(reg.memo_text || "")}`);
+        doc.addSubResource(subId, lines);
+        regRefs.push(`SubResource("${subId}")`);
+      }
+      builtSets.push([uniqueId(pe.set_sub_id || `s_${clueId}`), clueId, regRefs]);
+    }
+
+    const setRefs = [];
+    for (const [setSubId, clueId, regRefs] of builtSets) {
+      doc.addSubResource(setSubId, [
+        `script = ExtResource("${setScriptId}")`,
+        `clue_id = ${formatGdStringName(clueId)}`,
+        `regions = Array[ExtResource("${regScriptId}")]([${regRefs.join(", ")}])`,
+      ]);
+      setRefs.push(`SubResource("${setSubId}")`);
+    }
+    res.setRaw("photos", `Array[ExtResource("${setScriptId}")]([${setRefs.join(", ")}])`);
+  }
+
+  function computeUpdatedFiles(fileMap, payload) {
+    const docs = new Map();
+    const getDoc = (rel) => {
+      if (!docs.has(rel)) {
+        if (!fileMap.has(rel)) return null;
+        docs.set(rel, new TresDocument(fileMap.get(rel)));
+      }
+      return docs.get(rel);
+    };
+
+    for (const edit of payload.field_edits || []) {
+      const doc = getDoc(edit.file);
+      if (!doc) continue;
+      const sec = edit.section === "__resource__" ? doc.getResource() : doc.getSubResource(edit.section);
+      if (!sec) continue;
+      if (edit.kind === "string_array") {
+        sec.setStringArray(edit.prop, (edit.value || []).map(String), edit.array_kind || "PackedStringArray");
+      } else {
+        sec.setString(edit.prop, String(edit.value ?? ""));
+      }
+    }
+
+    if (payload.photo_regions_update) {
+      const doc = getDoc("assets/data/photo/photo_regions.tres");
+      if (doc) applyPhotoRegionsUpdate(doc, payload.photo_regions_update.photos || []);
+    }
+
+    const changed = new Map();
+    for (const [rel, doc] of docs.entries()) {
+      const newText = doc.serialize();
+      if (newText !== doc.originalText) {
+        changed.set(rel, { oldText: doc.originalText, newText });
+      }
+    }
+    return changed;
+  }
+
+  function applyPhotoToClueTres(tresText, resPath) {
+    const doc = new TresDocument(tresText);
+    const res = doc.getResource();
+    const prevRaw = res.getRaw("photo");
+    if (prevRaw) {
+      const m = RE_EXT_REF.exec(prevRaw.trim());
+      if (m) {
+        const prevExt = doc.getExtById(m[1]);
+        if (prevExt && prevExt.path !== resPath) doc.removeExtResourceById(prevExt.id);
+      }
+    }
+    const extId = doc.ensureExtResource("Texture2D", resPath, "photo_tex");
+    res.setRaw("photo", `ExtResource("${extId}")`);
+    return doc.serialize();
+  }
+
+  function clearPhotoFromClueTres(tresText) {
+    const doc = new TresDocument(tresText);
+    const res = doc.getResource();
+    const prevRaw = res.getRaw("photo");
+    if (prevRaw) {
+      const m = RE_EXT_REF.exec(prevRaw.trim());
+      if (m) doc.removeExtResourceById(m[1]);
+      res.deleteKey("photo");
+    }
+    return doc.serialize();
+  }
+
+  // -------------------------------------------------------------------------
+  // Line-based Unified Diff
+  // -------------------------------------------------------------------------
+  function createUnifiedDiff(oldText, newText, fileRel) {
+    const a = oldText.split("\n");
+    const b = newText.split("\n");
+    const out = [`--- a/${fileRel}`, `+++ b/${fileRel}`];
+    const maxLen = Math.max(a.length, b.length);
+    let i = 0;
+    while (i < maxLen) {
+      if (a[i] === b[i]) {
+        i++;
+        continue;
+      }
+      const start = Math.max(0, i - 2);
+      let end = i;
+      while (end < maxLen && (a[end] !== b[end] || (end + 1 < maxLen && a[end + 1] !== b[end + 1]))) {
+        end++;
+      }
+      const ctxEnd = Math.min(maxLen, end + 2);
+      out.push(`@@ -${start + 1},${ctxEnd - start} +${start + 1},${ctxEnd - start} @@`);
+      for (let k = start; k < ctxEnd; k++) {
+        if (a[k] === b[k]) {
+          if (a[k] !== undefined) out.push(` ${a[k]}`);
+        } else {
+          if (a[k] !== undefined) out.push(`-${a[k]}`);
+          if (b[k] !== undefined) out.push(`+${b[k]}`);
+        }
+      }
+      i = ctxEnd;
+    }
+    return out.join("\n");
+  }
+
+  // -------------------------------------------------------------------------
+  // CSV Export & Import
+  // -------------------------------------------------------------------------
+  function collectCsvRows(data) {
+    const rows = [];
+    const add = (category, file, section, prop, index, label, text, kind = "string", array_kind = "PackedStringArray") => {
+      rows.push({
+        key: `${file}|${section}|${prop}|${index}`,
+        category,
+        file,
+        section,
+        prop,
+        index,
+        kind,
+        array_kind,
+        label,
+        text: text ?? "",
+      });
+    };
+
+    for (const c of data.clues) {
+      const lbl = `${c.id} (${c.kind_label})`;
+      add("증거/인물", c.file, "__resource__", "display_name", "", `${lbl} 이름`, c.display_name);
+      add("증거/인물", c.file, "__resource__", "description", "", `${lbl} 설명`, c.description);
+      if (c.kind === 2) add("증거/인물", c.file, "__resource__", "photo_caption", "", `${lbl} 사진 캡션`, c.photo_caption);
+      if (c.kind === 3) add("증거/인물", c.file, "__resource__", "person_note", "", `${lbl} 인물 한줄 메모`, c.person_note);
+      if (c.kind === 4) add("증거/인물", c.file, "__resource__", "transcript_line", "", `${lbl} 녹취 내용`, c.transcript_line);
+      if (c.kind === 5) add("증거/인물", c.file, "__resource__", "memo_text", "", `${lbl} 메모 내용`, c.memo_text);
+    }
+    for (const step of data.opening.steps) {
+      const lbl = `오프닝 #${step.index} (${step.speaker || "타이틀 카드"})`;
+      add("오프닝", data.opening.file, step.sub_id, "speaker", "", `${lbl} 화자`, step.speaker);
+      add("오프닝", data.opening.file, step.sub_id, "text", "", `${lbl} 대사`, step.text);
+      if (step.note) add("오프닝", data.opening.file, step.sub_id, "note", "", `${lbl} 연출 노트`, step.note);
+    }
+    for (const fl of data.field.floors) {
+      for (const p of fl.people) {
+        const pl = `${fl.floor_label} ${p.display_name}`;
+        add("현장-인물", fl.file, p.sub_id, "display_name", "", `${pl} 이름`, p.display_name);
+        p.greeting_lines.forEach((l, i) => add("현장-인물", fl.file, p.sub_id, "greeting_lines", String(i), `${pl} 첫인사[${i + 1}]`, l, "string_array"));
+        p.leave_lines.forEach((l, i) => add("현장-인물", fl.file, p.sub_id, "leave_lines", String(i), `${pl} 자리비움[${i + 1}]`, l, "string_array"));
+        add("현장-인물", fl.file, p.sub_id, "resume_line", "", `${pl} 다시대화`, p.resume_line);
+        p.farewell_lines.forEach((l, i) => add("현장-인물", fl.file, p.sub_id, "farewell_lines", String(i), `${pl} 작별[${i + 1}]`, l, "string_array"));
+        add("현장-인물", fl.file, p.sub_id, "repeat_line", "", `${pl} 반복대사`, p.repeat_line);
+        for (const q of p.questions) {
+          const ql = `${pl} 질문(${q.id})`;
+          add("현장-질문", fl.file, q.sub_id, "label", "", `${ql} 선택지`, q.label);
+          q.lines.forEach((l, i) => add("현장-질문", fl.file, q.sub_id, "lines", String(i), `${ql} 답변[${i + 1}]`, l, "string_array"));
+          q.variant_lines.forEach((l, i) => add("현장-질문", fl.file, q.sub_id, "variant_lines", String(i), `${ql} 변형답변[${i + 1}]`, l, "string_array"));
+          q.post_clue_lines.forEach((l, i) => add("현장-질문", fl.file, q.sub_id, "post_clue_lines", String(i), `${ql} 단서후답변[${i + 1}]`, l, "string_array"));
+        }
+      }
+      for (const obj of fl.objects) {
+        const ol = `${fl.floor_label} ${obj.display_name}`;
+        add("현장-오브젝트", fl.file, obj.sub_id, "display_name", "", `${ol} 이름`, obj.display_name);
+        obj.lines.forEach((l, i) => add("현장-오브젝트", fl.file, obj.sub_id, "lines", String(i), `${ol} 조사[${i + 1}]`, l, "string_array"));
+        add("현장-오브젝트", fl.file, obj.sub_id, "repeat_line", "", `${ol} 반복`, obj.repeat_line);
+        for (const st of obj.phase_states) {
+          if (st.line) add("현장-오브젝트", fl.file, st.sub_id, "line", "", `${ol} 상태(${st.sub_id})`, st.line);
+          st.result_lines.forEach((l, i) => add("현장-오브젝트", fl.file, st.sub_id, "result_lines", String(i), `${ol} 상태결과(${st.sub_id})[${i + 1}]`, l, "string_array"));
+        }
+      }
+    }
+    const tl = data.field.timeline;
+    for (const ph of tl.phases) {
+      add("현장-시간대", tl.file, ph.sub_id, "time_label", "", `시간대(${ph.sub_id}) 이름`, ph.time_label);
+      add("현장-시간대", tl.file, ph.sub_id, "card_line", "", `시간대(${ph.sub_id}) 문구`, ph.card_line);
+    }
+    for (const cs of tl.cutscenes) {
+      add("현장-컷신", tl.file, cs.sub_id, "speaker", "", `컷신(${cs.sub_id}) 화자`, cs.speaker);
+      cs.lines.forEach((l, i) => add("현장-컷신", tl.file, cs.sub_id, "lines", String(i), `컷신(${cs.sub_id}) 대사[${i + 1}]`, l, "string_array"));
+      add("현장-컷신", tl.file, cs.sub_id, "photo_card_caption", "", `컷신(${cs.sub_id}) 사진캡션`, cs.photo_card_caption);
+    }
+    for (const sess of data.interviews.sessions) {
+      const sl = sess.title;
+      add("면담", sess.file, "__resource__", "wrong_reaction_line", "", `${sl} 오답반응`, sess.wrong_reaction_line);
+      add("면담", sess.file, "__resource__", "already_resolved_line", "", `${sl} 이미해결`, sess.already_resolved_line);
+      add("면담", sess.file, "__resource__", "closing_line", "", `${sl} 마무리`, sess.closing_line);
+      for (const st of sess.statements) {
+        const stl = `${sl} 진술(${st.id})`;
+        add("면담", sess.file, st.sub_id, "line", "", `${stl} 대사`, st.line);
+        if (st.has_blocks_advance_line) add("면담", sess.file, st.sub_id, "blocks_advance_line", "", `${stl} 진행차단`, st.blocks_advance_line);
+        for (const ch of st.challenges) {
+          const chl = `${stl} 반박(${ch.clue_id})`;
+          add("면담", sess.file, ch.sub_id, "reaction_line", "", `${chl} 기본반응`, ch.reaction_line);
+          ch.level_lines.forEach((l, i) => add("면담", sess.file, ch.sub_id, "level_lines", String(i), `${chl} 태도Lv${i + 1}`, l, "string_array", "Array[String]"));
+          add("면담", sess.file, ch.sub_id, "reveal_info", "", `${chl} 확보정보`, ch.reveal_info);
+        }
+      }
+      for (const choice of sess.choices) {
+        const cl = `${sl} 질문(${choice.id})`;
+        add("면담", sess.file, choice.sub_id, "question", "", `${cl} 기자질문`, choice.question);
+        add("면담", sess.file, choice.sub_id, "answer_line", "", `${cl} 형사답변`, choice.answer_line);
+      }
+    }
+    if (data.interviews.attitude_tuning.accusation_line) {
+      add("면담", data.interviews.attitude_tuning.file, "__resource__", "accusation_line", "", "태도 최고경계 추궁", data.interviews.attitude_tuning.accusation_line);
+    }
+    const court = data.court;
+    for (const st of court.stages) {
+      const stl = `법정 ${st.round_number}라운드 ${st.witness_name}`;
+      add("법정", court.file, st.sub_id, "witness_name", "", `${stl} 증인명`, st.witness_name);
+      add("법정", court.file, st.sub_id, "testimony_text", "", `${stl} 증언`, st.testimony_text);
+      add("법정", court.file, st.sub_id, "prosecutor_line_broken", "", `${stl} 검사반박(성공)`, st.prosecutor_line_broken);
+      st.missing_lines.forEach((l, i) => add("법정", court.file, st.sub_id, "missing_lines", String(i), `${stl} 검사부족[${i + 1}]`, l, "string_array", "Array[String]"));
+      add("법정", court.file, st.sub_id, "prosecutor_line_standing", "", `${stl} 검사실패`, st.prosecutor_line_standing);
+      add("법정", court.file, st.sub_id, "correct_line", "", `${stl} 증인붕괴`, st.correct_line);
+      add("법정", court.file, st.sub_id, "wrong_line", "", `${stl} 증인버팀`, st.wrong_line);
+    }
+    for (const ed of court.endings) {
+      add("엔딩", court.file, ed.sub_id, "title", "", `엔딩(${ed.id}) 제목`, ed.title);
+      add("엔딩", court.file, ed.sub_id, "text", "", `엔딩(${ed.id}) 본문`, ed.text);
+    }
+    if (court.investigation) {
+      const inv = court.investigation;
+      add("법정", court.file, inv.sub_id, "announce_line_culprit", "", "수사발표(진범)", inv.announce_line_culprit);
+      add("법정", court.file, inv.sub_id, "announce_line_wrong", "", "수사발표(오판)", inv.announce_line_wrong);
+      add("법정", court.file, inv.sub_id, "wrong_game_over_message", "", "게임오버 문구", inv.wrong_game_over_message);
+    }
+    const pr = data.photo_regions;
+    for (const [k, lbl] of [
+      ["reask_line", "사진 다시묻기"],
+      ["original_photo_hint_line", "원본사진 힌트"],
+      ["exit_confirm_line", "미확인 종료경고"],
+      ["exit_evidence_line", "면담종료 확인"],
+    ]) {
+      add("사진메모", pr.file, "__resource__", k, "", lbl, pr.tuning[k] || "");
+    }
+    for (const ph of pr.photos) {
+      for (const reg of ph.regions) {
+        add("사진메모", pr.file, reg.sub_id, "crop_name", "", `사진영역(${ph.clue_id}/${reg.region_id}) 크롭이름`, reg.crop_name);
+        add("사진메모", pr.file, reg.sub_id, "memo_text", "", `사진영역(${ph.clue_id}/${reg.region_id}) 메모문구`, reg.memo_text);
+      }
+    }
+    return rows;
+  }
+
+  function csvEscape(s) {
+    const str = String(s ?? "");
+    if (/[",\r\n]/.test(str)) return `"${str.replace(/"/g, '""')}"`;
+    return str;
+  }
+
+  function exportCsv(data) {
+    const rows = collectCsvRows(data);
+    const lines = ["key,category,label,text"];
+    for (const r of rows) {
+      lines.push([r.key, r.category, r.label, r.text].map(csvEscape).join(","));
+    }
+    return "\ufeff" + lines.join("\r\n");
+  }
+
+  function parseCsvText(text) {
+    const clean = text.replace(/^\ufeff/, "");
+    const rows = [];
+    let row = [];
+    let field = "";
+    let inQuotes = false;
+    for (let i = 0; i < clean.length; i++) {
+      const ch = clean[i];
+      if (inQuotes) {
+        if (ch === '"') {
+          if (clean[i + 1] === '"') {
+            field += '"';
+            i++;
+          } else {
+            inQuotes = false;
+          }
+        } else {
+          field += ch;
+        }
+      } else if (ch === '"') {
+        inQuotes = true;
+      } else if (ch === ",") {
+        row.push(field);
+        field = "";
+      } else if (ch === "\r" || ch === "\n") {
+        if (ch === "\r" && clean[i + 1] === "\n") i++;
+        row.push(field);
+        rows.push(row);
+        row = [];
+        field = "";
+      } else {
+        field += ch;
+      }
+    }
+    if (field.length > 0 || row.length > 0) {
+      row.push(field);
+      rows.push(row);
+    }
+    if (rows.length === 0) return [];
+    const headers = rows[0].map((h) => h.trim());
+    return rows.slice(1).map((r) => {
+      const obj = {};
+      headers.forEach((h, idx) => (obj[h] = r[idx] ?? ""));
+      return obj;
+    });
+  }
+
+  function parseCsvImport(data, csvText) {
+    const currentRows = collectCsvRows(data);
+    const byKey = new Map(currentRows.map((r) => [r.key, r]));
+    const arrayGroups = new Map();
+    for (const r of currentRows) {
+      if (r.kind === "string_array") {
+        const gk = `${r.file}|${r.section}|${r.prop}`;
+        if (!arrayGroups.has(gk)) {
+          arrayGroups.set(gk, { file: r.file, section: r.section, prop: r.prop, items: [], array_kind: r.array_kind, dirty: false });
+        }
+        const grp = arrayGroups.get(gk);
+        const idx = Number(r.index);
+        while (grp.items.length <= idx) grp.items.push("");
+        grp.items[idx] = r.text;
+      }
+    }
+
+    const field_edits = [];
+    const changes = [];
+    let skipped_count = 0;
+
+    for (const row of parseCsvText(csvText)) {
+      const key = (row.key || "").trim();
+      if (!byKey.has(key)) {
+        if (key) skipped_count++;
+        continue;
+      }
+      const cur = byKey.get(key);
+      const newText = row.text ?? "";
+      if (newText === cur.text) continue;
+      changes.push({ key, label: cur.label, old: cur.text, new: newText });
+      if (cur.kind === "string") {
+        field_edits.push({ file: cur.file, section: cur.section, prop: cur.prop, kind: "string", value: newText });
+      } else {
+        const gk = `${cur.file}|${cur.section}|${cur.prop}`;
+        const grp = arrayGroups.get(gk);
+        grp.items[Number(cur.index)] = newText;
+        grp.dirty = true;
+      }
+    }
+
+    for (const grp of arrayGroups.values()) {
+      if (grp.dirty) {
+        field_edits.push({
+          file: grp.file,
+          section: grp.section,
+          prop: grp.prop,
+          kind: "string_array",
+          array_kind: grp.array_kind,
+          value: grp.items,
+        });
+      }
+    }
+
+    return { field_edits, changed_count: changes.length, skipped_count, changes: changes.slice(0, 100) };
+  }
+
+  return {
+    TresDocument,
+    buildDomainData,
+    computeUpdatedFiles,
+    applyPhotoToClueTres,
+    clearPhotoFromClueTres,
+    createUnifiedDiff,
+    exportCsv,
+    parseCsvImport,
+  };
+})();

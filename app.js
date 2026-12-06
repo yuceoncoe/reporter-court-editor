@@ -1,0 +1,2351 @@
+(() => {
+  "use strict";
+
+  // -------------------------------------------------------------------------
+  // State
+  // -------------------------------------------------------------------------
+  const state = {
+    backend: null,
+    data: null,
+    activeTab: "clues",
+    search: "",
+    clueFilter: "all", // all | ev | person | photo
+    fieldSubTab: "floor1", // floor1 | floor2 | floor3 | timeline
+    fieldKindFilter: "all", // all | people | objects
+    interviewSubTab: 0, // session index or "attitude"
+    courtSubTab: "stages", // stages | endings | investigation
+    pendingEdits: new Map(), // key -> { file, section, prop, kind, array_kind, value, original }
+    photoRegionsDraft: [],
+    photoRegionsOriginalJson: "[]",
+    selectedPhotoClueId: null,
+    selectedRegionIdx: 0,
+    pendingCsvImport: null,
+  };
+
+  // Dialogue box length thresholds (characters)
+  const LIMITS = {
+    dialogue: { warn: 75, over: 105 },
+    description: { warn: 110, over: 160 },
+    short: { warn: 24, over: 36 },
+    question: { warn: 30, over: 46 },
+    ending: { warn: 180, over: 260 },
+    note: { warn: 220, over: 400 },
+  };
+
+  const ATTITUDE_LABELS = [
+    "Lv1 매우 우호",
+    "Lv2 우호",
+    "Lv3 보통",
+    "Lv4 경계",
+    "Lv5 매우 경계",
+  ];
+
+  // -------------------------------------------------------------------------
+  // Helpers
+  // -------------------------------------------------------------------------
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+
+  function el(tag, attrs = {}, children = []) {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v === null || v === undefined || v === false) continue;
+      if (k === "class") node.className = v;
+      else if (k === "text") node.textContent = v;
+      else if (k === "html") node.innerHTML = v;
+      else if (k.startsWith("on") && typeof v === "function") {
+        node.addEventListener(k.slice(2).toLowerCase(), v);
+      } else if (k === "dataset") {
+        for (const [dk, dv] of Object.entries(v)) node.dataset[dk] = dv;
+      } else if (v === true) {
+        node.setAttribute(k, "");
+      } else {
+        node.setAttribute(k, String(v));
+      }
+    }
+    for (const child of Array.isArray(children) ? children : [children]) {
+      if (child === null || child === undefined || child === false) continue;
+      node.appendChild(typeof child === "string" ? document.createTextNode(child) : child);
+    }
+    return node;
+  }
+
+  function showToast(msg, type = "ok") {
+    const container = $("#toast-container");
+    const t = el("div", { class: `toast ${type}`, text: msg });
+    container.appendChild(t);
+    setTimeout(() => t.remove(), 3400);
+  }
+
+  function editKey(file, section, prop) {
+    return `${file}|${section}|${prop}`;
+  }
+
+  function getFieldValue(file, section, prop, original) {
+    const key = editKey(file, section, prop);
+    if (state.pendingEdits.has(key)) {
+      return state.pendingEdits.get(key).value;
+    }
+    return original;
+  }
+
+  function isFieldDirty(file, section, prop) {
+    return state.pendingEdits.has(editKey(file, section, prop));
+  }
+
+  function setFieldValue(file, section, prop, value, original, kind = "string", arrayKind = "PackedStringArray") {
+    const key = editKey(file, section, prop);
+    const same =
+      kind === "string_array"
+        ? JSON.stringify(value) === JSON.stringify(original)
+        : value === original;
+    if (same) {
+      state.pendingEdits.delete(key);
+    } else {
+      state.pendingEdits.set(key, {
+        file,
+        section,
+        prop,
+        kind,
+        array_kind: arrayKind,
+        value,
+        original,
+      });
+    }
+    updateDirtyUI();
+  }
+
+  function isPhotoRegionsDirty() {
+    return JSON.stringify(state.photoRegionsDraft) !== state.photoRegionsOriginalJson;
+  }
+
+  function getDirtyCount() {
+    return state.pendingEdits.size + (isPhotoRegionsDirty() ? 1 : 0);
+  }
+
+  function updateDirtyUI() {
+    const count = getDirtyCount();
+    $("#dirty-count").textContent = String(count);
+    $("#btn-diff").disabled = count === 0;
+    $("#btn-save").disabled = count === 0;
+  }
+
+  function buildSavePayload() {
+    const field_edits = Array.from(state.pendingEdits.values()).map((e) => ({
+      file: e.file,
+      section: e.section,
+      prop: e.prop,
+      kind: e.kind,
+      array_kind: e.array_kind,
+      value: e.value,
+    }));
+    const payload = { field_edits };
+    if (isPhotoRegionsDirty()) {
+      payload.photo_regions_update = { photos: state.photoRegionsDraft };
+    }
+    return payload;
+  }
+
+  function matchesSearch(...texts) {
+    const q = state.search.trim().toLowerCase();
+    if (!q) return true;
+    return texts.some((t) => {
+      if (Array.isArray(t)) return t.some((x) => String(x || "").toLowerCase().includes(q));
+      return String(t || "").toLowerCase().includes(q);
+    });
+  }
+
+  function countChars(text) {
+    return (text || "").replace(/\n/g, "").length;
+  }
+
+  function formatCounter(text, limit) {
+    const len = countChars(text);
+    const lines = (text || "").split("\n").length;
+    const lineNote = lines > 1 ? ` · ${lines}줄` : "";
+    let cls = "char-counter";
+    let warn = "";
+    if (limit) {
+      if (len > limit.over) {
+        cls += " over";
+        warn = " · 길이 초과 주의";
+      } else if (len >= limit.warn) {
+        cls += " warn";
+        warn = " · 다소 김";
+      }
+    }
+    return { cls, text: `${len}자${lineNote}${warn}` };
+  }
+
+  // -------------------------------------------------------------------------
+  // Reusable Field Components
+  // -------------------------------------------------------------------------
+  function createTextField({
+    file,
+    section,
+    prop,
+    label,
+    original,
+    multiline = true,
+    limit = LIMITS.dialogue,
+    placeholder = "",
+  }) {
+    const current = getFieldValue(file, section, prop, original);
+    const dirty = isFieldDirty(file, section, prop);
+    const counterInfo = formatCounter(current, limit);
+    const counterEl = el("span", { class: counterInfo.cls, text: counterInfo.text });
+    const revertBtn = el("button", {
+      class: "revert-btn",
+      text: "↺ 되돌리기",
+      type: "button",
+      style: dirty ? "" : "display:none",
+    });
+
+    const inputEl = multiline
+      ? el("textarea", {
+          class: "field-textarea",
+          rows: Math.min(6, Math.max(2, Math.ceil((current || "").length / 42) + ((current || "").split("\n").length - 1))),
+          placeholder,
+        })
+      : el("input", {
+          class: "field-input",
+          type: "text",
+          placeholder,
+        });
+    inputEl.value = current || "";
+
+    const row = el("div", { class: `field-row${dirty ? " field-dirty" : ""}` }, [
+      el("div", { class: "field-label-bar" }, [
+        el("span", { class: "field-label", text: label }),
+        el("div", { class: "field-meta" }, [counterEl, revertBtn]),
+      ]),
+      inputEl,
+    ]);
+
+    const sync = (val) => {
+      setFieldValue(file, section, prop, val, original, "string");
+      const nowDirty = isFieldDirty(file, section, prop);
+      row.classList.toggle("field-dirty", nowDirty);
+      revertBtn.style.display = nowDirty ? "" : "none";
+      const ci = formatCounter(val, limit);
+      counterEl.className = ci.cls;
+      counterEl.textContent = ci.text;
+    };
+
+    inputEl.addEventListener("input", () => sync(inputEl.value));
+    revertBtn.addEventListener("click", () => {
+      inputEl.value = original || "";
+      sync(original || "");
+    });
+
+    return row;
+  }
+
+  function createArrayField({
+    file,
+    section,
+    prop,
+    label,
+    original,
+    arrayKind = "PackedStringArray",
+    limit = LIMITS.dialogue,
+    fixedLabels = null,
+    allowAddRemove = true,
+  }) {
+    const origArr = Array.isArray(original) ? original : [];
+    const wrapper = el("div", { class: "field-row" });
+
+    function renderList() {
+      wrapper.innerHTML = "";
+      const currentArr = [...getFieldValue(file, section, prop, origArr)];
+      const dirty = isFieldDirty(file, section, prop);
+      wrapper.className = `field-row${dirty ? " field-dirty" : ""}`;
+
+      const revertBtn = el("button", {
+        class: "revert-btn",
+        text: "↺ 전체 되돌리기",
+        type: "button",
+        style: dirty ? "" : "display:none",
+        onClick: () => {
+          setFieldValue(file, section, prop, [...origArr], origArr, "string_array", arrayKind);
+          renderList();
+        },
+      });
+
+      const addBtn = allowAddRemove
+        ? el("button", {
+            class: "btn btn-ghost btn-sm",
+            text: "+ 대사 추가",
+            type: "button",
+            onClick: () => {
+              const next = [...currentArr, ""];
+              setFieldValue(file, section, prop, next, origArr, "string_array", arrayKind);
+              renderList();
+            },
+          })
+        : null;
+
+      wrapper.appendChild(
+        el("div", { class: "field-label-bar" }, [
+          el("span", { class: "field-label", text: `${label} (${currentArr.length}줄)` }),
+          el("div", { class: "field-meta" }, [revertBtn, addBtn]),
+        ])
+      );
+
+      const listEl = el("div", { class: "line-list" });
+      currentArr.forEach((lineText, idx) => {
+        const ci = formatCounter(lineText, limit);
+        const counterEl = el("span", { class: ci.cls, text: ci.text });
+        const ta = el("textarea", {
+          class: "field-textarea",
+          rows: Math.min(5, Math.max(2, Math.ceil((lineText || "").length / 44))),
+        });
+        ta.value = lineText || "";
+        ta.addEventListener("input", () => {
+          const next = [...getFieldValue(file, section, prop, origArr)];
+          next[idx] = ta.value;
+          setFieldValue(file, section, prop, next, origArr, "string_array", arrayKind);
+          const nowDirty = isFieldDirty(file, section, prop);
+          wrapper.classList.toggle("field-dirty", nowDirty);
+          revertBtn.style.display = nowDirty ? "" : "none";
+          const c2 = formatCounter(ta.value, limit);
+          counterEl.className = c2.cls;
+          counterEl.textContent = c2.text;
+        });
+
+        const idxLabel = fixedLabels && fixedLabels[idx] ? fixedLabels[idx] : `#${idx + 1}`;
+        const delBtn = allowAddRemove
+          ? el("button", {
+              class: "line-del-btn",
+              text: "×",
+              type: "button",
+              title: "이 줄 삭제",
+              onClick: () => {
+                const next = [...getFieldValue(file, section, prop, origArr)];
+                next.splice(idx, 1);
+                setFieldValue(file, section, prop, next, origArr, "string_array", arrayKind);
+                renderList();
+              },
+            })
+          : null;
+
+        listEl.appendChild(
+          el("div", { class: "line-item" }, [
+            el("span", {
+              class: "line-idx",
+              text: idxLabel,
+              style: fixedLabels ? "min-width:86px; text-align:left;" : "",
+            }),
+            el("div", { class: "line-item-body" }, [
+              ta,
+              el("div", { class: "field-meta", style: "margin-top:3px; justify-content:flex-end;" }, [counterEl]),
+            ]),
+            delBtn,
+          ])
+        );
+      });
+
+      wrapper.appendChild(listEl);
+    }
+
+    renderList();
+    return wrapper;
+  }
+
+  // -------------------------------------------------------------------------
+  // Photo Upload Helper
+  // -------------------------------------------------------------------------
+  async function uploadCluePhoto(clue, fileObj) {
+    if (!fileObj || !state.backend) return;
+    try {
+      showToast("사진을 업로드하는 중...", "ok");
+      const json = await state.backend.uploadPhoto(clue.file, fileObj);
+      clue.photo_path = json.photo_path;
+      clue.photo_url = json.photo_url;
+      showToast(`"${clue.display_name}" 사진이 교체되었습니다.`, "ok");
+      renderWorkspace();
+    } catch (err) {
+      showToast(err.message, "err");
+    }
+  }
+
+  async function clearCluePhoto(clue) {
+    if (!state.backend) return;
+    if (!confirm(`"${clue.display_name}"의 커스텀 이미지를 해제하고 기본 도형 그림으로 되돌릴까요?`)) return;
+    try {
+      await state.backend.clearPhoto(clue.file);
+      clue.photo_path = "";
+      clue.photo_url = "";
+      showToast("기본 도형 그림으로 되돌렸습니다.", "ok");
+      renderWorkspace();
+    } catch (err) {
+      showToast(err.message, "err");
+    }
+  }
+
+  function createPhotoUploadBox(clue) {
+    const fileInput = el("input", {
+      type: "file",
+      accept: "image/png,image/jpeg,image/webp",
+      hidden: true,
+      onChange: (e) => uploadCluePhoto(clue, e.target.files[0]),
+    });
+
+    const subjectName = state.data.meta.photo_subject_names[clue.photo_subject] || `#${clue.photo_subject}`;
+    const preview = el(
+      "div",
+      { class: "photo-preview-frame" },
+      clue.photo_url
+        ? [el("img", { src: clue.photo_url, alt: clue.display_name })]
+        : [el("span", { text: `기본 도형 그림\n${subjectName}` })]
+    );
+
+    const box = el("div", { class: "photo-upload-box" }, [
+      preview,
+      el("div", { class: "photo-upload-actions" }, [
+        el("button", {
+          class: "btn btn-ghost btn-sm",
+          type: "button",
+          text: clue.photo_url ? "이미지 교체" : "이미지 올리기",
+          onClick: () => fileInput.click(),
+        }),
+        clue.photo_url
+          ? el("button", {
+              class: "btn btn-danger-ghost btn-sm",
+              type: "button",
+              text: "기본 도형으로",
+              onClick: () => clearCluePhoto(clue),
+            })
+          : null,
+        el("button", {
+          class: "btn btn-ghost btn-sm",
+          type: "button",
+          text: "🔍 핵심 영역",
+          onClick: () => {
+            state.selectedPhotoClueId = clue.id;
+            state.selectedRegionIdx = 0;
+            switchTab("photo_regions");
+          },
+        }),
+      ]),
+      el("div", { style: "font-size:11px; color:var(--ink-muted);", text: "PNG/JPG/WEBP 드래그 앤 드롭" }),
+      fileInput,
+    ]);
+
+    box.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      box.classList.add("dragover");
+    });
+    box.addEventListener("dragleave", () => box.classList.remove("dragover"));
+    box.addEventListener("drop", (e) => {
+      e.preventDefault();
+      box.classList.remove("dragover");
+      if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+        uploadCluePhoto(clue, e.dataTransfer.files[0]);
+      }
+    });
+
+    return box;
+  }
+
+  // -------------------------------------------------------------------------
+  // Tab Renderers
+  // -------------------------------------------------------------------------
+  function renderCluesTab() {
+    const frag = document.createDocumentFragment();
+    frag.appendChild(
+      el("div", { class: "section-header" }, [
+        el("div", {}, [
+          el("h2", { text: "증거 · 인물 · 사진 단서" }),
+          el("p", {
+            class: "section-desc",
+            text: "수첩에 표시되는 증거 이름·설명·캡션·인물 메모를 수정하고, 사진 증거의 이미지를 직접 교체할 수 있습니다.",
+          }),
+        ]),
+      ])
+    );
+
+    const pills = [
+      ["all", "전체"],
+      ["ev", "핵심 증거 (ev)"],
+      ["person", "인물 (person)"],
+      ["photo", "배경 사진 (photo)"],
+    ];
+    frag.appendChild(
+      el(
+        "div",
+        { class: "pill-bar" },
+        pills.map(([id, text]) =>
+          el("button", {
+            class: `pill${state.clueFilter === id ? " active" : ""}`,
+            text,
+            onClick: () => {
+              state.clueFilter = id;
+              renderWorkspace();
+            },
+          })
+        )
+      )
+    );
+
+    const clues = state.data.clues.filter((c) => {
+      if (state.clueFilter === "ev" && !c.filename.startsWith("ev")) return false;
+      if (state.clueFilter === "person" && !c.filename.startsWith("person_")) return false;
+      if (state.clueFilter === "photo" && !c.filename.startsWith("photo_")) return false;
+      return matchesSearch(c.id, c.display_name, c.description, c.photo_caption, c.person_note, c.filename);
+    });
+
+    if (clues.length === 0) {
+      frag.appendChild(el("div", { class: "empty-state", text: "조건에 맞는 증거/인물이 없습니다." }));
+      return frag;
+    }
+
+    for (const clue of clues) {
+      const tagClass = clue.kind === 2 ? "tag-photo" : clue.kind === 3 ? "tag-person" : "tag-ev";
+      const fields = el("div", { style: "display:flex; flex-direction:column; gap:10px;" }, [
+        createTextField({
+          file: clue.file,
+          section: "__resource__",
+          prop: "display_name",
+          label: "표시 이름 (display_name)",
+          original: clue.display_name,
+          multiline: false,
+          limit: LIMITS.short,
+        }),
+        createTextField({
+          file: clue.file,
+          section: "__resource__",
+          prop: "description",
+          label: "설명 (description)",
+          original: clue.description,
+          multiline: true,
+          limit: LIMITS.description,
+        }),
+      ]);
+
+      if (clue.kind === 2) {
+        fields.appendChild(
+          createTextField({
+            file: clue.file,
+            section: "__resource__",
+            prop: "photo_caption",
+            label: "폴라로이드 하단 손글씨 캡션 (photo_caption)",
+            original: clue.photo_caption,
+            multiline: false,
+            limit: LIMITS.short,
+          })
+        );
+      }
+      if (clue.kind === 3) {
+        fields.appendChild(
+          createTextField({
+            file: clue.file,
+            section: "__resource__",
+            prop: "person_note",
+            label: "인물 카드 한 줄 메모 (person_note)",
+            original: clue.person_note,
+            multiline: false,
+            limit: LIMITS.short,
+          })
+        );
+      }
+      if (clue.kind === 4) {
+        fields.appendChild(
+          createTextField({
+            file: clue.file,
+            section: "__resource__",
+            prop: "transcript_line",
+            label: "녹취 라벨 대사 (transcript_line)",
+            original: clue.transcript_line,
+            multiline: true,
+            limit: LIMITS.dialogue,
+          })
+        );
+      }
+      if (clue.kind === 5) {
+        fields.appendChild(
+          createTextField({
+            file: clue.file,
+            section: "__resource__",
+            prop: "memo_text",
+            label: "목격 메모 본문 (memo_text)",
+            original: clue.memo_text,
+            multiline: true,
+            limit: LIMITS.description,
+          })
+        );
+      }
+
+      const bodyContent =
+        clue.kind === 2
+          ? el("div", { class: "clue-grid" }, [createPhotoUploadBox(clue), fields])
+          : fields;
+
+      frag.appendChild(
+        el("div", { class: "card" }, [
+          el("div", { class: "card-header" }, [
+            el("div", { class: "card-title-group" }, [
+              el("span", { class: `tag ${tagClass}`, text: clue.kind_label }),
+              el("h3", { class: "card-title", text: clue.display_name || clue.id }),
+              el("span", { class: "tag tag-id", text: clue.id }),
+              clue.photo_url ? el("span", { class: "tag tag-person", text: "커스텀 이미지" }) : null,
+            ]),
+            el("span", { style: "font-size:11px; color:var(--ink-muted);", text: clue.filename }),
+          ]),
+          el("div", { class: "card-body" }, [bodyContent]),
+        ])
+      );
+    }
+    return frag;
+  }
+
+  function renderOpeningTab() {
+    const op = state.data.opening;
+    const frag = document.createDocumentFragment();
+    frag.appendChild(
+      el("div", { class: "section-header" }, [
+        el("div", {}, [
+          el("h2", { text: "오프닝 시퀀스 대사" }),
+          el("p", { class: "section-desc", text: "게임 시작 시 표시되는 타이틀 카드와 오프닝 대사를 편집합니다." }),
+        ]),
+      ])
+    );
+
+    const steps = op.steps.filter((s) => matchesSearch(s.speaker, s.text, s.note, s.sub_id));
+    if (steps.length === 0) {
+      frag.appendChild(el("div", { class: "empty-state", text: "검색 결과가 없습니다." }));
+      return frag;
+    }
+
+    for (const step of steps) {
+      const kindTag = step.kind === 0 ? "타이틀 카드" : "대사";
+      const right = el("div", { style: "display:flex; flex-direction:column; gap:10px;" }, [
+        step.kind === 1
+          ? createTextField({
+              file: op.file,
+              section: step.sub_id,
+              prop: "speaker",
+              label: "화자 (speaker)",
+              original: step.speaker,
+              multiline: false,
+              limit: LIMITS.short,
+            })
+          : null,
+        createTextField({
+          file: op.file,
+          section: step.sub_id,
+          prop: "text",
+          label: step.kind === 0 ? "타이틀 카드 문구 (text)" : "대사 (text)",
+          original: step.text,
+          multiline: true,
+          limit: LIMITS.dialogue,
+        }),
+        step.note
+          ? createTextField({
+              file: op.file,
+              section: step.sub_id,
+              prop: "note",
+              label: "연출 메모 (note, 화면 미노출)",
+              original: step.note,
+              multiline: true,
+              limit: LIMITS.note,
+            })
+          : null,
+      ]);
+
+      const content = step.image_url
+        ? el("div", { class: "opening-row" }, [
+            el("img", { class: "opening-thumb", src: step.image_url, alt: `Step ${step.index}` }),
+            right,
+          ])
+        : right;
+
+      frag.appendChild(
+        el("div", { class: "card" }, [
+          el("div", { class: "card-header" }, [
+            el("div", { class: "card-title-group" }, [
+              el("span", { class: "tag", text: `#${step.index}` }),
+              el("span", { class: `tag ${step.kind === 0 ? "tag-warn" : "tag-ev"}`, text: kindTag }),
+              el("h3", { class: "card-title", text: step.speaker || "타이틀 카드" }),
+            ]),
+            el("span", { class: "tag tag-id", text: step.sub_id }),
+          ]),
+          el("div", { class: "card-body" }, [content]),
+        ])
+      );
+    }
+    return frag;
+  }
+
+  function renderFieldTab() {
+    const field = state.data.field;
+    const frag = document.createDocumentFragment();
+    frag.appendChild(
+      el("div", { class: "section-header" }, [
+        el("div", {}, [
+          el("h2", { text: "현장 취재 (1~3층 · 시간대 · 컷신)" }),
+          el("p", { class: "section-desc", text: "각 층의 인물 대화·질문·오브젝트 조사 문구 및 시간 전환 카드를 편집합니다." }),
+        ]),
+      ])
+    );
+
+    const subTabs = [
+      ...field.floors.map((fl) => [fl.floor_id, fl.floor_label]),
+      ["timeline", "시간대 · 컷신"],
+    ];
+    frag.appendChild(
+      el(
+        "div",
+        { class: "pill-bar" },
+        subTabs.map(([id, text]) =>
+          el("button", {
+            class: `pill${state.fieldSubTab === id ? " active" : ""}`,
+            text,
+            onClick: () => {
+              state.fieldSubTab = id;
+              renderWorkspace();
+            },
+          })
+        )
+      )
+    );
+
+    if (state.fieldSubTab === "timeline") {
+      const tl = field.timeline;
+      for (const ph of tl.phases) {
+        if (!matchesSearch(ph.time_label, ph.card_line, ph.sub_id)) continue;
+        frag.appendChild(
+          el("div", { class: "card" }, [
+            el("div", { class: "card-header" }, [
+              el("div", { class: "card-title-group" }, [
+                el("span", { class: "tag tag-warn", text: "시간대" }),
+                el("h3", { class: "card-title", text: ph.time_label }),
+                el("span", { class: "tag tag-id", text: ph.sub_id }),
+              ]),
+            ]),
+            el("div", { class: "card-body" }, [
+              createTextField({
+                file: tl.file,
+                section: ph.sub_id,
+                prop: "time_label",
+                label: "시간대 이름 (time_label)",
+                original: ph.time_label,
+                multiline: false,
+                limit: LIMITS.short,
+              }),
+              createTextField({
+                file: tl.file,
+                section: ph.sub_id,
+                prop: "card_line",
+                label: "전환 카드 문구 (card_line)",
+                original: ph.card_line,
+                multiline: true,
+                limit: LIMITS.dialogue,
+              }),
+            ]),
+          ])
+        );
+      }
+      for (const cs of tl.cutscenes) {
+        if (!matchesSearch(cs.speaker, cs.lines, cs.photo_card_caption, cs.sub_id)) continue;
+        frag.appendChild(
+          el("div", { class: "card" }, [
+            el("div", { class: "card-header" }, [
+              el("div", { class: "card-title-group" }, [
+                el("span", { class: "tag tag-photo", text: "컷신" }),
+                el("h3", { class: "card-title", text: `${cs.speaker} (${cs.floor_id}, 페이즈 ${cs.phase})` }),
+              ]),
+            ]),
+            el("div", { class: "card-body" }, [
+              createTextField({
+                file: tl.file,
+                section: cs.sub_id,
+                prop: "speaker",
+                label: "화자/장소명 (speaker)",
+                original: cs.speaker,
+                multiline: false,
+                limit: LIMITS.short,
+              }),
+              createArrayField({
+                file: tl.file,
+                section: cs.sub_id,
+                prop: "lines",
+                label: "컷신 대사 (lines)",
+                original: cs.lines,
+              }),
+              createTextField({
+                file: tl.file,
+                section: cs.sub_id,
+                prop: "photo_card_caption",
+                label: "촬영 카드 캡션 (photo_card_caption)",
+                original: cs.photo_card_caption,
+                multiline: false,
+                limit: LIMITS.dialogue,
+              }),
+            ]),
+          ])
+        );
+      }
+      return frag;
+    }
+
+    const floor = field.floors.find((f) => f.floor_id === state.fieldSubTab) || field.floors[0];
+    if (!floor) return frag;
+
+    frag.appendChild(
+      el("div", { class: "pill-bar" }, [
+        ["all", "전체 보기"],
+        ["people", `인물 대사 (${floor.people.length})`],
+        ["objects", `오브젝트 (${floor.objects.length})`],
+      ].map(([id, text]) =>
+        el("button", {
+          class: `pill${state.fieldKindFilter === id ? " active" : ""}`,
+          text,
+          onClick: () => {
+            state.fieldKindFilter = id;
+            renderWorkspace();
+          },
+        })
+      ))
+    );
+
+    if (state.fieldKindFilter !== "objects") {
+      for (const p of floor.people) {
+        const qTexts = p.questions.flatMap((q) => [q.label, ...q.lines, ...q.variant_lines, ...q.post_clue_lines]);
+        if (
+          !matchesSearch(
+            p.display_name,
+            p.id,
+            p.greeting_lines,
+            p.leave_lines,
+            p.resume_line,
+            p.farewell_lines,
+            p.repeat_line,
+            qTexts
+          )
+        ) {
+          continue;
+        }
+        const body = el("div", { class: "card-body" }, [
+          createArrayField({
+            file: floor.file,
+            section: p.sub_id,
+            prop: "greeting_lines",
+            label: "첫인사 대사 (greeting_lines)",
+            original: p.greeting_lines,
+          }),
+          createTextField({
+            file: floor.file,
+            section: p.sub_id,
+            prop: "resume_line",
+            label: "다시 말 걸었을 때 (resume_line)",
+            original: p.resume_line,
+            multiline: true,
+          }),
+          createArrayField({
+            file: floor.file,
+            section: p.sub_id,
+            prop: "leave_lines",
+            label: "잠시 자리 비울 때 (leave_lines)",
+            original: p.leave_lines,
+          }),
+          createArrayField({
+            file: floor.file,
+            section: p.sub_id,
+            prop: "farewell_lines",
+            label: "모든 질문 완료 후 작별 (farewell_lines)",
+            original: p.farewell_lines,
+          }),
+          createTextField({
+            file: floor.file,
+            section: p.sub_id,
+            prop: "repeat_line",
+            label: "대화 완료 후 반복 대사 (repeat_line)",
+            original: p.repeat_line,
+            multiline: true,
+          }),
+        ]);
+
+        for (const q of p.questions) {
+          const qBlock = el("div", { class: "sub-block" }, [
+            el("div", { class: "sub-block-title" }, [
+              el("span", { class: "tag tag-ev", text: `질문 ${q.id}` }),
+              el("span", { text: q.label }),
+              q.evidence_id ? el("span", { class: "tag tag-warn", text: `증거: ${q.evidence_id}` }) : null,
+            ]),
+            createTextField({
+              file: floor.file,
+              section: q.sub_id,
+              prop: "label",
+              label: "질문 버튼 텍스트 (label)",
+              original: q.label,
+              multiline: false,
+              limit: LIMITS.question,
+            }),
+            createArrayField({
+              file: floor.file,
+              section: q.sub_id,
+              prop: "lines",
+              label: "답변 대사 (lines)",
+              original: q.lines,
+            }),
+            q.has_variant
+              ? createArrayField({
+                  file: floor.file,
+                  section: q.sub_id,
+                  prop: "variant_lines",
+                  label: "시간대 변형 답변 (variant_lines)",
+                  original: q.variant_lines,
+                })
+              : null,
+            q.has_post_clue
+              ? createArrayField({
+                  file: floor.file,
+                  section: q.sub_id,
+                  prop: "post_clue_lines",
+                  label: "단서 획득 후 답변 (post_clue_lines)",
+                  original: q.post_clue_lines,
+                })
+              : null,
+          ]);
+          body.appendChild(qBlock);
+        }
+
+        frag.appendChild(
+          el("div", { class: "card" }, [
+            el("div", { class: "card-header" }, [
+              el("div", { class: "card-title-group" }, [
+                el("span", { class: "tag tag-person", text: "인물" }),
+                el("h3", { class: "card-title", text: p.display_name }),
+                el("span", { class: "tag tag-id", text: p.id }),
+              ]),
+              el("span", {
+                style: "font-size:11px; color:var(--ink-muted);",
+                text: `등장 페이즈 ${p.first_phase}~${p.last_phase || "끝"}`,
+              }),
+            ]),
+            body,
+          ])
+        );
+      }
+    }
+
+    if (state.fieldKindFilter !== "people") {
+      for (const obj of floor.objects) {
+        const stTexts = obj.phase_states.flatMap((s) => [s.line, ...s.result_lines]);
+        if (!matchesSearch(obj.display_name, obj.id, obj.lines, obj.repeat_line, stTexts)) continue;
+        const body = el("div", { class: "card-body" }, [
+          createTextField({
+            file: floor.file,
+            section: obj.sub_id,
+            prop: "display_name",
+            label: "오브젝트 이름 (display_name)",
+            original: obj.display_name,
+            multiline: false,
+            limit: LIMITS.short,
+          }),
+          createArrayField({
+            file: floor.file,
+            section: obj.sub_id,
+            prop: "lines",
+            label: "조사 대사 (lines)",
+            original: obj.lines,
+          }),
+          createTextField({
+            file: floor.file,
+            section: obj.sub_id,
+            prop: "repeat_line",
+            label: "재조사 대사 (repeat_line)",
+            original: obj.repeat_line,
+            multiline: true,
+          }),
+        ]);
+
+        for (const st of obj.phase_states) {
+          if (!st.line && !st.has_result_lines) continue;
+          body.appendChild(
+            el("div", { class: "sub-block" }, [
+              el("div", { class: "sub-block-title" }, [
+                el("span", { class: "tag", text: `상태 ${st.sub_id}` }),
+                el("span", {
+                  style: "font-size:11px; color:var(--ink-muted);",
+                  text: `페이즈 ${st.first_phase}~${st.last_phase || "끝"}${st.required_clue ? ` · 필요단서: ${st.required_clue}` : ""}`,
+                }),
+              ]),
+              st.line
+                ? createTextField({
+                    file: floor.file,
+                    section: st.sub_id,
+                    prop: "line",
+                    label: "상태 문구 (line)",
+                    original: st.line,
+                    multiline: true,
+                  })
+                : null,
+              st.has_result_lines
+                ? createArrayField({
+                    file: floor.file,
+                    section: st.sub_id,
+                    prop: "result_lines",
+                    label: "상태 결과 대사 (result_lines)",
+                    original: st.result_lines,
+                  })
+                : null,
+            ])
+          );
+        }
+
+        frag.appendChild(
+          el("div", { class: "card" }, [
+            el("div", { class: "card-header" }, [
+              el("div", { class: "card-title-group" }, [
+                el("span", { class: "tag", text: "오브젝트" }),
+                el("h3", { class: "card-title", text: obj.display_name }),
+                el("span", { class: "tag tag-id", text: obj.id }),
+              ]),
+            ]),
+            body,
+          ])
+        );
+      }
+    }
+
+    return frag;
+  }
+
+  function renderInterviewsTab() {
+    const iv = state.data.interviews;
+    const frag = document.createDocumentFragment();
+    frag.appendChild(
+      el("div", { class: "section-header" }, [
+        el("div", {}, [
+          el("h2", { text: "형사 · 휴정 면담 대사" }),
+          el("p", { class: "section-desc", text: "면담 진술, 증거 제시 반박 반응(태도 5단계 포함), 질문 선택지를 편집합니다." }),
+        ]),
+      ])
+    );
+
+    const pills = [
+      ...iv.sessions.map((s, idx) => [idx, s.title]),
+      ["attitude", "태도 최고경계 추궁"],
+    ];
+    frag.appendChild(
+      el(
+        "div",
+        { class: "pill-bar" },
+        pills.map(([id, text]) =>
+          el("button", {
+            class: `pill${state.interviewSubTab === id ? " active" : ""}`,
+            text,
+            onClick: () => {
+              state.interviewSubTab = id;
+              renderWorkspace();
+            },
+          })
+        )
+      )
+    );
+
+    if (state.interviewSubTab === "attitude") {
+      const att = iv.attitude_tuning;
+      frag.appendChild(
+        el("div", { class: "card" }, [
+          el("div", { class: "card-header" }, [
+            el("h3", { class: "card-title", text: "형사 태도 최고 경계(Lv5) 추궁 대사" }),
+          ]),
+          el("div", { class: "card-body" }, [
+            createTextField({
+              file: att.file,
+              section: "__resource__",
+              prop: "accusation_line",
+              label: "추궁 대사 (accusation_line)",
+              original: att.accusation_line,
+              multiline: true,
+            }),
+          ]),
+        ])
+      );
+      return frag;
+    }
+
+    const sess = iv.sessions[state.interviewSubTab] || iv.sessions[0];
+    if (!sess) return frag;
+
+    if (matchesSearch(sess.wrong_reaction_line, sess.already_resolved_line, sess.closing_line, "공통", "마무리")) {
+      frag.appendChild(
+        el("div", { class: "card" }, [
+          el("div", { class: "card-header" }, [
+            el("h3", { class: "card-title", text: `${sess.title} — 공통 대사` }),
+          ]),
+          el("div", { class: "card-body" }, [
+            createTextField({
+              file: sess.file,
+              section: "__resource__",
+              prop: "wrong_reaction_line",
+              label: "오답 증거 제시 시 (wrong_reaction_line)",
+              original: sess.wrong_reaction_line,
+            }),
+            createTextField({
+              file: sess.file,
+              section: "__resource__",
+              prop: "already_resolved_line",
+              label: "이미 해결된 진술에 재제시 시 (already_resolved_line)",
+              original: sess.already_resolved_line,
+            }),
+            createTextField({
+              file: sess.file,
+              section: "__resource__",
+              prop: "closing_line",
+              label: "면담 마무리 (closing_line)",
+              original: sess.closing_line,
+            }),
+          ]),
+        ])
+      );
+    }
+
+    for (const st of sess.statements) {
+      const chTexts = st.challenges.flatMap((c) => [c.clue_id, c.reaction_line, c.reveal_info, ...c.level_lines]);
+      if (!matchesSearch(st.id, st.line, st.blocks_advance_line, chTexts)) continue;
+
+      const body = el("div", { class: "card-body" }, [
+        createTextField({
+          file: sess.file,
+          section: st.sub_id,
+          prop: "line",
+          label: "형사 진술 (line)",
+          original: st.line,
+        }),
+        st.has_blocks_advance_line
+          ? createTextField({
+              file: sess.file,
+              section: st.sub_id,
+              prop: "blocks_advance_line",
+              label: "해결 전 다음 진행 차단 문구 (blocks_advance_line)",
+              original: st.blocks_advance_line,
+            })
+          : null,
+      ]);
+
+      for (const ch of st.challenges) {
+        body.appendChild(
+          el("div", { class: "sub-block" }, [
+            el("div", { class: "sub-block-title" }, [
+              el("span", { class: "tag tag-ev", text: `정답 증거: ${ch.clue_id}` }),
+              ch.reveal_statement_id
+                ? el("span", { class: "tag", text: `해금 진술: ${ch.reveal_statement_id}` })
+                : null,
+            ]),
+            createTextField({
+              file: sess.file,
+              section: ch.sub_id,
+              prop: "reaction_line",
+              label: "기본 반박 반응 (reaction_line)",
+              original: ch.reaction_line,
+            }),
+            ch.has_level_lines
+              ? createArrayField({
+                  file: sess.file,
+                  section: ch.sub_id,
+                  prop: "level_lines",
+                  label: "형사 태도 단계별 반응 (level_lines)",
+                  original: ch.level_lines,
+                  arrayKind: "Array[String]",
+                  fixedLabels: ATTITUDE_LABELS,
+                  allowAddRemove: false,
+                })
+              : null,
+            createTextField({
+              file: sess.file,
+              section: ch.sub_id,
+              prop: "reveal_info",
+              label: "확보 정보 요약 배너 (reveal_info)",
+              original: ch.reveal_info,
+              multiline: false,
+              limit: LIMITS.dialogue,
+            }),
+          ])
+        );
+      }
+
+      frag.appendChild(
+        el("div", { class: "card" }, [
+          el("div", { class: "card-header" }, [
+            el("div", { class: "card-title-group" }, [
+              el("span", { class: `tag ${st.is_hidden ? "tag-warn" : "tag-ev"}`, text: st.is_hidden ? "숨김 진술" : "진술" }),
+              el("h3", { class: "card-title", text: `진술 ${st.id}` }),
+            ]),
+            el("span", { class: "tag tag-id", text: st.sub_id }),
+          ]),
+          body,
+        ])
+      );
+    }
+
+    if (sess.choices.length > 0) {
+      const visibleChoices = sess.choices.filter((c) => matchesSearch(c.id, c.question, c.answer_line));
+      if (visibleChoices.length > 0) {
+        frag.appendChild(el("h3", { style: "margin: 24px 0 10px;", text: "기자 질문 선택지 (choices)" }));
+        for (const ch of visibleChoices) {
+          frag.appendChild(
+            el("div", { class: "card" }, [
+              el("div", { class: "card-header" }, [
+                el("div", { class: "card-title-group" }, [
+                  el("span", { class: "tag tag-person", text: `선택지 ${ch.id}` }),
+                  ch.available_after_statement_id
+                    ? el("span", { class: "tag", text: `조건: ${ch.available_after_statement_id} 이후` })
+                    : null,
+                ]),
+              ]),
+              el("div", { class: "card-body" }, [
+                createTextField({
+                  file: sess.file,
+                  section: ch.sub_id,
+                  prop: "question",
+                  label: "기자 질문 버튼 (question)",
+                  original: ch.question,
+                  multiline: false,
+                  limit: LIMITS.question,
+                }),
+                createTextField({
+                  file: sess.file,
+                  section: ch.sub_id,
+                  prop: "answer_line",
+                  label: "형사 답변 (answer_line)",
+                  original: ch.answer_line,
+                }),
+              ]),
+            ])
+          );
+        }
+      }
+    }
+
+    return frag;
+  }
+
+  function renderCourtTab() {
+    const court = state.data.court;
+    const frag = document.createDocumentFragment();
+    frag.appendChild(
+      el("div", { class: "section-header" }, [
+        el("div", {}, [
+          el("h2", { text: "법정 공방 · 엔딩 · 수사 발표" }),
+          el("p", { class: "section-desc", text: "증인 신문 대사, 검사 반박, 4종 엔딩 본문, 수사본부 발표 문구를 편집합니다." }),
+        ]),
+      ])
+    );
+
+    frag.appendChild(
+      el("div", { class: "pill-bar" }, [
+        ["stages", `법정 공방 (${court.stages.length})`],
+        ["endings", `엔딩 (${court.endings.length})`],
+        ["investigation", "수사본부 발표"],
+      ].map(([id, text]) =>
+        el("button", {
+          class: `pill${state.courtSubTab === id ? " active" : ""}`,
+          text,
+          onClick: () => {
+            state.courtSubTab = id;
+            renderWorkspace();
+          },
+        })
+      ))
+    );
+
+    if (state.courtSubTab === "stages") {
+      for (const st of court.stages) {
+        if (
+          !matchesSearch(
+            st.witness_name,
+            st.testimony_text,
+            st.prosecutor_line_broken,
+            st.prosecutor_line_standing,
+            st.correct_line,
+            st.wrong_line,
+            st.missing_lines
+          )
+        ) {
+          continue;
+        }
+        frag.appendChild(
+          el("div", { class: "card" }, [
+            el("div", { class: "card-header" }, [
+              el("div", { class: "card-title-group" }, [
+                el("span", { class: "tag tag-ev", text: `${st.round_number}라운드` }),
+                el("h3", { class: "card-title", text: `증인: ${st.witness_name}` }),
+                el("span", { class: "tag tag-id", text: st.correct_clue_ids.join(", ") }),
+              ]),
+            ]),
+            el("div", { class: "card-body" }, [
+              createTextField({
+                file: court.file,
+                section: st.sub_id,
+                prop: "testimony_text",
+                label: "증인 증언 (testimony_text)",
+                original: st.testimony_text,
+              }),
+              createTextField({
+                file: court.file,
+                section: st.sub_id,
+                prop: "prosecutor_line_broken",
+                label: "검사 반박 — 증거 확보 시 (prosecutor_line_broken)",
+                original: st.prosecutor_line_broken,
+                limit: LIMITS.description,
+              }),
+              st.has_missing_lines
+                ? createArrayField({
+                    file: court.file,
+                    section: st.sub_id,
+                    prop: "missing_lines",
+                    label: "검사 부분 부족 대사 (missing_lines)",
+                    original: st.missing_lines,
+                    arrayKind: "Array[String]",
+                    allowAddRemove: false,
+                  })
+                : null,
+              createTextField({
+                file: court.file,
+                section: st.sub_id,
+                prop: "prosecutor_line_standing",
+                label: "검사 반박 실패 시 (prosecutor_line_standing)",
+                original: st.prosecutor_line_standing,
+              }),
+              createTextField({
+                file: court.file,
+                section: st.sub_id,
+                prop: "correct_line",
+                label: "증인 붕괴/자백 대사 (correct_line)",
+                original: st.correct_line,
+              }),
+              createTextField({
+                file: court.file,
+                section: st.sub_id,
+                prop: "wrong_line",
+                label: "증인 버팀 대사 (wrong_line)",
+                original: st.wrong_line,
+              }),
+            ]),
+          ])
+        );
+      }
+    } else if (state.courtSubTab === "endings") {
+      for (const ed of court.endings) {
+        if (!matchesSearch(ed.id, ed.title, ed.text)) continue;
+        frag.appendChild(
+          el("div", { class: "card" }, [
+            el("div", { class: "card-header" }, [
+              el("div", { class: "card-title-group" }, [
+                el("span", { class: "tag tag-warn", text: ed.id }),
+                el("h3", { class: "card-title", text: ed.title }),
+              ]),
+            ]),
+            el("div", { class: "card-body" }, [
+              createTextField({
+                file: court.file,
+                section: ed.sub_id,
+                prop: "title",
+                label: "엔딩 제목 (title)",
+                original: ed.title,
+                multiline: false,
+                limit: LIMITS.short,
+              }),
+              createTextField({
+                file: court.file,
+                section: ed.sub_id,
+                prop: "text",
+                label: "엔딩 본문 (text)",
+                original: ed.text,
+                multiline: true,
+                limit: LIMITS.ending,
+              }),
+            ]),
+          ])
+        );
+      }
+    } else if (court.investigation) {
+      const inv = court.investigation;
+      frag.appendChild(
+        el("div", { class: "card" }, [
+          el("div", { class: "card-header" }, [
+            el("h3", { class: "card-title", text: "수사본부 발표 및 게임오버 문구" }),
+          ]),
+          el("div", { class: "card-body" }, [
+            createTextField({
+              file: court.file,
+              section: inv.sub_id,
+              prop: "announce_line_culprit",
+              label: "진범 특정 발표 (announce_line_culprit)",
+              original: inv.announce_line_culprit,
+            }),
+            createTextField({
+              file: court.file,
+              section: inv.sub_id,
+              prop: "announce_line_wrong",
+              label: "오판 발표 (announce_line_wrong)",
+              original: inv.announce_line_wrong,
+            }),
+            createTextField({
+              file: court.file,
+              section: inv.sub_id,
+              prop: "wrong_game_over_message",
+              label: "게임오버 안내 문구 (wrong_game_over_message)",
+              original: inv.wrong_game_over_message,
+            }),
+          ]),
+        ])
+      );
+    }
+
+    return frag;
+  }
+
+  // -------------------------------------------------------------------------
+  // Visual Photo Key Region Editor Tab
+  // -------------------------------------------------------------------------
+  function getOrCreatePhotoEntry(clueId) {
+    let entry = state.photoRegionsDraft.find((p) => p.clue_id === clueId);
+    if (!entry) {
+      entry = { set_sub_id: `s_${clueId}`, clue_id: clueId, regions: [] };
+      state.photoRegionsDraft.push(entry);
+    }
+    return entry;
+  }
+
+  function renderPhotoRegionsTab() {
+    const frag = document.createDocumentFragment();
+    frag.appendChild(
+      el("div", { class: "section-header" }, [
+        el("div", {}, [
+          el("h2", { text: "사진 증거 이미지 & 핵심 영역 편집기" }),
+          el("p", {
+            class: "section-desc",
+            text: "사진을 선택해 이미지를 교체하고, 사진 위에서 핵심 영역(사각형/원형)을 마우스로 드래그해 위치와 크기를 설정하세요.",
+          }),
+        ]),
+      ])
+    );
+
+    const photoClues = state.data.clues.filter((c) => c.kind === 2);
+    if (!state.selectedPhotoClueId && photoClues.length > 0) {
+      // Prefer first clue that already has regions
+      const firstWithRegion = state.photoRegionsDraft.find((p) => p.regions.length > 0);
+      state.selectedPhotoClueId = firstWithRegion ? firstWithRegion.clue_id : photoClues[0].id;
+    }
+
+    const selectedClue = photoClues.find((c) => c.id === state.selectedPhotoClueId) || photoClues[0];
+    const photoEntry = selectedClue
+      ? state.photoRegionsDraft.find((p) => p.clue_id === selectedClue.id)
+      : null;
+    const regions = photoEntry ? photoEntry.regions : [];
+    if (state.selectedRegionIdx >= regions.length) {
+      state.selectedRegionIdx = Math.max(0, regions.length - 1);
+    }
+
+    // Left panel: photo clues list
+    const listPanel = el(
+      "div",
+      { class: "photo-list-panel" },
+      photoClues.map((c) => {
+        const pe = state.photoRegionsDraft.find((p) => p.clue_id === c.id);
+        const rCount = pe ? pe.regions.length : 0;
+        return el(
+          "button",
+          {
+            class: `photo-list-item${selectedClue && c.id === selectedClue.id ? " active" : ""}`,
+            onClick: () => {
+              state.selectedPhotoClueId = c.id;
+              state.selectedRegionIdx = 0;
+              renderWorkspace();
+            },
+          },
+          [
+            el("span", { class: "photo-list-name", text: c.display_name || c.id }),
+            el("span", {
+              class: "photo-list-meta",
+              text: `${rCount > 0 ? `🔍 영역 ${rCount}개` : "영역 없음"}${c.photo_url ? " · 🖼 커스텀" : ""}`,
+            }),
+          ]
+        );
+      })
+    );
+
+    // Center panel: toolbar + canvas
+    const fileInput = el("input", {
+      type: "file",
+      accept: "image/png,image/jpeg,image/webp",
+      hidden: true,
+      onChange: (e) => selectedClue && uploadCluePhoto(selectedClue, e.target.files[0]),
+    });
+
+    const addRegion = (shape) => {
+      if (!selectedClue) return;
+      const entry = getOrCreatePhotoEntry(selectedClue.id);
+      const n = entry.regions.length + 1;
+      entry.regions.push({
+        sub_id: `r_${selectedClue.id}_${n}`,
+        region_id: `${selectedClue.id}_region_${n}`,
+        shape,
+        rect: { x: 0.35, y: 0.35, w: 0.25, h: 0.22 },
+        circle_center: { x: 0.5, y: 0.5 },
+        circle_radius: 0.12,
+        crop_name: `${selectedClue.display_name} — 핵심 부분`,
+        memo_text: "",
+      });
+      state.selectedRegionIdx = entry.regions.length - 1;
+      updateDirtyUI();
+      renderWorkspace();
+    };
+
+    const canvas = el("canvas", { id: "region-canvas", width: 520, height: 520 });
+    const canvasPanel = el("div", { class: "canvas-panel" }, [
+      el("div", { class: "canvas-toolbar" }, [
+        el("button", { class: "btn btn-primary btn-sm", text: "+ 사각형 영역", onClick: () => addRegion(0) }),
+        el("button", { class: "btn btn-ghost btn-sm", text: "+ 원형 영역", onClick: () => addRegion(1) }),
+        el("div", { class: "spacer" }),
+        el("button", {
+          class: "btn btn-ghost btn-sm",
+          text: selectedClue && selectedClue.photo_url ? "🖼 이미지 교체" : "🖼 이미지 올리기",
+          onClick: () => fileInput.click(),
+        }),
+        selectedClue && selectedClue.photo_url
+          ? el("button", {
+              class: "btn btn-danger-ghost btn-sm",
+              text: "기본 도형으로",
+              onClick: () => clearCluePhoto(selectedClue),
+            })
+          : null,
+        fileInput,
+      ]),
+      el("div", { class: "canvas-wrap" }, [canvas]),
+      el("div", {
+        style: "font-size:12px; color:var(--ink-soft);",
+        text: "💡 영역 안쪽을 드래그하면 이동, 주황색 꼭짓점 핸들을 드래그하면 크기가 조절됩니다. (좌표는 0~1 정규화)",
+      }),
+    ]);
+
+    // Right panel: inspector for selected region
+    const inspector = el("div", { class: "inspector-panel" });
+    if (regions.length === 0) {
+      inspector.appendChild(
+        el("div", {
+          class: "empty-state",
+          style: "padding:24px 12px;",
+          text: "이 사진에는 아직 핵심 영역이 없습니다.\n위의 '+ 사각형 영역' 또는 '+ 원형 영역' 버튼을 눌러 추가하세요.",
+        })
+      );
+    } else {
+      // Region selector pills
+      inspector.appendChild(
+        el(
+          "div",
+          { class: "pill-bar", style: "margin-bottom:4px;" },
+          regions.map((r, idx) =>
+            el("button", {
+              class: `pill${idx === state.selectedRegionIdx ? " active" : ""}`,
+              text: `영역 #${idx + 1}`,
+              onClick: () => {
+                state.selectedRegionIdx = idx;
+                renderWorkspace();
+              },
+            })
+          )
+        )
+      );
+
+      const reg = regions[state.selectedRegionIdx];
+      const onRegChange = () => {
+        updateDirtyUI();
+        drawRegionCanvas(canvas, selectedClue, regions);
+      };
+
+      // region_id
+      const idInput = el("input", { class: "field-input", value: reg.region_id });
+      idInput.addEventListener("input", () => {
+        reg.region_id = idInput.value.trim();
+        onRegChange();
+      });
+
+      // shape select
+      const shapeSelect = el("select", { class: "field-input" }, [
+        el("option", { value: "0", text: "사각형 (RECT)", selected: reg.shape === 0 }),
+        el("option", { value: "1", text: "원형 (CIRCLE)", selected: reg.shape === 1 }),
+      ]);
+      shapeSelect.addEventListener("change", () => {
+        reg.shape = Number(shapeSelect.value);
+        updateDirtyUI();
+        renderWorkspace();
+      });
+
+      // crop_name
+      const cropInput = el("input", { class: "field-input", value: reg.crop_name });
+      cropInput.addEventListener("input", () => {
+        reg.crop_name = cropInput.value;
+        onRegChange();
+      });
+
+      // memo_text
+      const memoTa = el("textarea", { class: "field-textarea", rows: 3 });
+      memoTa.value = reg.memo_text || "";
+      const memoCounter = el("span", {
+        class: formatCounter(reg.memo_text, LIMITS.dialogue).cls,
+        text: formatCounter(reg.memo_text, LIMITS.dialogue).text,
+      });
+      memoTa.addEventListener("input", () => {
+        reg.memo_text = memoTa.value;
+        const ci = formatCounter(reg.memo_text, LIMITS.dialogue);
+        memoCounter.className = ci.cls;
+        memoCounter.textContent = ci.text;
+        onRegChange();
+      });
+
+      inspector.appendChild(
+        el("div", { class: "field-row" }, [el("span", { class: "field-label", text: "영역 ID (region_id)" }), idInput])
+      );
+      inspector.appendChild(
+        el("div", { class: "field-row" }, [el("span", { class: "field-label", text: "영역 모양" }), shapeSelect])
+      );
+      inspector.appendChild(
+        el("div", { class: "field-row" }, [
+          el("span", { class: "field-label", text: "확대 크롭 이름 (crop_name)" }),
+          cropInput,
+        ])
+      );
+      inspector.appendChild(
+        el("div", { class: "field-row" }, [
+          el("div", { class: "field-label-bar" }, [
+            el("span", { class: "field-label", text: "핵심 메모 문구 (memo_text)" }),
+            memoCounter,
+          ]),
+          memoTa,
+        ])
+      );
+
+      // Numeric coordinate controls
+      const makeNumInput = (labelText, val, setter) => {
+        const inp = el("input", { type: "number", step: "0.01", min: "0", max: "1", value: Number(val).toFixed(3) });
+        inp.addEventListener("input", () => {
+          const n = parseFloat(inp.value);
+          if (!Number.isNaN(n)) {
+            setter(Math.max(0, Math.min(1, n)));
+            onRegChange();
+          }
+        });
+        return el("label", {}, [labelText, inp]);
+      };
+
+      if (reg.shape === 0) {
+        inspector.appendChild(
+          el("div", { class: "coord-grid", id: "coord-grid" }, [
+            makeNumInput("X (왼쪽)", reg.rect.x, (v) => (reg.rect.x = v)),
+            makeNumInput("Y (위쪽)", reg.rect.y, (v) => (reg.rect.y = v)),
+            makeNumInput("W (너비)", reg.rect.w, (v) => (reg.rect.w = Math.max(0.02, v))),
+            makeNumInput("H (높이)", reg.rect.h, (v) => (reg.rect.h = Math.max(0.02, v))),
+          ])
+        );
+      } else {
+        inspector.appendChild(
+          el("div", { class: "coord-grid", id: "coord-grid" }, [
+            makeNumInput("중심 X", reg.circle_center.x, (v) => (reg.circle_center.x = v)),
+            makeNumInput("중심 Y", reg.circle_center.y, (v) => (reg.circle_center.y = v)),
+            makeNumInput("반지름 (너비 비례)", reg.circle_radius, (v) => (reg.circle_radius = Math.max(0.02, v))),
+          ])
+        );
+      }
+
+      inspector.appendChild(
+        el("button", {
+          class: "btn btn-danger-ghost btn-sm",
+          text: "이 핵심 영역 삭제",
+          onClick: () => {
+            regions.splice(state.selectedRegionIdx, 1);
+            if (regions.length === 0 && photoEntry) {
+              const idx = state.photoRegionsDraft.indexOf(photoEntry);
+              if (idx >= 0) state.photoRegionsDraft.splice(idx, 1);
+            }
+            state.selectedRegionIdx = Math.max(0, state.selectedRegionIdx - 1);
+            updateDirtyUI();
+            renderWorkspace();
+          },
+        })
+      );
+    }
+
+    frag.appendChild(el("div", { class: "region-editor-layout" }, [listPanel, canvasPanel, inspector]));
+
+    // Common photo_regions.tres lines
+    const pr = state.data.photo_regions;
+    frag.appendChild(
+      el("div", { class: "card", style: "margin-top:20px;" }, [
+        el("div", { class: "card-header" }, [
+          el("h3", { class: "card-title", text: "사진 제시 · 면담 종료 공통 안내 문구 (photo_regions.tres)" }),
+        ]),
+        el("div", { class: "card-body" }, [
+          createTextField({
+            file: pr.file,
+            section: "__resource__",
+            prop: "reask_line",
+            label: "핵심 영역 미지정 시 되묻기 (reask_line)",
+            original: pr.tuning.reask_line,
+            multiline: false,
+          }),
+          createTextField({
+            file: pr.file,
+            section: "__resource__",
+            prop: "original_photo_hint_line",
+            label: "원본 사진 힌트 문구 (original_photo_hint_line)",
+            original: pr.tuning.original_photo_hint_line,
+            multiline: false,
+          }),
+          createTextField({
+            file: pr.file,
+            section: "__resource__",
+            prop: "exit_confirm_line",
+            label: "미확인 사진 있을 때 종료 경고 (exit_confirm_line)",
+            original: pr.tuning.exit_confirm_line,
+            multiline: false,
+          }),
+          createTextField({
+            file: pr.file,
+            section: "__resource__",
+            prop: "exit_evidence_line",
+            label: "면담 종료 확인 문구 (exit_evidence_line)",
+            original: pr.tuning.exit_evidence_line,
+            multiline: false,
+          }),
+        ]),
+      ])
+    );
+
+    // Initialize interactive canvas after mount
+    requestAnimationFrame(() => initRegionCanvas(canvas, selectedClue, regions));
+    return frag;
+  }
+
+  // Interactive Canvas for Photo Key Regions
+  const imgCache = new Map();
+
+  function drawRegionCanvas(canvas, clue, regions) {
+    if (!canvas) return;
+    const aspect = state.data.meta.picture_aspect || 0.975;
+    const W = 500;
+    const H = Math.round(W / aspect);
+    if (canvas.width !== W || canvas.height !== H) {
+      canvas.width = W;
+      canvas.height = H;
+    }
+    const ctx = canvas.getContext("2d");
+    ctx.clearRect(0, 0, W, H);
+
+    // Background
+    if (clue && clue.photo_url) {
+      let img = imgCache.get(clue.photo_url);
+      if (!img) {
+        img = new Image();
+        img.onload = () => drawRegionCanvas(canvas, clue, regions);
+        img.src = clue.photo_url;
+        imgCache.set(clue.photo_url, img);
+      }
+      if (img.complete && img.naturalWidth > 0) {
+        ctx.drawImage(img, 0, 0, W, H);
+      } else {
+        ctx.fillStyle = "#2d2824";
+        ctx.fillRect(0, 0, W, H);
+      }
+    } else {
+      ctx.fillStyle = "#2d2824";
+      ctx.fillRect(0, 0, W, H);
+      // Subtle 10% grid
+      ctx.strokeStyle = "rgba(255,255,255,0.08)";
+      ctx.lineWidth = 1;
+      for (let i = 1; i < 10; i++) {
+        ctx.beginPath();
+        ctx.moveTo((W * i) / 10, 0);
+        ctx.lineTo((W * i) / 10, H);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(0, (H * i) / 10);
+        ctx.lineTo(W, (H * i) / 10);
+        ctx.stroke();
+      }
+      ctx.fillStyle = "rgba(255,255,255,0.45)";
+      ctx.font = "14px sans-serif";
+      ctx.textAlign = "center";
+      const subj = clue ? state.data.meta.photo_subject_names[clue.photo_subject] || clue.id : "";
+      ctx.fillText("기본 도형 그림 (커스텀 이미지를 올리면 여기에 표시됩니다)", W / 2, H / 2 - 10);
+      ctx.fillText(subj, W / 2, H / 2 + 14);
+    }
+
+    // Draw regions
+    regions.forEach((reg, idx) => {
+      const selected = idx === state.selectedRegionIdx;
+      ctx.save();
+      ctx.strokeStyle = selected ? "#ff8c38" : "#56d49b";
+      ctx.fillStyle = selected ? "rgba(255, 140, 56, 0.22)" : "rgba(86, 212, 155, 0.16)";
+      ctx.lineWidth = selected ? 3 : 2;
+
+      if (reg.shape === 0) {
+        const x = reg.rect.x * W;
+        const y = reg.rect.y * H;
+        const w = reg.rect.w * W;
+        const h = reg.rect.h * H;
+        ctx.fillRect(x, y, w, h);
+        ctx.strokeRect(x, y, w, h);
+        // Label tag
+        ctx.fillStyle = selected ? "#ff8c38" : "#2e7d4f";
+        ctx.fillRect(x, Math.max(0, y - 20), 64, 20);
+        ctx.fillStyle = "#fff";
+        ctx.font = "bold 12px sans-serif";
+        ctx.textAlign = "left";
+        ctx.fillText(`영역 #${idx + 1}`, x + 6, Math.max(14, y - 6));
+        // Resize handle at bottom-right
+        if (selected) {
+          ctx.fillStyle = "#ff8c38";
+          ctx.fillRect(x + w - 7, y + h - 7, 14, 14);
+          ctx.strokeStyle = "#fff";
+          ctx.lineWidth = 2;
+          ctx.strokeRect(x + w - 7, y + h - 7, 14, 14);
+        }
+      } else {
+        const cx = reg.circle_center.x * W;
+        const cy = reg.circle_center.y * H;
+        const r = reg.circle_radius * W;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = selected ? "#ff8c38" : "#2e7d4f";
+        ctx.fillRect(cx - 30, Math.max(0, cy - r - 22), 64, 20);
+        ctx.fillStyle = "#fff";
+        ctx.font = "bold 12px sans-serif";
+        ctx.textAlign = "left";
+        ctx.fillText(`영역 #${idx + 1}`, cx - 24, Math.max(14, cy - r - 8));
+        if (selected) {
+          ctx.fillStyle = "#ff8c38";
+          ctx.fillRect(cx + r - 7, cy - 7, 14, 14);
+          ctx.strokeStyle = "#fff";
+          ctx.lineWidth = 2;
+          ctx.strokeRect(cx + r - 7, cy - 7, 14, 14);
+        }
+      }
+      ctx.restore();
+    });
+  }
+
+  function initRegionCanvas(canvas, clue, regions) {
+    drawRegionCanvas(canvas, clue, regions);
+    let dragMode = null; // "move" | "resize"
+    let startNorm = { x: 0, y: 0 };
+    let startSnap = null;
+
+    const getNorm = (e) => {
+      const rect = canvas.getBoundingClientRect();
+      return {
+        x: Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
+        y: Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)),
+      };
+    };
+
+    canvas.onmousedown = (e) => {
+      if (regions.length === 0) return;
+      const p = getNorm(e);
+      const W = canvas.width;
+      const H = canvas.height;
+
+      // Check selected region handle first
+      const sel = regions[state.selectedRegionIdx];
+      if (sel) {
+        if (sel.shape === 0) {
+          const hx = sel.rect.x + sel.rect.w;
+          const hy = sel.rect.y + sel.rect.h;
+          if (Math.hypot((p.x - hx) * W, (p.y - hy) * H) <= 14) {
+            dragMode = "resize";
+            startNorm = p;
+            startSnap = JSON.parse(JSON.stringify(sel));
+            return;
+          }
+        } else {
+          const hx = sel.circle_center.x + sel.circle_radius;
+          const hy = sel.circle_center.y;
+          if (Math.hypot((p.x - hx) * W, (p.y - hy) * H) <= 14) {
+            dragMode = "resize";
+            startNorm = p;
+            startSnap = JSON.parse(JSON.stringify(sel));
+            return;
+          }
+        }
+      }
+
+      // Hit test regions to select & move
+      for (let i = regions.length - 1; i >= 0; i--) {
+        const r = regions[i];
+        let hit = false;
+        if (r.shape === 0) {
+          hit = p.x >= r.rect.x && p.x <= r.rect.x + r.rect.w && p.y >= r.rect.y && p.y <= r.rect.y + r.rect.h;
+        } else {
+          hit = Math.hypot((p.x - r.circle_center.x) * W, (p.y - r.circle_center.y) * H) <= r.circle_radius * W;
+        }
+        if (hit) {
+          if (state.selectedRegionIdx !== i) {
+            state.selectedRegionIdx = i;
+            renderWorkspace();
+            return;
+          }
+          dragMode = "move";
+          startNorm = p;
+          startSnap = JSON.parse(JSON.stringify(r));
+          return;
+        }
+      }
+    };
+
+    window.onmousemove = (e) => {
+      if (!dragMode || !startSnap) return;
+      const reg = regions[state.selectedRegionIdx];
+      if (!reg) return;
+      const p = getNorm(e);
+      const dx = p.x - startNorm.x;
+      const dy = p.y - startNorm.y;
+
+      if (reg.shape === 0) {
+        if (dragMode === "move") {
+          reg.rect.x = Math.max(0, Math.min(1 - startSnap.rect.w, startSnap.rect.x + dx));
+          reg.rect.y = Math.max(0, Math.min(1 - startSnap.rect.h, startSnap.rect.y + dy));
+        } else {
+          reg.rect.w = Math.max(0.03, Math.min(1 - startSnap.rect.x, startSnap.rect.w + dx));
+          reg.rect.h = Math.max(0.03, Math.min(1 - startSnap.rect.y, startSnap.rect.h + dy));
+        }
+      } else {
+        if (dragMode === "move") {
+          reg.circle_center.x = Math.max(0, Math.min(1, startSnap.circle_center.x + dx));
+          reg.circle_center.y = Math.max(0, Math.min(1, startSnap.circle_center.y + dy));
+        } else {
+          const W = canvas.width;
+          const H = canvas.height;
+          const dist = Math.hypot((p.x - reg.circle_center.x) * W, (p.y - reg.circle_center.y) * H);
+          reg.circle_radius = Math.max(0.03, Math.min(0.5, dist / W));
+        }
+      }
+      updateDirtyUI();
+      drawRegionCanvas(canvas, clue, regions);
+    };
+
+    window.onmouseup = () => {
+      if (dragMode) {
+        dragMode = null;
+        startSnap = null;
+        renderWorkspace();
+      }
+    };
+  }
+
+  // -------------------------------------------------------------------------
+  // Navigation & Counts
+  // -------------------------------------------------------------------------
+  function updateSidebarCounts() {
+    if (!state.data) return;
+    $("#count-clues").textContent = String(state.data.clues.length);
+    $("#count-opening").textContent = String(state.data.opening.steps.length);
+    const fieldCount = state.data.field.floors.reduce(
+      (acc, f) => acc + f.people.length + f.objects.length,
+      state.data.field.timeline.phases.length + state.data.field.timeline.cutscenes.length
+    );
+    $("#count-field").textContent = String(fieldCount);
+    const ivCount = state.data.interviews.sessions.reduce((acc, s) => acc + s.statements.length + s.choices.length, 0);
+    $("#count-interviews").textContent = String(ivCount);
+    $("#count-court").textContent = String(state.data.court.stages.length + state.data.court.endings.length);
+    const prCount = state.photoRegionsDraft.reduce((acc, p) => acc + p.regions.length, 0);
+    $("#count-photo_regions").textContent = String(prCount);
+  }
+
+  function switchTab(tab) {
+    state.activeTab = tab;
+    $$(".nav-item").forEach((btn) => btn.classList.toggle("active", btn.dataset.tab === tab));
+    renderWorkspace();
+  }
+
+  function renderWorkspace() {
+    if (!state.data) return;
+    updateSidebarCounts();
+    const ws = $("#workspace");
+    ws.innerHTML = "";
+    let content;
+    switch (state.activeTab) {
+      case "clues":
+        content = renderCluesTab();
+        break;
+      case "opening":
+        content = renderOpeningTab();
+        break;
+      case "field":
+        content = renderFieldTab();
+        break;
+      case "interviews":
+        content = renderInterviewsTab();
+        break;
+      case "court":
+        content = renderCourtTab();
+        break;
+      case "photo_regions":
+        content = renderPhotoRegionsTab();
+        break;
+      default:
+        content = document.createDocumentFragment();
+    }
+    ws.appendChild(content);
+  }
+
+  // -------------------------------------------------------------------------
+  // Diff, Save, Backup, CSV
+  // -------------------------------------------------------------------------
+  function openModal(id) {
+    $(`#${id}`).classList.remove("hidden");
+  }
+  function closeModal(id) {
+    $(`#${id}`).classList.add("hidden");
+  }
+
+  function renderDiffHtml(diffText) {
+    return diffText
+      .split("\n")
+      .map((line) => {
+        const esc = line.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        if (line.startsWith("+") && !line.startsWith("+++")) return `<span class="diff-add">${esc}</span>`;
+        if (line.startsWith("-") && !line.startsWith("---")) return `<span class="diff-del">${esc}</span>`;
+        if (line.startsWith("@@")) return `<span class="diff-hunk">${esc}</span>`;
+        return esc;
+      })
+      .join("\n");
+  }
+
+  async function openDiffModal() {
+    if (!state.backend) return;
+    const body = $("#diff-body");
+    body.innerHTML = '<div class="loading-state">변경사항을 계산하는 중...</div>';
+    const commitInput = $("#gh-commit-msg");
+    if (commitInput) {
+      commitInput.classList.toggle("hidden", state.backend.mode !== "github");
+      commitInput.value = "";
+    }
+    openModal("modal-diff");
+    try {
+      const diffs = await state.backend.previewDiff(buildSavePayload());
+      body.innerHTML = "";
+      if (!diffs || diffs.length === 0) {
+        body.appendChild(el("div", { class: "empty-state", text: "실제 변경된 내용이 없습니다." }));
+        return;
+      }
+      for (const d of diffs) {
+        body.appendChild(
+          el("div", { class: "diff-file" }, [
+            el("div", { class: "diff-file-title", text: d.file }),
+            el("pre", { class: "diff-pre", html: renderDiffHtml(d.diff) }),
+          ])
+        );
+      }
+    } catch (err) {
+      body.innerHTML = `<div class="empty-state">${err.message}</div>`;
+    }
+  }
+
+  async function saveChanges() {
+    if (!state.backend || getDirtyCount() === 0) return;
+    const commitInput = $("#gh-commit-msg");
+    const commitMsg = commitInput && !commitInput.classList.contains("hidden") ? commitInput.value.trim() : "";
+    try {
+      showToast(state.backend.mode === "github" ? "GitHub에 커밋하는 중..." : "저장하는 중...", "ok");
+      const json = await state.backend.saveEdits(buildSavePayload(), commitMsg);
+      closeModal("modal-diff");
+      const extra = json.backup_id ? ` (${json.backup_id})` : "";
+      showToast(`저장 완료! ${json.saved_files.length}개 파일 반영${extra}`, "ok");
+      await loadData();
+    } catch (err) {
+      showToast(err.message, "err");
+    }
+  }
+
+  function revertAll() {
+    if (!confirm("저장하지 않은 모든 변경사항을 원래대로 되돌릴까요?")) return;
+    state.pendingEdits.clear();
+    state.photoRegionsDraft = JSON.parse(state.photoRegionsOriginalJson);
+    updateDirtyUI();
+    closeModal("modal-diff");
+    renderWorkspace();
+    showToast("모든 변경사항을 되돌렸습니다.", "ok");
+  }
+
+  async function openBackupsModal() {
+    if (!state.backend) return;
+    const body = $("#backups-body");
+    const titleEl = $("#backups-modal-title");
+    if (titleEl) {
+      titleEl.textContent = state.backend.mode === "github" ? "GitHub 최근 변경 커밋" : "자동 백업 복원";
+    }
+    body.innerHTML = '<div class="loading-state">목록을 불러오는 중...</div>';
+    openModal("modal-backups");
+    try {
+      const backups = await state.backend.listBackups();
+      body.innerHTML = "";
+      if (!backups || backups.length === 0) {
+        body.appendChild(el("div", { class: "empty-state", text: "아직 저장된 백업/기록이 없습니다." }));
+        return;
+      }
+      for (const bk of backups) {
+        const actionBtn = bk.readonly
+          ? el("a", {
+              class: "btn btn-ghost btn-sm",
+              href: bk.url,
+              target: "_blank",
+              rel: "noopener",
+              text: "GitHub에서 보기",
+            })
+          : el("button", {
+              class: "btn btn-ghost btn-sm",
+              text: "이 시점으로 복원",
+              onClick: async () => {
+                if (!confirm(`${bk.id} 백업 시점으로 파일을 복원할까요?`)) return;
+                try {
+                  const restored = await state.backend.restoreBackup(bk.id);
+                  closeModal("modal-backups");
+                  showToast(`${restored.length}개 파일을 복원했습니다.`, "ok");
+                  await loadData();
+                } catch (err) {
+                  showToast(err.message, "err");
+                }
+              },
+            });
+
+        body.appendChild(
+          el("div", { class: "backup-row" }, [
+            el("div", {}, [
+              el("strong", { text: bk.id }),
+              el("div", {
+                style: "font-size:12px; color:var(--ink-soft);",
+                text: bk.readonly ? bk.files[0] : `${bk.files.length}개 파일: ${bk.files.join(", ")}`,
+              }),
+            ]),
+            actionBtn,
+          ])
+        );
+      }
+    } catch (err) {
+      body.innerHTML = `<div class="empty-state">${err.message}</div>`;
+    }
+  }
+
+  async function handleCsvUpload(fileObj) {
+    if (!fileObj || !state.backend || !state.data) return;
+    const text = await fileObj.text();
+    try {
+      const json = await state.backend.parseCsvImport(state.data, text);
+      state.pendingCsvImport = json;
+      const body = $("#csv-body");
+      body.innerHTML = "";
+      if (json.changed_count === 0) {
+        body.appendChild(el("div", { class: "empty-state", text: "현재 데이터와 다른 항목이 없습니다." }));
+        $("#btn-apply-csv").disabled = true;
+      } else {
+        $("#btn-apply-csv").disabled = false;
+        body.appendChild(
+          el("p", {
+            text: `총 ${json.changed_count}개 항목이 변경됩니다.${json.skipped_count ? ` (알 수 없는 키 ${json.skipped_count}건 건너뜀)` : ""}`,
+          })
+        );
+        const table = el("table", { class: "csv-table" }, [
+          el("thead", {}, [
+            el("tr", {}, [
+              el("th", { text: "항목" }),
+              el("th", { text: "기존 내용" }),
+              el("th", { text: "변경 내용" }),
+            ]),
+          ]),
+          el(
+            "tbody",
+            {},
+            json.changes.map((c) =>
+              el("tr", {}, [
+                el("td", { text: c.label }),
+                el("td", { text: c.old, style: "color:var(--ink-soft);" }),
+                el("td", { text: c.new, style: "font-weight:600; color:var(--accent-hover);" }),
+              ])
+            )
+          ),
+        ]);
+        body.appendChild(table);
+      }
+      openModal("modal-csv");
+    } catch (err) {
+      showToast(err.message, "err");
+    }
+  }
+
+  async function applyCsvImport() {
+    if (!state.backend || !state.pendingCsvImport || state.pendingCsvImport.changed_count === 0) return;
+    try {
+      const json = await state.backend.saveEdits(
+        { field_edits: state.pendingCsvImport.field_edits },
+        `content: CSV 일괄 반영 (${state.pendingCsvImport.changed_count}개 항목)`
+      );
+      closeModal("modal-csv");
+      showToast(`CSV 반영 완료! (${json.saved_files.length}개 파일 저장)`, "ok");
+      state.pendingCsvImport = null;
+      await loadData();
+    } catch (err) {
+      showToast(err.message, "err");
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Connection & Bootstrap
+  // -------------------------------------------------------------------------
+  const GH_STORAGE_KEY = "reporter_editor_gh_cfg_v1";
+
+  function restoreSavedGhForm() {
+    try {
+      const raw = localStorage.getItem(GH_STORAGE_KEY);
+      if (!raw) return;
+      const cfg = JSON.parse(raw);
+      if (cfg.repo) $("#gh-repo").value = cfg.repo;
+      if (cfg.branch) $("#gh-branch").value = cfg.branch;
+      if (cfg.token) $("#gh-token").value = cfg.token;
+    } catch {
+      // ignore
+    }
+  }
+
+  function openConnectModal() {
+    restoreSavedGhForm();
+    if (!window.showDirectoryPicker) {
+      $("#btn-pick-folder").disabled = true;
+      $("#folder-api-note").textContent =
+        "현재 브라우저는 로컬 폴더 직접 열기를 지원하지 않습니다. Chrome/Edge를 사용하거나 오른쪽 GitHub 연결을 이용하세요.";
+    }
+    $("#btn-close-connect").style.display = state.backend ? "" : "none";
+    openModal("modal-connect");
+  }
+
+  async function connectBackend(backend) {
+    state.backend = backend;
+    $("#connection-label").textContent = backend.label;
+    $("#workspace").innerHTML = '<div class="loading-state">게임 데이터를 불러오는 중...</div>';
+    closeModal("modal-connect");
+    await loadData();
+  }
+
+  async function loadData() {
+    if (!state.backend) return;
+    const json = await state.backend.loadAll();
+    state.data = json;
+    state.pendingEdits.clear();
+    state.photoRegionsDraft = JSON.parse(JSON.stringify(json.photo_regions.photos || []));
+    state.photoRegionsOriginalJson = JSON.stringify(state.photoRegionsDraft);
+    updateDirtyUI();
+    renderWorkspace();
+  }
+
+  function bindEvents() {
+    $$(".nav-item").forEach((btn) => {
+      btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+    });
+
+    $("#global-search").addEventListener("input", (e) => {
+      state.search = e.target.value;
+      $("#search-count").textContent = state.search.trim() ? "필터 적용됨" : "";
+      renderWorkspace();
+    });
+
+    $("#btn-connect").addEventListener("click", openConnectModal);
+    $("#btn-diff").addEventListener("click", openDiffModal);
+    $("#btn-save").addEventListener("click", saveChanges);
+    $("#btn-confirm-save").addEventListener("click", saveChanges);
+    $("#btn-revert-all").addEventListener("click", revertAll);
+    $("#btn-backups").addEventListener("click", openBackupsModal);
+
+    $("#btn-export-csv").addEventListener("click", () => {
+      if (state.backend && state.data) state.backend.exportCsv(state.data);
+    });
+    $("#btn-import-csv").addEventListener("click", () => {
+      if (!state.backend) return;
+      const inp = $("#csv-file-input");
+      inp.value = "";
+      inp.click();
+    });
+    $("#csv-file-input").addEventListener("change", (e) => handleCsvUpload(e.target.files[0]));
+    $("#btn-apply-csv").addEventListener("click", applyCsvImport);
+
+    // Local Folder Picker
+    $("#btn-pick-folder").addEventListener("click", async () => {
+      try {
+        const handle = await window.showDirectoryPicker({ mode: "readwrite" });
+        await connectBackend(new window.EditorStorage.LocalFolderBackend(handle));
+        showToast("로컬 프로젝트 폴더에 연결되었습니다.", "ok");
+      } catch (err) {
+        if (err && err.name !== "AbortError") {
+          showToast(err.message || "폴더를 열지 못했습니다.", "err");
+        }
+      }
+    });
+
+    // GitHub Connect
+    $("#btn-connect-gh").addEventListener("click", async () => {
+      const repoStr = ($("#gh-repo").value || "").trim();
+      const branch = ($("#gh-branch").value || "main").trim();
+      const token = ($("#gh-token").value || "").trim();
+      const remember = $("#gh-remember").checked;
+      const parts = repoStr.split("/");
+      if (parts.length !== 2 || !parts[0] || !parts[1]) {
+        showToast("저장소를 '소유자/저장소이름' 형식으로 입력해 주세요.", "err");
+        return;
+      }
+      if (remember) {
+        localStorage.setItem(GH_STORAGE_KEY, JSON.stringify({ repo: repoStr, branch, token }));
+      } else {
+        localStorage.removeItem(GH_STORAGE_KEY);
+      }
+      try {
+        await connectBackend(
+          new window.EditorStorage.GitHubBackend({ owner: parts[0], repo: parts[1], branch, token })
+        );
+        showToast("GitHub 저장소에서 데이터를 불러왔습니다.", "ok");
+      } catch (err) {
+        state.backend = null;
+        openConnectModal();
+        showToast(err.message || "GitHub 연결 실패", "err");
+      }
+    });
+
+    $$("[data-close-modal]").forEach((btn) => {
+      btn.addEventListener("click", () => closeModal(btn.dataset.closeModal));
+    });
+
+    window.addEventListener("keydown", (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        if (getDirtyCount() > 0) saveChanges();
+      }
+    });
+
+    window.addEventListener("beforeunload", (e) => {
+      if (getDirtyCount() > 0) {
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    });
+  }
+
+  async function boot() {
+    bindEvents();
+    const hasLocalServer = await window.EditorStorage.detectLocalServer();
+    if (hasLocalServer) {
+      await connectBackend(new window.EditorStorage.LocalServerBackend());
+    } else {
+      $("#workspace").innerHTML =
+        '<div class="empty-state">상단의 <strong>연결 변경</strong> 버튼 또는 팝업에서 로컬 폴더나 GitHub 저장소를 연결해 주세요.</div>';
+      openConnectModal();
+    }
+  }
+
+  boot().catch((err) => {
+    $("#workspace").innerHTML = `<div class="empty-state">초기화 오류: ${err.message}</div>`;
+  });
+})();

@@ -1,0 +1,614 @@
+/**
+ * Storage backends for the content editor:
+ * 1. LocalServerBackend — talks to local Python server.py (/api/*)
+ * 2. LocalFolderBackend — Browser File System Access API (direct local folder read/write)
+ * 3. GitHubBackend      — GitHub REST & Git Data API (read & atomic commit directly from browser)
+ */
+window.EditorStorage = (() => {
+  "use strict";
+
+  function timestampId() {
+    const d = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    return (
+      `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-` +
+      `${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`
+    );
+  }
+
+  function arrayBufferToBase64(buffer) {
+    const bytes = new Uint8Array(buffer);
+    let binary = "";
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+    }
+    return btoa(binary);
+  }
+
+  function utf8ToBase64(str) {
+    return arrayBufferToBase64(new TextEncoder().encode(str).buffer);
+  }
+
+  function base64ToUint8Array(b64) {
+    const bin = atob(b64.replace(/\s/g, ""));
+    const arr = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    return arr;
+  }
+
+  function guessMime(path) {
+    const ext = path.split(".").pop().toLowerCase();
+    if (ext === "png") return "image/png";
+    if (ext === "jpg" || ext === "jpeg") return "image/jpeg";
+    if (ext === "webp") return "image/webp";
+    return "application/octet-stream";
+  }
+
+  // -------------------------------------------------------------------------
+  // 1. Local Python Server Backend
+  // -------------------------------------------------------------------------
+  class LocalServerBackend {
+    constructor() {
+      this.mode = "local-server";
+      this.label = "로컬 서버 (server.py)";
+    }
+
+    async loadAll() {
+      const res = await fetch("/api/data");
+      if (!res.ok) throw new Error("로컬 서버 데이터를 불러오지 못했습니다.");
+      return res.json();
+    }
+
+    async previewDiff(payload) {
+      const res = await fetch("/api/diff", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Diff 실패");
+      return json.diffs || [];
+    }
+
+    async saveEdits(payload) {
+      const res = await fetch("/api/save", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "저장 실패");
+      return json;
+    }
+
+    async uploadPhoto(clueFile, fileObj) {
+      const buf = await fileObj.arrayBuffer();
+      const res = await fetch("/api/upload-photo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          clue_file: clueFile,
+          filename: fileObj.name,
+          data_base64: arrayBufferToBase64(buf),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "업로드 실패");
+      return { photo_path: json.photo_path, photo_url: json.photo_url + "?t=" + Date.now() };
+    }
+
+    async clearPhoto(clueFile) {
+      const res = await fetch("/api/clear-photo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ clue_file: clueFile }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "초기화 실패");
+      return { photo_path: "", photo_url: "" };
+    }
+
+    async listBackups() {
+      const res = await fetch("/api/backups");
+      const json = await res.json();
+      return json.backups || [];
+    }
+
+    async restoreBackup(backupId) {
+      const res = await fetch("/api/restore-backup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ backup_id: backupId }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "복원 실패");
+      return json.restored || [];
+    }
+
+    exportCsv(data) {
+      window.location.href = "/api/export-csv";
+    }
+
+    async parseCsvImport(data, csvText) {
+      const res = await fetch("/api/import-csv", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ csv_text: csvText }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "CSV 분석 실패");
+      return json;
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // 2. Local Folder Backend (File System Access API)
+  // -------------------------------------------------------------------------
+  class LocalFolderBackend {
+    constructor(dirHandle) {
+      this.mode = "local-folder";
+      this.dirHandle = dirHandle;
+      this.label = `내 폴더 (${dirHandle.name})`;
+      this.fileMap = new Map(); // relPath -> text
+      this.assetUrls = new Map(); // relPath -> objectURL
+    }
+
+    async _getHandle(relPath, create = false) {
+      const parts = relPath.split("/").filter(Boolean);
+      let dir = this.dirHandle;
+      for (let i = 0; i < parts.length - 1; i++) {
+        dir = await dir.getDirectoryHandle(parts[i], { create });
+      }
+      return dir.getFileHandle(parts[parts.length - 1], { create });
+    }
+
+    async _getDir(relPath, create = false) {
+      const parts = relPath.split("/").filter(Boolean);
+      let dir = this.dirHandle;
+      for (const part of parts) {
+        dir = await dir.getDirectoryHandle(part, { create });
+      }
+      return dir;
+    }
+
+    async _walkDir(dirHandle, prefix, onFile) {
+      for await (const [name, handle] of dirHandle.entries()) {
+        const rel = prefix ? `${prefix}/${name}` : name;
+        if (handle.kind === "directory") {
+          await this._walkDir(handle, rel, onFile);
+        } else if (handle.kind === "file") {
+          await onFile(rel, handle);
+        }
+      }
+    }
+
+    async _writeText(relPath, text) {
+      const fh = await this._getHandle(relPath, true);
+      const w = await fh.createWritable();
+      await w.write(text);
+      await w.close();
+    }
+
+    async loadAll() {
+      this.fileMap.clear();
+      for (const u of this.assetUrls.values()) URL.revokeObjectURL(u);
+      this.assetUrls.clear();
+
+      let dataDir;
+      try {
+        dataDir = await this._getDir("assets/data", false);
+      } catch {
+        throw new Error("선택한 폴더 안에 'assets/data' 폴더가 없습니다. 게임 프로젝트 최상위 폴더를 선택해 주세요.");
+      }
+
+      await this._walkDir(dataDir, "assets/data", async (rel, handle) => {
+        if (rel.endsWith(".tres")) {
+          const f = await handle.getFile();
+          this.fileMap.set(rel, await f.text());
+        }
+      });
+
+      try {
+        const artDir = await this._getDir("assets/art", false);
+        await this._walkDir(artDir, "assets/art", async (rel, handle) => {
+          if (/\.(png|jpg|jpeg|webp)$/i.test(rel)) {
+            const f = await handle.getFile();
+            this.assetUrls.set(rel, URL.createObjectURL(f));
+          }
+        });
+      } catch {
+        // assets/art optional
+      }
+
+      return window.TresCore.buildDomainData(this.fileMap, (rel) => this.assetUrls.get(rel) || "");
+    }
+
+    async previewDiff(payload) {
+      const changed = window.TresCore.computeUpdatedFiles(this.fileMap, payload);
+      const diffs = [];
+      for (const [rel, { oldText, newText }] of changed.entries()) {
+        diffs.push({ file: rel, diff: window.TresCore.createUnifiedDiff(oldText, newText, rel) });
+      }
+      return diffs.sort((a, b) => a.file.localeCompare(b.file));
+    }
+
+    async saveEdits(payload) {
+      const changed = window.TresCore.computeUpdatedFiles(this.fileMap, payload);
+      if (changed.size === 0) return { saved_files: [], backup_id: null };
+
+      const backupId = timestampId();
+      const saved = [];
+      for (const [rel, { oldText, newText }] of changed.entries()) {
+        try {
+          await this._writeText(`tools/content-editor/.backups/${backupId}/${rel}`, oldText);
+        } catch {
+          // backup best-effort
+        }
+        await this._writeText(rel, newText);
+        this.fileMap.set(rel, newText);
+        saved.push(rel);
+      }
+      try {
+        await this._writeText(
+          `tools/content-editor/.backups/${backupId}/manifest.json`,
+          JSON.stringify({ id: backupId, files: saved }, null, 2)
+        );
+      } catch {
+        // ignore
+      }
+      return { saved_files: saved.sort(), backup_id: backupId };
+    }
+
+    async uploadPhoto(clueFile, fileObj) {
+      const extMatch = /\.([A-Za-z0-9]+)$/.exec(fileObj.name);
+      const ext = extMatch ? `.${extMatch[1].toLowerCase()}` : ".png";
+      if (![".png", ".jpg", ".jpeg", ".webp"].includes(ext)) {
+        throw new Error("PNG, JPG, WEBP 이미지만 업로드할 수 있습니다.");
+      }
+      const tresText = this.fileMap.get(clueFile);
+      if (!tresText) throw new Error("단서 파일을 찾을 수 없습니다.");
+      const doc = new window.TresCore.TresDocument(tresText);
+      const clueId = doc.getResource().getStringName("id", clueFile.split("/").pop().replace(/\.tres$/, ""));
+      const safeId = clueId.replace(/[^A-Za-z0-9_-]/g, "_");
+      const imgRel = `assets/art/photos/${safeId}${ext}`;
+      const resPath = `res://${imgRel}`;
+
+      const fh = await this._getHandle(imgRel, true);
+      const w = await fh.createWritable();
+      await w.write(await fileObj.arrayBuffer());
+      await w.close();
+
+      const updatedTres = window.TresCore.applyPhotoToClueTres(tresText, resPath);
+      await this._writeText(clueFile, updatedTres);
+      this.fileMap.set(clueFile, updatedTres);
+
+      const url = URL.createObjectURL(fileObj);
+      this.assetUrls.set(imgRel, url);
+      return { photo_path: resPath, photo_url: url };
+    }
+
+    async clearPhoto(clueFile) {
+      const tresText = this.fileMap.get(clueFile);
+      if (!tresText) return { photo_path: "", photo_url: "" };
+      const updatedTres = window.TresCore.clearPhotoFromClueTres(tresText);
+      await this._writeText(clueFile, updatedTres);
+      this.fileMap.set(clueFile, updatedTres);
+      return { photo_path: "", photo_url: "" };
+    }
+
+    async listBackups() {
+      const backups = [];
+      try {
+        const bkDir = await this._getDir("tools/content-editor/.backups", false);
+        for await (const [name, handle] of bkDir.entries()) {
+          if (handle.kind !== "directory") continue;
+          try {
+            const mf = await handle.getFileHandle("manifest.json");
+            const info = JSON.parse(await (await mf.getFile()).text());
+            backups.push(info);
+          } catch {
+            // ignore
+          }
+        }
+      } catch {
+        return [];
+      }
+      return backups.sort((a, b) => b.id.localeCompare(a.id)).slice(0, 20);
+    }
+
+    async restoreBackup(backupId) {
+      const mf = await this._getHandle(`tools/content-editor/.backups/${backupId}/manifest.json`, false);
+      const info = JSON.parse(await (await mf.getFile()).text());
+      const restored = [];
+      for (const rel of info.files || []) {
+        const src = await this._getHandle(`tools/content-editor/.backups/${backupId}/${rel}`, false);
+        const text = await (await src.getFile()).text();
+        await this._writeText(rel, text);
+        this.fileMap.set(rel, text);
+        restored.push(rel);
+      }
+      return restored;
+    }
+
+    exportCsv(data) {
+      const csvStr = window.TresCore.exportCsv(data);
+      const blob = new Blob([csvStr], { type: "text/csv;charset=utf-8" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "game-texts.csv";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    }
+
+    async parseCsvImport(data, csvText) {
+      return window.TresCore.parseCsvImport(data, csvText);
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // 3. GitHub Direct Backend (GitHub REST + Git Data API)
+  // -------------------------------------------------------------------------
+  class GitHubBackend {
+    constructor({ owner, repo, branch, token }) {
+      this.mode = "github";
+      this.owner = owner.trim();
+      this.repo = repo.trim();
+      this.branch = (branch || "main").trim();
+      this.token = (token || "").trim();
+      this.label = `GitHub (${this.owner}/${this.repo}@${this.branch})`;
+      this.fileMap = new Map();
+      this.assetUrls = new Map();
+      this.headCommitSha = null;
+      this.baseTreeSha = null;
+    }
+
+    async _api(path, options = {}) {
+      const headers = {
+        Accept: "application/vnd.github+json",
+        ...(options.headers || {}),
+      };
+      if (this.token) headers.Authorization = `Bearer ${this.token}`;
+      const res = await fetch(`https://api.github.com/repos/${this.owner}/${this.repo}${path}`, {
+        ...options,
+        headers,
+      });
+      if (!res.ok) {
+        let msg = `GitHub API 오류 (${res.status})`;
+        try {
+          const j = await res.json();
+          if (j.message) msg += `: ${j.message}`;
+        } catch {
+          // ignore
+        }
+        throw new Error(msg);
+      }
+      return res.json();
+    }
+
+    async _fetchBlobText(sha) {
+      const blob = await this._api(`/git/blobs/${sha}`);
+      const bytes = base64ToUint8Array(blob.content || "");
+      return new TextDecoder("utf-8").decode(bytes);
+    }
+
+    async _fetchBlobObjectUrl(sha, path) {
+      const blob = await this._api(`/git/blobs/${sha}`);
+      const bytes = base64ToUint8Array(blob.content || "");
+      return URL.createObjectURL(new Blob([bytes], { type: guessMime(path) }));
+    }
+
+    async loadAll() {
+      this.fileMap.clear();
+      for (const u of this.assetUrls.values()) URL.revokeObjectURL(u);
+      this.assetUrls.clear();
+
+      const ref = await this._api(`/git/ref/heads/${encodeURIComponent(this.branch)}`);
+      this.headCommitSha = ref.object.sha;
+      const commit = await this._api(`/git/commits/${this.headCommitSha}`);
+      this.baseTreeSha = commit.tree.sha;
+
+      const treeData = await this._api(`/git/trees/${this.baseTreeSha}?recursive=1`);
+      const tresEntries = (treeData.tree || []).filter(
+        (item) => item.type === "blob" && item.path.startsWith("assets/data/") && item.path.endsWith(".tres")
+      );
+      const artEntries = (treeData.tree || []).filter(
+        (item) =>
+          item.type === "blob" &&
+          item.path.startsWith("assets/art/") &&
+          /\.(png|jpg|jpeg|webp)$/i.test(item.path)
+      );
+
+      // Fetch in small parallel batches
+      const batchRun = async (items, fn, size = 8) => {
+        for (let i = 0; i < items.length; i += size) {
+          await Promise.all(items.slice(i, i + size).map(fn));
+        }
+      };
+
+      await batchRun(tresEntries, async (item) => {
+        const text = await this._fetchBlobText(item.sha);
+        this.fileMap.set(item.path, text);
+      });
+
+      await batchRun(artEntries, async (item) => {
+        const url = await this._fetchBlobObjectUrl(item.sha, item.path);
+        this.assetUrls.set(item.path, url);
+      });
+
+      return window.TresCore.buildDomainData(this.fileMap, (rel) => this.assetUrls.get(rel) || "");
+    }
+
+    async previewDiff(payload) {
+      const changed = window.TresCore.computeUpdatedFiles(this.fileMap, payload);
+      const diffs = [];
+      for (const [rel, { oldText, newText }] of changed.entries()) {
+        diffs.push({ file: rel, diff: window.TresCore.createUnifiedDiff(oldText, newText, rel) });
+      }
+      return diffs.sort((a, b) => a.file.localeCompare(b.file));
+    }
+
+    async _commitFiles(fileUpdates, message) {
+      if (!this.token) {
+        throw new Error("GitHub에 저장하려면 쓰기 권한이 있는 Personal Access Token이 필요합니다.");
+      }
+      // Refresh HEAD ref first to avoid stale fast-forward issues
+      const ref = await this._api(`/git/ref/heads/${encodeURIComponent(this.branch)}`);
+      const parentSha = ref.object.sha;
+      const parentCommit = await this._api(`/git/commits/${parentSha}`);
+      const baseTree = parentCommit.tree.sha;
+
+      const treeItems = [];
+      for (const item of fileUpdates) {
+        const blob = await this._api("/git/blobs", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            content: item.base64,
+            encoding: "base64",
+          }),
+        });
+        treeItems.push({
+          path: item.path,
+          mode: "100644",
+          type: "blob",
+          sha: blob.sha,
+        });
+      }
+
+      const newTree = await this._api("/git/trees", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ base_tree: baseTree, tree: treeItems }),
+      });
+
+      const newCommit = await this._api("/git/commits", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message,
+          tree: newTree.sha,
+          parents: [parentSha],
+        }),
+      });
+
+      await this._api(`/git/refs/heads/${encodeURIComponent(this.branch)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sha: newCommit.sha }),
+      });
+
+      this.headCommitSha = newCommit.sha;
+      this.baseTreeSha = newTree.sha;
+      return newCommit.sha;
+    }
+
+    async saveEdits(payload, commitMessage) {
+      const changed = window.TresCore.computeUpdatedFiles(this.fileMap, payload);
+      if (changed.size === 0) return { saved_files: [], backup_id: null };
+
+      const updates = [];
+      const saved = [];
+      for (const [rel, { newText }] of changed.entries()) {
+        updates.push({ path: rel, base64: utf8ToBase64(newText) });
+        saved.push(rel);
+      }
+
+      const msg = commitMessage || `content: 대사·증거 수정 (${saved.length}개 파일)`;
+      const sha = await this._commitFiles(updates, msg);
+      for (const [rel, { newText }] of changed.entries()) {
+        this.fileMap.set(rel, newText);
+      }
+      return { saved_files: saved.sort(), backup_id: `commit ${sha.slice(0, 7)}` };
+    }
+
+    async uploadPhoto(clueFile, fileObj) {
+      const extMatch = /\.([A-Za-z0-9]+)$/.exec(fileObj.name);
+      const ext = extMatch ? `.${extMatch[1].toLowerCase()}` : ".png";
+      if (![".png", ".jpg", ".jpeg", ".webp"].includes(ext)) {
+        throw new Error("PNG, JPG, WEBP 이미지만 업로드할 수 있습니다.");
+      }
+      const tresText = this.fileMap.get(clueFile);
+      if (!tresText) throw new Error("단서 파일을 찾을 수 없습니다.");
+      const doc = new window.TresCore.TresDocument(tresText);
+      const clueId = doc.getResource().getStringName("id", clueFile.split("/").pop().replace(/\.tres$/, ""));
+      const safeId = clueId.replace(/[^A-Za-z0-9_-]/g, "_");
+      const imgRel = `assets/art/photos/${safeId}${ext}`;
+      const resPath = `res://${imgRel}`;
+
+      const updatedTres = window.TresCore.applyPhotoToClueTres(tresText, resPath);
+      const imgBase64 = arrayBufferToBase64(await fileObj.arrayBuffer());
+
+      await this._commitFiles(
+        [
+          { path: imgRel, base64: imgBase64 },
+          { path: clueFile, base64: utf8ToBase64(updatedTres) },
+        ],
+        `content: 증거 사진 교체 (${safeId})`
+      );
+
+      this.fileMap.set(clueFile, updatedTres);
+      const url = URL.createObjectURL(fileObj);
+      this.assetUrls.set(imgRel, url);
+      return { photo_path: resPath, photo_url: url };
+    }
+
+    async clearPhoto(clueFile) {
+      const tresText = this.fileMap.get(clueFile);
+      if (!tresText) return { photo_path: "", photo_url: "" };
+      const updatedTres = window.TresCore.clearPhotoFromClueTres(tresText);
+      await this._commitFiles(
+        [{ path: clueFile, base64: utf8ToBase64(updatedTres) }],
+        `content: 증거 사진 기본 도형으로 복원 (${clueFile.split("/").pop()})`
+      );
+      this.fileMap.set(clueFile, updatedTres);
+      return { photo_path: "", photo_url: "" };
+    }
+
+    async listBackups() {
+      const commits = await this._api(`/commits?sha=${encodeURIComponent(this.branch)}&path=assets/data&per_page=15`);
+      return commits.map((c) => ({
+        id: c.sha.slice(0, 7),
+        full_sha: c.sha,
+        files: [c.commit.message.split("\n")[0]],
+        readonly: true,
+        url: c.html_url,
+      }));
+    }
+
+    async restoreBackup() {
+      throw new Error("GitHub 모드에서는 각 커밋 링크를 열어 히스토리를 확인할 수 있습니다.");
+    }
+
+    exportCsv(data) {
+      const csvStr = window.TresCore.exportCsv(data);
+      const blob = new Blob([csvStr], { type: "text/csv;charset=utf-8" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "game-texts.csv";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    }
+
+    async parseCsvImport(data, csvText) {
+      return window.TresCore.parseCsvImport(data, csvText);
+    }
+  }
+
+  async function detectLocalServer() {
+    if (window.location.protocol === "file:") return false;
+    try {
+      const res = await fetch("/api/backups", { cache: "no-store" });
+      return res.ok && (res.headers.get("content-type") || "").includes("application/json");
+    } catch {
+      return false;
+    }
+  }
+
+  return {
+    LocalServerBackend,
+    LocalFolderBackend,
+    GitHubBackend,
+    detectLocalServer,
+  };
+})();
