@@ -380,6 +380,7 @@ window.EditorStorage = (() => {
       };
       if (this.token) headers.Authorization = `Bearer ${this.token}`;
       const res = await fetch(`https://api.github.com/repos/${this.owner}/${this.repo}${path}`, {
+        cache: "no-store",
         ...options,
         headers,
       });
@@ -391,9 +392,15 @@ window.EditorStorage = (() => {
         } catch {
           // ignore
         }
-        throw new Error(msg);
+        const err = new Error(msg);
+        err.status = res.status;
+        throw err;
       }
       return res.json();
+    }
+
+    async _fetchFreshRef() {
+      return this._api(`/git/ref/heads/${encodeURIComponent(this.branch)}?t=${Date.now()}`);
     }
 
     async _fetchBlobText(sha) {
@@ -413,7 +420,7 @@ window.EditorStorage = (() => {
       for (const u of this.assetUrls.values()) URL.revokeObjectURL(u);
       this.assetUrls.clear();
 
-      const ref = await this._api(`/git/ref/heads/${encodeURIComponent(this.branch)}`);
+      const ref = await this._fetchFreshRef();
       this.headCommitSha = ref.object.sha;
       const commit = await this._api(`/git/commits/${this.headCommitSha}`);
       this.baseTreeSha = commit.tree.sha;
@@ -470,12 +477,8 @@ window.EditorStorage = (() => {
       if (!this.token) {
         throw new Error("GitHub에 저장하려면 쓰기 권한이 있는 Personal Access Token이 필요합니다.");
       }
-      // Refresh HEAD ref first to avoid stale fast-forward issues
-      const ref = await this._api(`/git/ref/heads/${encodeURIComponent(this.branch)}`);
-      const parentSha = ref.object.sha;
-      const parentCommit = await this._api(`/git/commits/${parentSha}`);
-      const baseTree = parentCommit.tree.sha;
 
+      // Create blobs once (content-addressed, safe across retries)
       const treeItems = [];
       for (const item of fileUpdates) {
         const blob = await this._api("/git/blobs", {
@@ -494,31 +497,46 @@ window.EditorStorage = (() => {
         });
       }
 
-      const newTree = await this._api("/git/trees", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ base_tree: baseTree, tree: treeItems }),
-      });
+      for (let attempt = 0; attempt < 2; attempt++) {
+        // Always fetch uncached HEAD ref to prevent 422 non-fast-forward
+        const ref = await this._fetchFreshRef();
+        const parentSha = ref.object.sha;
+        const parentCommit = await this._api(`/git/commits/${parentSha}`);
+        const baseTree = parentCommit.tree.sha;
 
-      const newCommit = await this._api("/git/commits", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          message,
-          tree: newTree.sha,
-          parents: [parentSha],
-        }),
-      });
+        const newTree = await this._api("/git/trees", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ base_tree: baseTree, tree: treeItems }),
+        });
 
-      await this._api(`/git/refs/heads/${encodeURIComponent(this.branch)}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sha: newCommit.sha }),
-      });
+        const newCommit = await this._api("/git/commits", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            message,
+            tree: newTree.sha,
+            parents: [parentSha],
+          }),
+        });
 
-      this.headCommitSha = newCommit.sha;
-      this.baseTreeSha = newTree.sha;
-      return newCommit.sha;
+        try {
+          await this._api(`/git/refs/heads/${encodeURIComponent(this.branch)}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ sha: newCommit.sha }),
+          });
+          this.headCommitSha = newCommit.sha;
+          this.baseTreeSha = newTree.sha;
+          return newCommit.sha;
+        } catch (err) {
+          if (err && err.status === 422 && attempt === 0) {
+            continue;
+          }
+          throw err;
+        }
+      }
+      throw new Error("GitHub 커밋에 실패했습니다. 새로고침 후 다시 시도해 주세요.");
     }
 
     async saveEdits(payload, commitMessage) {
