@@ -415,12 +415,12 @@ window.EditorStorage = (() => {
       const artEntries = (treeData.tree || []).filter(
         (item) =>
           item.type === "blob" &&
-          item.path.startsWith("assets/art/") &&
+          (item.path.startsWith("assets/art/opening/") || item.path.startsWith("assets/art/photos/")) &&
           /\.(png|jpg|jpeg|webp)$/i.test(item.path)
       );
 
       // Fetch in small parallel batches
-      const batchRun = async (items, fn, size = 8) => {
+      const batchRun = async (items, fn, size = 6) => {
         for (let i = 0; i < items.length; i += size) {
           await Promise.all(items.slice(i, i + size).map(fn));
         }
@@ -432,8 +432,12 @@ window.EditorStorage = (() => {
       });
 
       await batchRun(artEntries, async (item) => {
-        const url = await this._fetchBlobObjectUrl(item.sha, item.path);
-        this.assetUrls.set(item.path, url);
+        try {
+          const url = await this._fetchBlobObjectUrl(item.sha, item.path);
+          this.assetUrls.set(item.path, url);
+        } catch {
+          // Non-fatal: keep dialogues loaded even if a preview image fails
+        }
       });
 
       return window.TresCore.buildDomainData(this.fileMap, (rel) => this.assetUrls.get(rel) || "");

@@ -2790,30 +2790,35 @@
     updateSidebarCounts();
     const ws = $("#workspace");
     ws.innerHTML = "";
-    let content;
-    switch (state.activeTab) {
-      case "clues":
-        content = renderCluesTab();
-        break;
-      case "opening":
-        content = renderOpeningTab();
-        break;
-      case "field":
-        content = renderFieldTab();
-        break;
-      case "interviews":
-        content = renderInterviewsTab();
-        break;
-      case "court":
-        content = renderCourtTab();
-        break;
-      case "photo_regions":
-        content = renderPhotoRegionsTab();
-        break;
-      default:
-        content = document.createDocumentFragment();
+    try {
+      let content;
+      switch (state.activeTab) {
+        case "clues":
+          content = renderCluesTab();
+          break;
+        case "opening":
+          content = renderOpeningTab();
+          break;
+        case "field":
+          content = renderFieldTab();
+          break;
+        case "interviews":
+          content = renderInterviewsTab();
+          break;
+        case "court":
+          content = renderCourtTab();
+          break;
+        case "photo_regions":
+          content = renderPhotoRegionsTab();
+          break;
+        default:
+          content = document.createDocumentFragment();
+      }
+      ws.appendChild(content);
+    } catch (err) {
+      console.error("renderWorkspace error:", err);
+      ws.innerHTML = `<div class="empty-state">화면 표시 오류: ${err && err.message ? err.message : err}</div>`;
     }
-    ws.appendChild(content);
   }
 
   // -------------------------------------------------------------------------
@@ -3168,11 +3173,32 @@
     const hasLocalServer = await window.EditorStorage.detectLocalServer();
     if (hasLocalServer) {
       await connectBackend(new window.EditorStorage.LocalServerBackend());
-    } else {
-      $("#workspace").innerHTML =
-        '<div class="empty-state">상단의 <strong>연결 변경</strong> 버튼 또는 팝업에서 로컬 폴더나 GitHub 저장소를 연결해 주세요.</div>';
-      openConnectModal();
+      return;
     }
+    try {
+      const raw = localStorage.getItem(GH_STORAGE_KEY);
+      if (raw) {
+        const cfg = JSON.parse(raw);
+        const parts = (cfg.repo || "").trim().split("/");
+        if (parts.length === 2 && parts[0] && parts[1] && cfg.token) {
+          await connectBackend(
+            new window.EditorStorage.GitHubBackend({
+              owner: parts[0],
+              repo: parts[1],
+              branch: cfg.branch || "main",
+              token: cfg.token,
+            })
+          );
+          return;
+        }
+      }
+    } catch (err) {
+      state.backend = null;
+      showToast(err && err.message ? err.message : "자동 연결 실패", "err");
+    }
+    $("#workspace").innerHTML =
+      '<div class="empty-state">상단의 <strong>연결 변경</strong> 버튼 또는 팝업에서 로컬 폴더나 GitHub 저장소를 연결해 주세요.</div>';
+    openConnectModal();
   }
 
   boot().catch((err) => {
