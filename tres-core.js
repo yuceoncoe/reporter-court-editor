@@ -356,12 +356,16 @@ window.TresCore = (() => {
       this.loadStepsDirty = true;
     }
 
-    addSubResource(subId, lines) {
+    addSubResource(subId, lines, beforeSubId = null) {
       const header = `[sub_resource type="Resource" id="${subId}"]`;
       const sec = new TresSection("sub_resource", header, "Resource", subId);
       sec.lines = [...lines, ""];
-      const resIdx = this.sections.findIndex((s) => s.kind === "resource");
-      if (resIdx >= 0) this.sections.splice(resIdx, 0, sec);
+      let insertIdx = this.sections.findIndex((s) => s.kind === "resource");
+      if (beforeSubId) {
+        const bIdx = this.sections.findIndex((s) => s.kind === "sub_resource" && s.id === beforeSubId);
+        if (bIdx >= 0) insertIdx = bIdx;
+      }
+      if (insertIdx >= 0) this.sections.splice(insertIdx, 0, sec);
       else this.sections.push(sec);
       this.loadStepsDirty = true;
       return sec;
@@ -490,6 +494,7 @@ window.TresCore = (() => {
                 has_variant: qsec.getRaw("variant_lines") !== null,
                 has_post_clue: qsec.getRaw("post_clue_lines") !== null,
                 evidence_id: qsec.getStringName("evidence_id"),
+                clue_path: doc.resolveExtPath(qsec.getRaw("clue")),
                 first_phase: qsec.getInt("first_phase", 0),
                 required_clue: qsec.getStringName("required_clue"),
               };
@@ -537,6 +542,7 @@ window.TresCore = (() => {
             display_name: osec.getString("display_name"),
             lines: osec.getStringArray("lines")[0],
             repeat_line: osec.getString("repeat_line"),
+            clue_path: doc.resolveExtPath(osec.getRaw("clue")),
             phase_states,
           };
         })
@@ -558,7 +564,14 @@ window.TresCore = (() => {
       const res = tlDoc.getResource();
       parseGdSubRefs(res.getRaw("phases")).forEach((pid) => {
         const sec = tlDoc.getSubResource(pid);
-        if (sec) timeline.phases.push({ sub_id: pid, time_label: sec.getString("time_label"), card_line: sec.getString("card_line") });
+        if (sec) {
+          timeline.phases.push({
+            sub_id: pid,
+            time_label: sec.getString("time_label"),
+            transition_lines: sec.getStringArray("transition_lines")[0],
+            card_line: sec.getString("card_line"),
+          });
+        }
       });
       parseGdSubRefs(res.getRaw("cutscenes")).forEach((cid) => {
         const sec = tlDoc.getSubResource(cid);
@@ -738,6 +751,23 @@ window.TresCore = (() => {
       });
     }
 
+    const clueIdSet = new Set(clues.map((c) => c.id));
+    const recorderEvidenceSet = new Set();
+    for (const fl of floors) {
+      for (const p of fl.people) {
+        for (const q of p.questions) {
+          if (q.evidence_id && !clueIdSet.has(q.evidence_id)) recorderEvidenceSet.add(q.evidence_id);
+        }
+      }
+    }
+    for (const s of sessions) {
+      for (const st of s.statements) {
+        for (const ch of st.challenges) {
+          if (ch.clue_id && !clueIdSet.has(ch.clue_id)) recorderEvidenceSet.add(ch.clue_id);
+        }
+      }
+    }
+
     return {
       clues,
       opening,
@@ -748,13 +778,14 @@ window.TresCore = (() => {
       meta: {
         clue_kind_labels: CLUE_KIND_LABELS,
         photo_subject_names: PHOTO_SUBJECT_NAMES,
+        recorder_evidence_ids: Array.from(recorderEvidenceSet).sort(),
         picture_aspect: (1.0 - 2.0 * 0.07) / ((1.0 - 0.22) / 0.82 - 0.07),
       },
     };
   }
 
   // -------------------------------------------------------------------------
-  // Apply Edits & Photo Region Updates
+  // Apply Edits, Structural Ops, New Clues & Photo Region Updates
   // -------------------------------------------------------------------------
   function applyPhotoRegionsUpdate(doc, photos) {
     const res = doc.getResource();
@@ -818,8 +849,189 @@ window.TresCore = (() => {
     res.setRaw("photos", `Array[ExtResource("${setScriptId}")]([${setRefs.join(", ")}])`);
   }
 
+  function findScriptExtId(doc, suffix, resPath, preferredId) {
+    for (const ext of doc.extResources) {
+      if (ext.path.endsWith(suffix)) return ext.id;
+    }
+    return doc.ensureExtResource("Script", resPath, preferredId);
+  }
+
+  function formatSubRefArray(scriptExtId, ids) {
+    const refs = ids.map((id) => `SubResource("${id}")`).join(", ");
+    return `Array[ExtResource("${scriptExtId}")]([${refs}])`;
+  }
+
+  function buildNewClueTres(nc) {
+    const id = String(nc.id || "").trim();
+    const kind = Number(nc.kind ?? 0);
+    const lines = [
+      `[gd_resource type="Resource" script_class="Clue" load_steps=2 format=3]`,
+      ``,
+      `[ext_resource type="Script" path="res://src/clues/clue.gd" id="1_clue"]`,
+      ``,
+      `[resource]`,
+      `script = ExtResource("1_clue")`,
+      `id = ${formatGdStringName(id)}`,
+      `display_name = ${formatGdString(nc.display_name || id)}`,
+      `description = ${formatGdString(nc.description || "")}`,
+      `kind = ${kind}`,
+    ];
+    if (kind === 2 && nc.photo_caption) lines.push(`photo_caption = ${formatGdString(nc.photo_caption)}`);
+    if (kind === 3 && nc.person_note) lines.push(`person_note = ${formatGdString(nc.person_note)}`);
+    if (kind === 4 && nc.transcript_line) lines.push(`transcript_line = ${formatGdString(nc.transcript_line)}`);
+    if (kind === 5 && nc.memo_text) lines.push(`memo_text = ${formatGdString(nc.memo_text)}`);
+    lines.push(``);
+    return lines.join("\n");
+  }
+
+  function applyStructuralOp(doc, op) {
+    const res = doc.getResource();
+    switch (op.op) {
+      case "add_opening_step": {
+        const stepExt = findScriptExtId(doc, "opening_step.gd", "res://src/ui/opening/opening_step.gd", "2_step");
+        const lines = [`script = ExtResource("${stepExt}")`];
+        if (op.image_path) {
+          const imgExt = doc.ensureExtResource("Texture2D", op.image_path, "scene_img");
+          lines.push(`image = ExtResource("${imgExt}")`);
+        }
+        lines.push(`kind = ${Number(op.kind ?? 1)}`);
+        lines.push(`text = ${formatGdString(op.text || "")}`);
+        if (Number(op.kind ?? 1) === 1) lines.push(`speaker = ${formatGdString(op.speaker || "")}`);
+        doc.addSubResource(op.sub_id, lines);
+        const ids = parseGdSubRefs(res.getRaw("steps"));
+        if (!ids.includes(op.sub_id)) ids.push(op.sub_id);
+        res.setRaw("steps", formatSubRefArray(stepExt, ids));
+        break;
+      }
+      case "remove_opening_step": {
+        const stepExt = findScriptExtId(doc, "opening_step.gd", "res://src/ui/opening/opening_step.gd", "2_step");
+        doc.removeSubResource(op.sub_id);
+        const ids = parseGdSubRefs(res.getRaw("steps")).filter((id) => id !== op.sub_id);
+        res.setRaw("steps", formatSubRefArray(stepExt, ids));
+        break;
+      }
+      case "add_field_question": {
+        const qExt = findScriptExtId(doc, "field_question.gd", "res://src/field/field_question.gd", "8_q");
+        const psec = doc.getSubResource(op.person_sub_id);
+        if (!psec) break;
+        const lines = [
+          `script = ExtResource("${qExt}")`,
+          `id = ${formatGdStringName(op.q_id || op.sub_id)}`,
+          `label = ${formatGdString(op.label || "")}`,
+          `lines = ${formatGdStringArray(op.lines || [""], "PackedStringArray")}`,
+        ];
+        doc.addSubResource(op.sub_id, lines, op.person_sub_id);
+        const ids = parseGdSubRefs(psec.getRaw("questions"));
+        if (!ids.includes(op.sub_id)) ids.push(op.sub_id);
+        psec.setRaw("questions", formatSubRefArray(qExt, ids));
+        break;
+      }
+      case "remove_field_question": {
+        const qExt = findScriptExtId(doc, "field_question.gd", "res://src/field/field_question.gd", "8_q");
+        const psec = doc.getSubResource(op.person_sub_id);
+        doc.removeSubResource(op.sub_id);
+        if (psec) {
+          const ids = parseGdSubRefs(psec.getRaw("questions")).filter((id) => id !== op.sub_id);
+          psec.setRaw("questions", formatSubRefArray(qExt, ids));
+        }
+        break;
+      }
+      case "add_interview_statement": {
+        const stExt = findScriptExtId(doc, "interview_statement.gd", "res://src/interview/interview_statement.gd", "2_statement");
+        const lines = [
+          `script = ExtResource("${stExt}")`,
+          `id = ${formatGdStringName(op.st_id || op.sub_id)}`,
+          `line = ${formatGdString(op.line || "")}`,
+          `is_hidden = ${op.is_hidden ? "true" : "false"}`,
+        ];
+        doc.addSubResource(op.sub_id, lines);
+        const ids = parseGdSubRefs(res.getRaw("statements"));
+        if (!ids.includes(op.sub_id)) ids.push(op.sub_id);
+        res.setRaw("statements", formatSubRefArray(stExt, ids));
+        break;
+      }
+      case "remove_interview_statement": {
+        const stExt = findScriptExtId(doc, "interview_statement.gd", "res://src/interview/interview_statement.gd", "2_statement");
+        const ssec = doc.getSubResource(op.sub_id);
+        if (ssec) {
+          for (const cid of parseGdSubRefs(ssec.getRaw("challenges"))) {
+            doc.removeSubResource(cid);
+          }
+        }
+        doc.removeSubResource(op.sub_id);
+        const ids = parseGdSubRefs(res.getRaw("statements")).filter((id) => id !== op.sub_id);
+        res.setRaw("statements", formatSubRefArray(stExt, ids));
+        break;
+      }
+      case "add_interview_challenge": {
+        const chExt = findScriptExtId(doc, "interview_challenge.gd", "res://src/interview/interview_challenge.gd", "3_challenge");
+        const ssec = doc.getSubResource(op.statement_sub_id);
+        if (!ssec) break;
+        const lines = [
+          `script = ExtResource("${chExt}")`,
+          `clue_id = ${formatGdStringName(op.clue_id || "")}`,
+          `reaction_line = ${formatGdString(op.reaction_line || "")}`,
+        ];
+        if (op.with_level_lines) {
+          lines.push(`level_lines = ${formatGdStringArray(["", "", "", "", ""], "Array[String]")}`);
+        }
+        lines.push(`reveal_statement_id = &""`);
+        lines.push(`reveal_info = ${formatGdString(op.reveal_info || "")}`);
+        doc.addSubResource(op.sub_id, lines, op.statement_sub_id);
+        const ids = parseGdSubRefs(ssec.getRaw("challenges"));
+        if (!ids.includes(op.sub_id)) ids.push(op.sub_id);
+        ssec.setRaw("challenges", formatSubRefArray(chExt, ids));
+        break;
+      }
+      case "remove_interview_challenge": {
+        const chExt = findScriptExtId(doc, "interview_challenge.gd", "res://src/interview/interview_challenge.gd", "3_challenge");
+        const ssec = doc.getSubResource(op.statement_sub_id);
+        doc.removeSubResource(op.sub_id);
+        if (ssec) {
+          const ids = parseGdSubRefs(ssec.getRaw("challenges")).filter((id) => id !== op.sub_id);
+          if (ids.length === 0) ssec.deleteKey("challenges");
+          else ssec.setRaw("challenges", formatSubRefArray(chExt, ids));
+        }
+        break;
+      }
+      case "add_interview_choice": {
+        const cExt = findScriptExtId(doc, "interview_choice.gd", "res://src/interview/interview_choice.gd", "4_choice");
+        const lines = [
+          `script = ExtResource("${cExt}")`,
+          `id = ${formatGdStringName(op.ch_id || op.sub_id)}`,
+          `question = ${formatGdString(op.question || "")}`,
+          `answer_line = ${formatGdString(op.answer_line || "")}`,
+        ];
+        doc.addSubResource(op.sub_id, lines);
+        const ids = parseGdSubRefs(res.getRaw("choices"));
+        if (!ids.includes(op.sub_id)) ids.push(op.sub_id);
+        res.setRaw("choices", formatSubRefArray(cExt, ids));
+        break;
+      }
+      case "remove_interview_choice": {
+        const cExt = findScriptExtId(doc, "interview_choice.gd", "res://src/interview/interview_choice.gd", "4_choice");
+        doc.removeSubResource(op.sub_id);
+        const ids = parseGdSubRefs(res.getRaw("choices")).filter((id) => id !== op.sub_id);
+        if (ids.length === 0) res.deleteKey("choices");
+        else res.setRaw("choices", formatSubRefArray(cExt, ids));
+        break;
+      }
+    }
+  }
+
   function computeUpdatedFiles(fileMap, payload) {
     const docs = new Map();
+    const newFiles = new Set();
+
+    for (const nc of payload.new_clues || []) {
+      const rel = nc.file;
+      if (!rel || fileMap.has(rel)) continue;
+      const doc = new TresDocument(buildNewClueTres(nc));
+      doc.originalText = "";
+      docs.set(rel, doc);
+      newFiles.add(rel);
+    }
+
     const getDoc = (rel) => {
       if (!docs.has(rel)) {
         if (!fileMap.has(rel)) return null;
@@ -828,6 +1040,11 @@ window.TresCore = (() => {
       return docs.get(rel);
     };
 
+    for (const op of payload.structural_ops || []) {
+      const doc = getDoc(op.file);
+      if (doc) applyStructuralOp(doc, op);
+    }
+
     for (const edit of payload.field_edits || []) {
       const doc = getDoc(edit.file);
       if (!doc) continue;
@@ -835,6 +1052,25 @@ window.TresCore = (() => {
       if (!sec) continue;
       if (edit.kind === "string_array") {
         sec.setStringArray(edit.prop, (edit.value || []).map(String), edit.array_kind || "PackedStringArray");
+      } else if (edit.kind === "int") {
+        sec.setRaw(edit.prop, String(parseInt(edit.value, 10) || 0));
+      } else if (edit.kind === "bool") {
+        sec.setRaw(edit.prop, edit.value ? "true" : "false");
+      } else if (edit.kind === "string_name") {
+        const v = String(edit.value ?? "").trim();
+        if (!v && edit.delete_if_empty) sec.deleteKey(edit.prop);
+        else sec.setRaw(edit.prop, formatGdStringName(v));
+      } else if (edit.kind === "ext_resource") {
+        const resPath = String(edit.value ?? "").trim();
+        if (!resPath) {
+          sec.deleteKey(edit.prop);
+        } else {
+          const base = resPath.split("/").pop().replace(/\.tres$/, "").replace(/[^A-Za-z0-9_]/g, "_");
+          const extId = doc.ensureExtResource(edit.res_type || "Resource", resPath, `clue_${base}`);
+          sec.setRaw(edit.prop, `ExtResource("${extId}")`);
+        }
+      } else if (edit.kind === "delete_key") {
+        sec.deleteKey(edit.prop);
       } else {
         sec.setString(edit.prop, String(edit.value ?? ""));
       }
@@ -848,8 +1084,8 @@ window.TresCore = (() => {
     const changed = new Map();
     for (const [rel, doc] of docs.entries()) {
       const newText = doc.serialize();
-      if (newText !== doc.originalText) {
-        changed.set(rel, { oldText: doc.originalText, newText });
+      if (newFiles.has(rel) || newText !== doc.originalText) {
+        changed.set(rel, { oldText: newFiles.has(rel) ? "" : doc.originalText, newText });
       }
     }
     return changed;

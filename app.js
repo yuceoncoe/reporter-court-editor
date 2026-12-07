@@ -14,7 +14,9 @@
     fieldKindFilter: "all", // all | people | objects
     interviewSubTab: 0, // session index or "attitude"
     courtSubTab: "stages", // stages | endings | investigation
-    pendingEdits: new Map(), // key -> { file, section, prop, kind, array_kind, value, original }
+    pendingEdits: new Map(), // key -> { file, section, prop, kind, array_kind, value, original, delete_if_empty }
+    structuralOps: [],
+    newClues: [],
     photoRegionsDraft: [],
     photoRegionsOriginalJson: "[]",
     selectedPhotoClueId: null,
@@ -93,7 +95,7 @@
     return state.pendingEdits.has(editKey(file, section, prop));
   }
 
-  function setFieldValue(file, section, prop, value, original, kind = "string", arrayKind = "PackedStringArray") {
+  function setFieldValue(file, section, prop, value, original, kind = "string", arrayKind = "PackedStringArray", extra = {}) {
     const key = editKey(file, section, prop);
     const same =
       kind === "string_array"
@@ -110,6 +112,7 @@
         array_kind: arrayKind,
         value,
         original,
+        ...extra,
       });
     }
     updateDirtyUI();
@@ -120,7 +123,12 @@
   }
 
   function getDirtyCount() {
-    return state.pendingEdits.size + (isPhotoRegionsDirty() ? 1 : 0);
+    return (
+      state.pendingEdits.size +
+      state.structuralOps.length +
+      state.newClues.length +
+      (isPhotoRegionsDirty() ? 1 : 0)
+    );
   }
 
   function updateDirtyUI() {
@@ -138,12 +146,285 @@
       kind: e.kind,
       array_kind: e.array_kind,
       value: e.value,
+      delete_if_empty: e.delete_if_empty,
     }));
-    const payload = { field_edits };
+    const payload = {
+      field_edits,
+      structural_ops: state.structuralOps,
+      new_clues: state.newClues,
+    };
     if (isPhotoRegionsDirty()) {
       payload.photo_regions_update = { photos: state.photoRegionsDraft };
     }
     return payload;
+  }
+
+  function pushStructuralOp(op) {
+    state.structuralOps.push(op);
+    updateDirtyUI();
+  }
+
+  function nextUniqueSubId(prefix, existingIds) {
+    const used = new Set(existingIds);
+    let n = existingIds.length + 1;
+    let cand = `${prefix}_${n}`;
+    while (used.has(cand)) cand = `${prefix}_${++n}`;
+    return cand;
+  }
+
+  function getClueKindLabels() {
+    return (state.data && state.data.meta && state.data.meta.clue_kind_labels) || {
+      0: "물증",
+      1: "증언",
+      2: "사진",
+      3: "인물",
+      4: "녹취",
+      5: "메모",
+    };
+  }
+
+  function getAllEvidenceOptions() {
+    const labels = getClueKindLabels();
+    const opts = [];
+    for (const c of state.data.clues) {
+      const k = Number(getFieldValue(c.file, "__resource__", "kind", c.kind));
+      const name = getFieldValue(c.file, "__resource__", "display_name", c.display_name) || c.id;
+      opts.push({
+        id: c.id,
+        resPath: `res://${c.file}`,
+        label: `[${labels[k] || "물증"}] ${name} (${c.id})`,
+        clue: c,
+      });
+    }
+    const knownIds = new Set(opts.map((o) => o.id));
+    for (const rid of (state.data.meta && state.data.meta.recorder_evidence_ids) || []) {
+      if (!knownIds.has(rid)) {
+        opts.push({
+          id: rid,
+          resPath: "",
+          label: `[녹취/대화] ${rid}`,
+          clue: null,
+        });
+      }
+    }
+    return opts;
+  }
+
+  function createSelectField({
+    file,
+    section,
+    prop,
+    label,
+    original,
+    options,
+    kind = "string_name",
+    deleteIfEmpty = false,
+    onAfterChange = null,
+  }) {
+    const current = getFieldValue(file, section, prop, original);
+    const dirty = isFieldDirty(file, section, prop);
+    const selectEl = el(
+      "select",
+      { class: "field-input" },
+      options.map((opt) =>
+        el("option", {
+          value: String(opt.value),
+          text: opt.label,
+          selected: String(opt.value) === String(current),
+        })
+      )
+    );
+    const revertBtn = el("button", {
+      class: "revert-btn",
+      text: "↺ 되돌리기",
+      type: "button",
+      style: dirty ? "" : "display:none",
+    });
+
+    const row = el("div", { class: `field-row${dirty ? " field-dirty" : ""}` }, [
+      el("div", { class: "field-label-bar" }, [
+        el("span", { class: "field-label", text: label }),
+        el("div", { class: "field-meta" }, [revertBtn]),
+      ]),
+      selectEl,
+    ]);
+
+    const applyVal = (rawVal) => {
+      const val = kind === "int" ? Number(rawVal) : rawVal;
+      setFieldValue(file, section, prop, val, original, kind, "PackedStringArray", {
+        delete_if_empty: deleteIfEmpty,
+      });
+      const nowDirty = isFieldDirty(file, section, prop);
+      row.classList.toggle("field-dirty", nowDirty);
+      revertBtn.style.display = nowDirty ? "" : "none";
+      if (onAfterChange) onAfterChange(val);
+    };
+
+    selectEl.addEventListener("change", () => applyVal(selectEl.value));
+    revertBtn.addEventListener("click", () => {
+      selectEl.value = String(original);
+      applyVal(original);
+    });
+    return row;
+  }
+
+  function createClueEvidencePicker({ file, section, cluePathOriginal, evidenceIdOriginal, allowRecorder = true }) {
+    const wrapper = el("div", { class: "sub-block", style: "background:#f6f1e7;" });
+
+    function render() {
+      wrapper.innerHTML = "";
+      const curCluePath = getFieldValue(file, section, "clue", cluePathOriginal || "");
+      const curEvId = allowRecorder ? getFieldValue(file, section, "evidence_id", evidenceIdOriginal || "") : "";
+      const mode = curCluePath ? "clue" : curEvId ? "recorder" : "none";
+
+      const modeSelect = el("select", { class: "field-input" }, [
+        el("option", { value: "none", text: "얻는 증거 없음", selected: mode === "none" }),
+        el("option", { value: "clue", text: "단서 파일 지급 (clue)", selected: mode === "clue" }),
+        allowRecorder
+          ? el("option", { value: "recorder", text: "녹취/대화 증거 (evidence_id)", selected: mode === "recorder" })
+          : null,
+      ]);
+
+      modeSelect.addEventListener("change", () => {
+        const nextMode = modeSelect.value;
+        if (nextMode === "none") {
+          setFieldValue(file, section, "clue", "", cluePathOriginal || "", "ext_resource");
+          if (allowRecorder) setFieldValue(file, section, "evidence_id", "", evidenceIdOriginal || "", "string_name", "PackedStringArray", { delete_if_empty: true });
+        } else if (nextMode === "clue") {
+          const firstClue = state.data.clues[0];
+          const targetPath = curCluePath || (firstClue ? `res://${firstClue.file}` : "");
+          setFieldValue(file, section, "clue", targetPath, cluePathOriginal || "", "ext_resource");
+          if (allowRecorder) setFieldValue(file, section, "evidence_id", "", evidenceIdOriginal || "", "string_name", "PackedStringArray", { delete_if_empty: true });
+        } else if (nextMode === "recorder") {
+          const recIds = (state.data.meta && state.data.meta.recorder_evidence_ids) || [];
+          setFieldValue(file, section, "clue", "", cluePathOriginal || "", "ext_resource");
+          setFieldValue(file, section, "evidence_id", curEvId || recIds[0] || "ev_new_recording", evidenceIdOriginal || "", "string_name", "PackedStringArray", { delete_if_empty: true });
+        }
+        render();
+      });
+
+      wrapper.appendChild(
+        el("div", { class: "field-row" }, [
+          el("span", { class: "field-label", text: "이 대사/조사에서 얻을 수 있는 증거" }),
+          modeSelect,
+        ])
+      );
+
+      if (mode === "clue") {
+        const labels = getClueKindLabels();
+        const clueOpts = state.data.clues.map((c) => {
+          const k = Number(getFieldValue(c.file, "__resource__", "kind", c.kind));
+          const name = getFieldValue(c.file, "__resource__", "display_name", c.display_name) || c.id;
+          return { value: `res://${c.file}`, label: `[${labels[k] || "물증"}] ${name} (${c.id})` };
+        });
+        if (curCluePath && !clueOpts.some((o) => o.value === curCluePath)) {
+          clueOpts.unshift({ value: curCluePath, label: curCluePath });
+        }
+        const clueSel = el(
+          "select",
+          { class: "field-input" },
+          clueOpts.map((o) => el("option", { value: o.value, text: o.label, selected: o.value === curCluePath }))
+        );
+        clueSel.addEventListener("change", () => {
+          setFieldValue(file, section, "clue", clueSel.value, cluePathOriginal || "", "ext_resource");
+          render();
+        });
+        wrapper.appendChild(
+          el("div", { class: "field-row" }, [
+            el("span", { class: "field-label", text: "지급할 증거 선택" }),
+            clueSel,
+          ])
+        );
+
+        const matchedClue = state.data.clues.find((c) => `res://${c.file}` === curCluePath);
+        if (matchedClue) {
+          const kindOpts = Object.entries(labels).map(([k, v]) => ({ value: Number(k), label: `${v} (${k})` }));
+          wrapper.appendChild(
+            createSelectField({
+              file: matchedClue.file,
+              section: "__resource__",
+              prop: "kind",
+              label: `선택한 증거의 종류 (${matchedClue.id})`,
+              original: matchedClue.kind,
+              options: kindOpts,
+              kind: "int",
+              onAfterChange: () => render(),
+            })
+          );
+        }
+      } else if (mode === "recorder") {
+        const recIds = Array.from(
+          new Set([...((state.data.meta && state.data.meta.recorder_evidence_ids) || []), ...(curEvId ? [curEvId] : [])])
+        );
+        const recSel = el("select", { class: "field-input" }, [
+          ...recIds.map((id) => el("option", { value: id, text: `[녹취/대화] ${id}`, selected: id === curEvId })),
+          el("option", { value: "__custom__", text: "✏️ 새 녹취 증거 ID 직접 입력..." }),
+        ]);
+        recSel.addEventListener("change", () => {
+          if (recSel.value === "__custom__") {
+            const custom = prompt("새 녹취 증거 ID를 입력하세요 (영문/숫자/밑줄, 예: ev14_new_recording):");
+            if (custom && custom.trim()) {
+              const clean = custom.trim().replace(/[^A-Za-z0-9_]/g, "_");
+              if (!state.data.meta.recorder_evidence_ids.includes(clean)) {
+                state.data.meta.recorder_evidence_ids.push(clean);
+              }
+              setFieldValue(file, section, "evidence_id", clean, evidenceIdOriginal || "", "string_name", "PackedStringArray", { delete_if_empty: true });
+            }
+            render();
+            return;
+          }
+          setFieldValue(file, section, "evidence_id", recSel.value, evidenceIdOriginal || "", "string_name", "PackedStringArray", { delete_if_empty: true });
+          render();
+        });
+        wrapper.appendChild(
+          el("div", { class: "field-row" }, [
+            el("span", { class: "field-label", text: "녹취/대화 증거 ID (evidence_id)" }),
+            recSel,
+          ])
+        );
+      }
+    }
+
+    render();
+    return wrapper;
+  }
+
+  function promptNewClue() {
+    const rawId = prompt("새 증거 ID를 입력하세요 (영문/숫자/밑줄, 예: ev14_receipt):");
+    if (!rawId || !rawId.trim()) return;
+    const id = rawId.trim().replace(/[^A-Za-z0-9_]/g, "_");
+    if (state.data.clues.some((c) => c.id === id)) {
+      showToast(`이미 존재하는 증거 ID입니다: ${id}`, "err");
+      return;
+    }
+    const name = prompt("증거의 표시 이름을 입력하세요 (예: 상가 영수증):", id);
+    if (name === null) return;
+    const kindStr = prompt("증거 종류 번호를 입력하세요:\n0: 물증\n1: 증언\n2: 사진\n3: 인물\n4: 녹취\n5: 메모", "0");
+    if (kindStr === null) return;
+    const kind = Math.max(0, Math.min(5, parseInt(kindStr, 10) || 0));
+    const labels = getClueKindLabels();
+    const file = `assets/data/clues/${id}.tres`;
+    const newClue = {
+      file,
+      filename: `${id}.tres`,
+      id,
+      kind,
+      kind_label: labels[kind] || "물증",
+      display_name: name.trim() || id,
+      description: "",
+      photo_caption: "",
+      person_note: "",
+      transcript_line: "",
+      memo_text: "",
+      photo_subject: 0,
+      photo_path: "",
+      photo_url: "",
+    };
+    state.newClues.push(newClue);
+    state.data.clues.unshift(newClue);
+    updateDirtyUI();
+    renderWorkspace();
+    showToast(`새 증거 "${newClue.display_name}" 추가됨 (저장하기를 눌러 반영하세요)`, "ok");
   }
 
   function matchesSearch(...texts) {
@@ -459,9 +740,10 @@
           el("h2", { text: "증거 · 인물 · 사진 단서" }),
           el("p", {
             class: "section-desc",
-            text: "수첩에 표시되는 증거 이름·설명·캡션·인물 메모를 수정하고, 사진 증거의 이미지를 직접 교체할 수 있습니다.",
+            text: "수첩에 표시되는 증거 이름·종류·설명·캡션·인물 메모를 수정하고, 새 증거를 추가하거나 사진 이미지를 교체할 수 있습니다.",
           }),
         ]),
+        el("button", { class: "btn btn-primary", text: "+ 새 증거 추가", onClick: promptNewClue }),
       ])
     );
 
@@ -500,9 +782,23 @@
       return frag;
     }
 
+    const kindLabels = getClueKindLabels();
+    const kindOptions = Object.entries(kindLabels).map(([k, v]) => ({ value: Number(k), label: `${v} (${k})` }));
+
     for (const clue of clues) {
-      const tagClass = clue.kind === 2 ? "tag-photo" : clue.kind === 3 ? "tag-person" : "tag-ev";
+      const curKind = Number(getFieldValue(clue.file, "__resource__", "kind", clue.kind));
+      const tagClass = curKind === 2 ? "tag-photo" : curKind === 3 ? "tag-person" : "tag-ev";
       const fields = el("div", { style: "display:flex; flex-direction:column; gap:10px;" }, [
+        createSelectField({
+          file: clue.file,
+          section: "__resource__",
+          prop: "kind",
+          label: "증거 종류 (kind)",
+          original: clue.kind,
+          options: kindOptions,
+          kind: "int",
+          onAfterChange: () => renderWorkspace(),
+        }),
         createTextField({
           file: clue.file,
           section: "__resource__",
@@ -523,7 +819,7 @@
         }),
       ]);
 
-      if (clue.kind === 2) {
+      if (curKind === 2) {
         fields.appendChild(
           createTextField({
             file: clue.file,
@@ -536,7 +832,7 @@
           })
         );
       }
-      if (clue.kind === 3) {
+      if (curKind === 3) {
         fields.appendChild(
           createTextField({
             file: clue.file,
@@ -549,7 +845,7 @@
           })
         );
       }
-      if (clue.kind === 4) {
+      if (curKind === 4) {
         fields.appendChild(
           createTextField({
             file: clue.file,
@@ -562,7 +858,7 @@
           })
         );
       }
-      if (clue.kind === 5) {
+      if (curKind === 5) {
         fields.appendChild(
           createTextField({
             file: clue.file,
@@ -577,7 +873,7 @@
       }
 
       const bodyContent =
-        clue.kind === 2
+        curKind === 2
           ? el("div", { class: "clue-grid" }, [createPhotoUploadBox(clue), fields])
           : fields;
 
@@ -585,7 +881,7 @@
         el("div", { class: "card" }, [
           el("div", { class: "card-header" }, [
             el("div", { class: "card-title-group" }, [
-              el("span", { class: `tag ${tagClass}`, text: clue.kind_label }),
+              el("span", { class: `tag ${tagClass}`, text: kindLabels[curKind] || clue.kind_label }),
               el("h3", { class: "card-title", text: clue.display_name || clue.id }),
               el("span", { class: "tag tag-id", text: clue.id }),
               clue.photo_url ? el("span", { class: "tag tag-person", text: "커스텀 이미지" }) : null,
@@ -606,8 +902,38 @@
       el("div", { class: "section-header" }, [
         el("div", {}, [
           el("h2", { text: "오프닝 시퀀스 대사" }),
-          el("p", { class: "section-desc", text: "게임 시작 시 표시되는 타이틀 카드와 오프닝 대사를 편집합니다." }),
+          el("p", { class: "section-desc", text: "게임 시작 시 표시되는 타이틀 카드와 오프닝 대사를 편집하거나 새 대사를 추가합니다." }),
         ]),
+        el("button", {
+          class: "btn btn-primary",
+          text: "+ 오프닝 대사 추가",
+          onClick: () => {
+            const subId = nextUniqueSubId("Step", op.steps.map((s) => s.sub_id));
+            const last = op.steps[op.steps.length - 1];
+            const newStep = {
+              sub_id: subId,
+              index: op.steps.length + 1,
+              kind: 1,
+              speaker: op.reporter_speaker || "기자",
+              text: "",
+              note: "",
+              image_path: last ? last.image_path : "",
+              image_url: last ? last.image_url : "",
+            };
+            op.steps.push(newStep);
+            pushStructuralOp({
+              op: "add_opening_step",
+              file: op.file,
+              sub_id: subId,
+              kind: 1,
+              speaker: newStep.speaker,
+              text: "",
+              image_path: newStep.image_path,
+            });
+            renderWorkspace();
+            showToast("새 오프닝 대사가 맨 아래에 추가되었습니다.", "ok");
+          },
+        }),
       ])
     );
 
@@ -668,7 +994,21 @@
               el("span", { class: `tag ${step.kind === 0 ? "tag-warn" : "tag-ev"}`, text: kindTag }),
               el("h3", { class: "card-title", text: step.speaker || "타이틀 카드" }),
             ]),
-            el("span", { class: "tag tag-id", text: step.sub_id }),
+            el("div", { style: "display:flex; align-items:center; gap:6px;" }, [
+              el("span", { class: "tag tag-id", text: step.sub_id }),
+              el("button", {
+                class: "btn btn-danger-ghost btn-sm",
+                text: "삭제",
+                onClick: () => {
+                  if (!confirm(`오프닝 #${step.index} (${step.sub_id})를 삭제할까요?`)) return;
+                  const idx = op.steps.indexOf(step);
+                  if (idx >= 0) op.steps.splice(idx, 1);
+                  op.steps.forEach((s, i) => (s.index = i + 1));
+                  pushStructuralOp({ op: "remove_opening_step", file: op.file, sub_id: step.sub_id });
+                  renderWorkspace();
+                },
+              }),
+            ]),
           ]),
           el("div", { class: "card-body" }, [content]),
         ])
@@ -713,7 +1053,7 @@
     if (state.fieldSubTab === "timeline") {
       const tl = field.timeline;
       for (const ph of tl.phases) {
-        if (!matchesSearch(ph.time_label, ph.card_line, ph.sub_id)) continue;
+        if (!matchesSearch(ph.time_label, ph.card_line, ph.transition_lines, ph.sub_id)) continue;
         frag.appendChild(
           el("div", { class: "card" }, [
             el("div", { class: "card-header" }, [
@@ -732,6 +1072,13 @@
                 original: ph.time_label,
                 multiline: false,
                 limit: LIMITS.short,
+              }),
+              createArrayField({
+                file: tl.file,
+                section: ph.sub_id,
+                prop: "transition_lines",
+                label: "시간대 전환 전 기자 독백 (transition_lines)",
+                original: ph.transition_lines || [],
               }),
               createTextField({
                 file: tl.file,
@@ -868,10 +1215,27 @@
 
         for (const q of p.questions) {
           const qBlock = el("div", { class: "sub-block" }, [
-            el("div", { class: "sub-block-title" }, [
-              el("span", { class: "tag tag-ev", text: `질문 ${q.id}` }),
-              el("span", { text: q.label }),
-              q.evidence_id ? el("span", { class: "tag tag-warn", text: `증거: ${q.evidence_id}` }) : null,
+            el("div", { class: "sub-block-title", style: "justify-content:space-between;" }, [
+              el("div", { style: "display:flex; align-items:center; gap:8px; flex-wrap:wrap;" }, [
+                el("span", { class: "tag tag-ev", text: `질문 ${q.id}` }),
+                el("span", { text: q.label || "(새 질문)" }),
+              ]),
+              el("button", {
+                class: "btn btn-danger-ghost btn-sm",
+                text: "질문 삭제",
+                onClick: () => {
+                  if (!confirm(`"${p.display_name}"의 질문 ${q.id}를 삭제할까요?`)) return;
+                  const idx = p.questions.indexOf(q);
+                  if (idx >= 0) p.questions.splice(idx, 1);
+                  pushStructuralOp({
+                    op: "remove_field_question",
+                    file: floor.file,
+                    person_sub_id: p.sub_id,
+                    sub_id: q.sub_id,
+                  });
+                  renderWorkspace();
+                },
+              }),
             ]),
             createTextField({
               file: floor.file,
@@ -888,6 +1252,13 @@
               prop: "lines",
               label: "답변 대사 (lines)",
               original: q.lines,
+            }),
+            createClueEvidencePicker({
+              file: floor.file,
+              section: q.sub_id,
+              cluePathOriginal: q.clue_path || "",
+              evidenceIdOriginal: q.evidence_id || "",
+              allowRecorder: true,
             }),
             q.has_variant
               ? createArrayField({
@@ -910,6 +1281,45 @@
           ]);
           body.appendChild(qBlock);
         }
+
+        body.appendChild(
+          el("div", { style: "display:flex; justify-content:flex-end;" }, [
+            el("button", {
+              class: "btn btn-ghost btn-sm",
+              text: `+ "${p.display_name}"에게 새 질문 추가`,
+              onClick: () => {
+                const subId = nextUniqueSubId(`q_${p.id}`, p.questions.map((x) => x.sub_id));
+                const qId = `q${p.questions.length + 1}`;
+                const newQ = {
+                  sub_id: subId,
+                  id: qId,
+                  label: "",
+                  lines: [""],
+                  variant_lines: [],
+                  post_clue_lines: [],
+                  has_variant: false,
+                  has_post_clue: false,
+                  evidence_id: "",
+                  clue_path: "",
+                  first_phase: 0,
+                  required_clue: "",
+                };
+                p.questions.push(newQ);
+                pushStructuralOp({
+                  op: "add_field_question",
+                  file: floor.file,
+                  person_sub_id: p.sub_id,
+                  sub_id: subId,
+                  q_id: qId,
+                  label: "",
+                  lines: [""],
+                });
+                renderWorkspace();
+                showToast(`"${p.display_name}"에 새 질문(${qId})이 추가되었습니다.`, "ok");
+              },
+            }),
+          ])
+        );
 
         frag.appendChild(
           el("div", { class: "card" }, [
@@ -958,6 +1368,13 @@
             label: "재조사 대사 (repeat_line)",
             original: obj.repeat_line,
             multiline: true,
+          }),
+          createClueEvidencePicker({
+            file: floor.file,
+            section: obj.sub_id,
+            cluePathOriginal: obj.clue_path || "",
+            evidenceIdOriginal: "",
+            allowRecorder: false,
           }),
         ]);
 
@@ -1071,6 +1488,69 @@
     const sess = iv.sessions[state.interviewSubTab] || iv.sessions[0];
     if (!sess) return frag;
 
+    const allEvOpts = getAllEvidenceOptions();
+    const hasLevelLinesInSess = sess.statements.some((s) => s.challenges.some((c) => c.has_level_lines));
+
+    frag.appendChild(
+      el("div", { style: "display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px;" }, [
+        el("button", {
+          class: "btn btn-primary btn-sm",
+          text: "+ 새 면담 진술 추가",
+          onClick: () => {
+            const subId = nextUniqueSubId("Statement_s", sess.statements.map((x) => x.sub_id));
+            const stId = `s${sess.statements.length + 1}`;
+            const newSt = {
+              sub_id: subId,
+              id: stId,
+              line: "",
+              is_hidden: false,
+              blocks_advance_line: "",
+              has_blocks_advance_line: false,
+              challenges: [],
+            };
+            sess.statements.push(newSt);
+            pushStructuralOp({
+              op: "add_interview_statement",
+              file: sess.file,
+              sub_id: subId,
+              st_id: stId,
+              line: "",
+              is_hidden: false,
+            });
+            renderWorkspace();
+            showToast(`새 면담 진술(${stId})이 맨 아래에 추가되었습니다.`, "ok");
+          },
+        }),
+        el("button", {
+          class: "btn btn-ghost btn-sm",
+          text: "+ 새 기자 질문 선택지 추가",
+          onClick: () => {
+            const subId = nextUniqueSubId("Choice_c", sess.choices.map((x) => x.sub_id));
+            const chId = `c${sess.choices.length + 1}`;
+            const newChoice = {
+              sub_id: subId,
+              id: chId,
+              question: "",
+              answer_line: "",
+              available_after_statement_id: "",
+              reveal_statement_id: "",
+            };
+            sess.choices.push(newChoice);
+            pushStructuralOp({
+              op: "add_interview_choice",
+              file: sess.file,
+              sub_id: subId,
+              ch_id: chId,
+              question: "",
+              answer_line: "",
+            });
+            renderWorkspace();
+            showToast(`새 기자 질문 선택지(${chId})가 추가되었습니다.`, "ok");
+          },
+        }),
+      ])
+    );
+
     if (matchesSearch(sess.wrong_reaction_line, sess.already_resolved_line, sess.closing_line, "공통", "마무리")) {
       frag.appendChild(
         el("div", { class: "card" }, [
@@ -1104,11 +1584,27 @@
       );
     }
 
+    const stmtOptions = [
+      { value: "", label: "해금 없음" },
+      ...sess.statements.map((s) => ({ value: s.id, label: `${s.id} — ${(s.line || "").slice(0, 26)}` })),
+    ];
+
     for (const st of sess.statements) {
       const chTexts = st.challenges.flatMap((c) => [c.clue_id, c.reaction_line, c.reveal_info, ...c.level_lines]);
       if (!matchesSearch(st.id, st.line, st.blocks_advance_line, chTexts)) continue;
 
+      const curHidden = Boolean(getFieldValue(sess.file, st.sub_id, "is_hidden", st.is_hidden));
+      const hiddenCheckbox = el("input", { type: "checkbox", checked: curHidden });
+      hiddenCheckbox.addEventListener("change", () => {
+        setFieldValue(sess.file, st.sub_id, "is_hidden", hiddenCheckbox.checked, st.is_hidden, "bool");
+        renderWorkspace();
+      });
+
       const body = el("div", { class: "card-body" }, [
+        el("label", { class: "checkbox-row", style: "font-size:12px; color:var(--ink-soft);" }, [
+          hiddenCheckbox,
+          el("span", { text: "숨김 진술 (다른 반박으로 해금될 때까지 숨김)" }),
+        ]),
         createTextField({
           file: sess.file,
           section: st.sub_id,
@@ -1128,14 +1624,58 @@
       ]);
 
       for (const ch of st.challenges) {
+        const curClueId = getFieldValue(sess.file, ch.sub_id, "clue_id", ch.clue_id || "");
+        const evOpts = allEvOpts.map((o) => ({ value: o.id, label: o.label }));
+        if (curClueId && !evOpts.some((o) => o.value === curClueId)) {
+          evOpts.unshift({ value: curClueId, label: `[직접지정] ${curClueId}` });
+        }
+        evOpts.unshift({ value: "", label: "(정답 증거 선택)" });
+
         body.appendChild(
           el("div", { class: "sub-block" }, [
-            el("div", { class: "sub-block-title" }, [
-              el("span", { class: "tag tag-ev", text: `정답 증거: ${ch.clue_id}` }),
-              ch.reveal_statement_id
-                ? el("span", { class: "tag", text: `해금 진술: ${ch.reveal_statement_id}` })
-                : null,
+            el("div", { class: "sub-block-title", style: "justify-content:space-between;" }, [
+              el("div", { style: "display:flex; align-items:center; gap:8px; flex-wrap:wrap;" }, [
+                el("span", { class: "tag tag-ev", text: `정답 증거: ${curClueId || "미선택"}` }),
+                ch.reveal_statement_id
+                  ? el("span", { class: "tag", text: `해금 진술: ${ch.reveal_statement_id}` })
+                  : null,
+              ]),
+              el("button", {
+                class: "btn btn-danger-ghost btn-sm",
+                text: "반박 삭제",
+                onClick: () => {
+                  if (!confirm(`이 반박(${ch.sub_id})을 삭제할까요?`)) return;
+                  const idx = st.challenges.indexOf(ch);
+                  if (idx >= 0) st.challenges.splice(idx, 1);
+                  pushStructuralOp({
+                    op: "remove_interview_challenge",
+                    file: sess.file,
+                    statement_sub_id: st.sub_id,
+                    sub_id: ch.sub_id,
+                  });
+                  renderWorkspace();
+                },
+              }),
             ]),
+            createSelectField({
+              file: sess.file,
+              section: ch.sub_id,
+              prop: "clue_id",
+              label: "제시하는 정답 증거 (clue_id)",
+              original: ch.clue_id || "",
+              options: evOpts,
+              kind: "string_name",
+              onAfterChange: () => renderWorkspace(),
+            }),
+            createSelectField({
+              file: sess.file,
+              section: ch.sub_id,
+              prop: "reveal_statement_id",
+              label: "반박 성공 시 해금할 숨김 진술 (reveal_statement_id)",
+              original: ch.reveal_statement_id || "",
+              options: stmtOptions,
+              kind: "string_name",
+            }),
             createTextField({
               file: sess.file,
               section: ch.sub_id,
@@ -1168,14 +1708,63 @@
         );
       }
 
+      body.appendChild(
+        el("div", { style: "display:flex; justify-content:flex-end;" }, [
+          el("button", {
+            class: "btn btn-ghost btn-sm",
+            text: "+ 정답 증거 반박 추가",
+            onClick: () => {
+              const allChIds = sess.statements.flatMap((s) => s.challenges.map((c) => c.sub_id));
+              const subId = nextUniqueSubId(`Challenge_${st.id}`, allChIds);
+              const firstEv = allEvOpts[0] ? allEvOpts[0].id : "";
+              const newCh = {
+                sub_id: subId,
+                clue_id: firstEv,
+                reaction_line: "",
+                level_lines: hasLevelLinesInSess ? ["", "", "", "", ""] : [],
+                has_level_lines: hasLevelLinesInSess,
+                reveal_statement_id: "",
+                reveal_info: "",
+              };
+              st.challenges.push(newCh);
+              pushStructuralOp({
+                op: "add_interview_challenge",
+                file: sess.file,
+                statement_sub_id: st.sub_id,
+                sub_id: subId,
+                clue_id: firstEv,
+                reaction_line: "",
+                reveal_info: "",
+                with_level_lines: hasLevelLinesInSess,
+              });
+              renderWorkspace();
+              showToast(`진술 ${st.id}에 정답 증거 반박이 추가되었습니다.`, "ok");
+            },
+          }),
+        ])
+      );
+
       frag.appendChild(
         el("div", { class: "card" }, [
           el("div", { class: "card-header" }, [
             el("div", { class: "card-title-group" }, [
-              el("span", { class: `tag ${st.is_hidden ? "tag-warn" : "tag-ev"}`, text: st.is_hidden ? "숨김 진술" : "진술" }),
+              el("span", { class: `tag ${curHidden ? "tag-warn" : "tag-ev"}`, text: curHidden ? "숨김 진술" : "진술" }),
               el("h3", { class: "card-title", text: `진술 ${st.id}` }),
             ]),
-            el("span", { class: "tag tag-id", text: st.sub_id }),
+            el("div", { style: "display:flex; align-items:center; gap:6px;" }, [
+              el("span", { class: "tag tag-id", text: st.sub_id }),
+              el("button", {
+                class: "btn btn-danger-ghost btn-sm",
+                text: "진술 삭제",
+                onClick: () => {
+                  if (!confirm(`진술 ${st.id} (${st.sub_id})를 삭제할까요?`)) return;
+                  const idx = sess.statements.indexOf(st);
+                  if (idx >= 0) sess.statements.splice(idx, 1);
+                  pushStructuralOp({ op: "remove_interview_statement", file: sess.file, sub_id: st.sub_id });
+                  renderWorkspace();
+                },
+              }),
+            ]),
           ]),
           body,
         ])
@@ -1196,6 +1785,17 @@
                     ? el("span", { class: "tag", text: `조건: ${ch.available_after_statement_id} 이후` })
                     : null,
                 ]),
+                el("button", {
+                  class: "btn btn-danger-ghost btn-sm",
+                  text: "선택지 삭제",
+                  onClick: () => {
+                    if (!confirm(`선택지 ${ch.id}를 삭제할까요?`)) return;
+                    const idx = sess.choices.indexOf(ch);
+                    if (idx >= 0) sess.choices.splice(idx, 1);
+                    pushStructuralOp({ op: "remove_interview_choice", file: sess.file, sub_id: ch.sub_id });
+                    renderWorkspace();
+                  },
+                }),
               ]),
               el("div", { class: "card-body" }, [
                 createTextField({
@@ -2068,13 +2668,20 @@
     }
   }
 
-  function revertAll() {
+  async function revertAll() {
     if (!confirm("저장하지 않은 모든 변경사항을 원래대로 되돌릴까요?")) return;
+    const hadStructural = state.structuralOps.length > 0 || state.newClues.length > 0;
     state.pendingEdits.clear();
+    state.structuralOps = [];
+    state.newClues = [];
     state.photoRegionsDraft = JSON.parse(state.photoRegionsOriginalJson);
     updateDirtyUI();
     closeModal("modal-diff");
-    renderWorkspace();
+    if (hadStructural && state.backend) {
+      await loadData();
+    } else {
+      renderWorkspace();
+    }
     showToast("모든 변경사항을 되돌렸습니다.", "ok");
   }
 
@@ -2241,6 +2848,8 @@
     const json = await state.backend.loadAll();
     state.data = json;
     state.pendingEdits.clear();
+    state.structuralOps = [];
+    state.newClues = [];
     state.photoRegionsDraft = JSON.parse(JSON.stringify(json.photo_regions.photos || []));
     state.photoRegionsOriginalJson = JSON.stringify(state.photoRegionsDraft);
     updateDirtyUI();
