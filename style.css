@@ -744,6 +744,47 @@ kbd {
   gap: 8px;
 }
 
+.canvas-bg-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.canvas-bg-status {
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.canvas-opacity-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.canvas-opacity-control input[type="range"] {
+  width: 110px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.opacity-val {
+  font-family: var(--mono);
+  font-size: 11px;
+  min-width: 34px;
+  text-align: right;
+  color: var(--ink-soft);
+}
+
 .canvas-wrap {
   position: relative;
   width: 100%;
@@ -1180,6 +1221,10 @@ kbd {
 
   .photo-list-panel {
     max-height: 220px;
+  }
+
+  .canvas-bg-bar {
+    gap: 6px;
   }
 
   #region-canvas {

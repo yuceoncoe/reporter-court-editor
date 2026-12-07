@@ -780,6 +780,8 @@ window.TresCore = (() => {
         photo_subject_names: PHOTO_SUBJECT_NAMES,
         recorder_evidence_ids: Array.from(recorderEvidenceSet).sort(),
         picture_aspect: (1.0 - 2.0 * 0.07) / ((1.0 - 0.22) / 0.82 - 0.07),
+        photo_print_source: fileMap.get("src/photo/photo_print.gd") || "",
+        clue_script_source: fileMap.get("src/clues/clue.gd") || "",
       },
     };
   }

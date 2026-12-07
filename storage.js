@@ -221,6 +221,16 @@ window.EditorStorage = (() => {
         // assets/art optional
       }
 
+      for (const rel of ["src/clues/clue.gd", "src/photo/photo_print.gd"]) {
+        try {
+          const fh = await this._getHandle(rel, false);
+          const f = await fh.getFile();
+          this.fileMap.set(rel, await f.text());
+        } catch {
+          // optional preview scripts
+        }
+      }
+
       return window.TresCore.buildDomainData(this.fileMap, (rel) => this.assetUrls.get(rel) || "");
     }
 
@@ -410,7 +420,11 @@ window.EditorStorage = (() => {
 
       const treeData = await this._api(`/git/trees/${this.baseTreeSha}?recursive=1`);
       const tresEntries = (treeData.tree || []).filter(
-        (item) => item.type === "blob" && item.path.startsWith("assets/data/") && item.path.endsWith(".tres")
+        (item) =>
+          item.type === "blob" &&
+          ((item.path.startsWith("assets/data/") && item.path.endsWith(".tres")) ||
+            item.path === "src/clues/clue.gd" ||
+            item.path === "src/photo/photo_print.gd")
       );
       const artEntries = (treeData.tree || []).filter(
         (item) =>

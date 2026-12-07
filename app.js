@@ -21,6 +21,8 @@
     photoRegionsOriginalJson: "[]",
     selectedPhotoClueId: null,
     selectedRegionIdx: 0,
+    photoBgOpacity: 0.5,
+    photoPreviewRenderer: null,
     pendingCsvImport: null,
   };
 
@@ -673,13 +675,16 @@
     });
 
     const subjectName = state.data.meta.photo_subject_names[clue.photo_subject] || `#${clue.photo_subject}`;
-    const preview = el(
-      "div",
-      { class: "photo-preview-frame" },
-      clue.photo_url
-        ? [el("img", { src: clue.photo_url, alt: clue.display_name })]
-        : [el("span", { text: `기본 도형 그림\n${subjectName}` })]
-    );
+    let previewContent;
+    if (clue.photo_url) {
+      previewContent = [el("img", { src: clue.photo_url, alt: clue.display_name })];
+    } else {
+      const thumbUrl = getProceduralThumbUrl(clue.photo_subject);
+      previewContent = thumbUrl
+        ? [el("img", { src: thumbUrl, alt: clue.display_name })]
+        : [el("span", { text: `기본 도형 그림\n${subjectName}` })];
+    }
+    const preview = el("div", { class: "photo-preview-frame" }, previewContent);
 
     const box = el("div", { class: "photo-upload-box" }, [
       preview,
@@ -2315,6 +2320,46 @@
     };
 
     const canvas = el("canvas", { id: "region-canvas", width: 520, height: 520 });
+    const hasCustomPhoto = Boolean(selectedClue && selectedClue.photo_url);
+    const hasProcedural = Boolean(
+      !hasCustomPhoto &&
+        selectedClue &&
+        selectedClue.photo_subject > 0 &&
+        state.photoPreviewRenderer &&
+        state.photoPreviewRenderer.hasSubject(selectedClue.photo_subject)
+    );
+    const subjectName = selectedClue
+      ? state.data.meta.photo_subject_names[selectedClue.photo_subject] || `#${selectedClue.photo_subject}`
+      : "";
+    const bgStatusText = hasCustomPhoto
+      ? "배경: 커스텀 이미지"
+      : hasProcedural
+      ? `배경: 기본 도형 미리보기 (${subjectName})`
+      : "배경: 미리보기 없음";
+    const opacityPct = Math.round((typeof state.photoBgOpacity === "number" ? state.photoBgOpacity : 0.5) * 100);
+    const opacityValEl = el("span", { class: "opacity-val", text: `${opacityPct}%` });
+    const opacitySlider = el("input", {
+      type: "range",
+      min: "15",
+      max: "100",
+      step: "5",
+      value: String(opacityPct),
+      onInput: (e) => {
+        const pct = Number(e.target.value);
+        state.photoBgOpacity = Math.max(0.15, Math.min(1, pct / 100));
+        opacityValEl.textContent = `${pct}%`;
+        drawRegionCanvas(canvas, selectedClue, regions);
+      },
+    });
+    const bgControlBar = el("div", { class: "canvas-bg-bar" }, [
+      el("span", { class: "canvas-bg-status", text: bgStatusText }),
+      el("label", { class: "canvas-opacity-control" }, [
+        el("span", { text: "이미지 진하기" }),
+        opacitySlider,
+        opacityValEl,
+      ]),
+    ]);
+
     const canvasPanel = el("div", { class: "canvas-panel" }, [
       el("div", { class: "canvas-toolbar" }, [
         el("button", { class: "btn btn-primary btn-sm", text: "+ 사각형 영역", onClick: () => addRegion(0) }),
@@ -2334,6 +2379,7 @@
           : null,
         fileInput,
       ]),
+      bgControlBar,
       el("div", { class: "canvas-wrap" }, [canvas]),
       el("div", {
         style: "font-size:12px; color:var(--ink-soft);",
@@ -2541,6 +2587,39 @@
 
   // Interactive Canvas for Photo Key Regions
   const imgCache = new Map();
+  const proceduralCanvasCache = new Map();
+  const proceduralThumbCache = new Map();
+
+  function getProceduralCanvas(subject, W, H) {
+    if (!subject || subject <= 0) return null;
+    if (!state.photoPreviewRenderer || !state.photoPreviewRenderer.hasSubject(subject)) return null;
+    const cacheKey = `${subject}:${W}x${H}`;
+    if (proceduralCanvasCache.has(cacheKey)) {
+      return proceduralCanvasCache.get(cacheKey);
+    }
+    const off = document.createElement("canvas");
+    off.width = W;
+    off.height = H;
+    if (!state.photoPreviewRenderer.renderToCanvas(off, subject, W, H)) {
+      return null;
+    }
+    proceduralCanvasCache.set(cacheKey, off);
+    return off;
+  }
+
+  function getProceduralThumbUrl(subject) {
+    if (!subject || subject <= 0) return "";
+    if (!state.photoPreviewRenderer || !state.photoPreviewRenderer.hasSubject(subject)) return "";
+    if (proceduralThumbCache.has(subject)) {
+      return proceduralThumbCache.get(subject);
+    }
+    const aspect = (state.data && state.data.meta && state.data.meta.picture_aspect) || 0.975;
+    const w = 240;
+    const h = Math.round(w / aspect);
+    const url = state.photoPreviewRenderer.renderToDataUrl(subject, w, h);
+    if (url) proceduralThumbCache.set(subject, url);
+    return url;
+  }
 
   function drawRegionCanvas(canvas, clue, regions) {
     if (!canvas) return;
@@ -2553,8 +2632,13 @@
     }
     const ctx = canvas.getContext("2d");
     ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = "#231f1c";
+    ctx.fillRect(0, 0, W, H);
 
-    // Background
+    const bgOpacity = typeof state.photoBgOpacity === "number" ? state.photoBgOpacity : 0.5;
+    let hasDrawnBg = false;
+
+    // Background evidence photo or procedural PhotoPrint preview drawn faintly
     if (clue && clue.photo_url) {
       let img = imgCache.get(clue.photo_url);
       if (!img) {
@@ -2564,27 +2648,43 @@
         imgCache.set(clue.photo_url, img);
       }
       if (img.complete && img.naturalWidth > 0) {
+        ctx.save();
+        ctx.globalAlpha = bgOpacity;
         ctx.drawImage(img, 0, 0, W, H);
-      } else {
-        ctx.fillStyle = "#2d2824";
-        ctx.fillRect(0, 0, W, H);
+        ctx.restore();
+        hasDrawnBg = true;
       }
-    } else {
+    } else if (clue && clue.photo_subject > 0) {
+      const off = getProceduralCanvas(clue.photo_subject, W, H);
+      if (off) {
+        ctx.save();
+        ctx.globalAlpha = bgOpacity;
+        ctx.drawImage(off, 0, 0, W, H);
+        ctx.restore();
+        hasDrawnBg = true;
+      }
+    }
+
+    if (!hasDrawnBg) {
       ctx.fillStyle = "#2d2824";
       ctx.fillRect(0, 0, W, H);
-      // Subtle 10% grid
-      ctx.strokeStyle = "rgba(255,255,255,0.08)";
-      ctx.lineWidth = 1;
-      for (let i = 1; i < 10; i++) {
-        ctx.beginPath();
-        ctx.moveTo((W * i) / 10, 0);
-        ctx.lineTo((W * i) / 10, H);
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.moveTo(0, (H * i) / 10);
-        ctx.lineTo(W, (H * i) / 10);
-        ctx.stroke();
-      }
+    }
+
+    // Subtle 10% coordinate grid
+    ctx.strokeStyle = "rgba(255,255,255,0.12)";
+    ctx.lineWidth = 1;
+    for (let i = 1; i < 10; i++) {
+      ctx.beginPath();
+      ctx.moveTo((W * i) / 10, 0);
+      ctx.lineTo((W * i) / 10, H);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, (H * i) / 10);
+      ctx.lineTo(W, (H * i) / 10);
+      ctx.stroke();
+    }
+
+    if (!hasDrawnBg) {
       ctx.fillStyle = "rgba(255,255,255,0.45)";
       ctx.font = "14px sans-serif";
       ctx.textAlign = "center";
@@ -2593,13 +2693,12 @@
       ctx.fillText(subj, W / 2, H / 2 + 14);
     }
 
-    // Draw regions
+    // Draw regions with dark outer halo so outlines stay crisp over bright/warm photos
     regions.forEach((reg, idx) => {
       const selected = idx === state.selectedRegionIdx;
       ctx.save();
-      ctx.strokeStyle = selected ? "#ff8c38" : "#56d49b";
+      const strokeColor = selected ? "#ff8c38" : "#56d49b";
       ctx.fillStyle = selected ? "rgba(255, 140, 56, 0.22)" : "rgba(86, 212, 155, 0.16)";
-      ctx.lineWidth = selected ? 3 : 2;
 
       if (reg.shape === 0) {
         const x = reg.rect.x * W;
@@ -2607,6 +2706,11 @@
         const w = reg.rect.w * W;
         const h = reg.rect.h * H;
         ctx.fillRect(x, y, w, h);
+        ctx.strokeStyle = "rgba(0, 0, 0, 0.65)";
+        ctx.lineWidth = selected ? 5 : 4;
+        ctx.strokeRect(x, y, w, h);
+        ctx.strokeStyle = strokeColor;
+        ctx.lineWidth = selected ? 3 : 2;
         ctx.strokeRect(x, y, w, h);
         // Label tag
         ctx.fillStyle = selected ? "#ff8c38" : "#2e7d4f";
@@ -2630,6 +2734,11 @@
         ctx.beginPath();
         ctx.arc(cx, cy, r, 0, Math.PI * 2);
         ctx.fill();
+        ctx.strokeStyle = "rgba(0, 0, 0, 0.65)";
+        ctx.lineWidth = selected ? 5 : 4;
+        ctx.stroke();
+        ctx.strokeStyle = strokeColor;
+        ctx.lineWidth = selected ? 3 : 2;
         ctx.stroke();
         ctx.fillStyle = selected ? "#ff8c38" : "#2e7d4f";
         ctx.fillRect(cx - 30, Math.max(0, cy - r - 22), 64, 20);
@@ -3109,6 +3218,21 @@
   async function loadData() {
     if (!state.backend) return;
     const json = await state.backend.loadAll();
+    proceduralCanvasCache.clear();
+    proceduralThumbCache.clear();
+    if (window.PhotoPreview) {
+      state.photoPreviewRenderer = window.PhotoPreview.createRenderer(
+        json.meta && json.meta.clue_script_source,
+        json.meta && json.meta.photo_print_source
+      );
+      const subjMap = (json.meta && json.meta.photo_subject_names) || {};
+      for (const [k, v] of Object.entries(state.photoPreviewRenderer.subjectNames || {})) {
+        if (!subjMap[k]) subjMap[k] = v;
+      }
+      if (json.meta) json.meta.photo_subject_names = subjMap;
+    } else {
+      state.photoPreviewRenderer = null;
+    }
     state.data = json;
     state.pendingEdits.clear();
     state.structuralOps = [];
