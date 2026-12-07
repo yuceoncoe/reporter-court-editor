@@ -1016,6 +1016,54 @@ window.TresCore = (() => {
         else res.setRaw("choices", formatSubRefArray(cExt, ids));
         break;
       }
+      case "add_court_stage": {
+        const stExt = findScriptExtId(doc, "court_stage.gd", "res://src/court/court_stage.gd", "2_stage");
+        const clueRefs = (op.correct_clue_ids || []).map((id) => formatGdStringName(id)).join(", ");
+        const lines = [
+          `script = ExtResource("${stExt}")`,
+          `witness_name = ${formatGdString(op.witness_name || "")}`,
+          `testimony_text = ${formatGdString(op.testimony_text || "")}`,
+          `correct_clue_ids = Array[StringName]([${clueRefs}])`,
+          `round_number = ${Number(op.round_number || 1)}`,
+          `prosecutor_line_broken = ${formatGdString(op.prosecutor_line_broken || "")}`,
+          `prosecutor_line_standing = ${formatGdString(op.prosecutor_line_standing || "")}`,
+          `correct_line = ${formatGdString(op.correct_line || "")}`,
+          `wrong_line = ${formatGdString(op.wrong_line || "")}`,
+        ];
+        doc.addSubResource(op.sub_id, lines);
+        const ids = parseGdSubRefs(res.getRaw("stages"));
+        if (!ids.includes(op.sub_id)) ids.push(op.sub_id);
+        res.setRaw("stages", formatSubRefArray(stExt, ids));
+        break;
+      }
+      case "remove_court_stage": {
+        const stExt = findScriptExtId(doc, "court_stage.gd", "res://src/court/court_stage.gd", "2_stage");
+        doc.removeSubResource(op.sub_id);
+        const ids = parseGdSubRefs(res.getRaw("stages")).filter((id) => id !== op.sub_id);
+        res.setRaw("stages", formatSubRefArray(stExt, ids));
+        break;
+      }
+      case "add_court_ending": {
+        const edExt = findScriptExtId(doc, "court_ending.gd", "res://src/court/court_ending.gd", "3_ending");
+        const lines = [
+          `script = ExtResource("${edExt}")`,
+          `id = ${formatGdStringName(op.ending_id || op.sub_id)}`,
+          `title = ${formatGdString(op.title || "")}`,
+          `text = ${formatGdString(op.text || "")}`,
+        ];
+        doc.addSubResource(op.sub_id, lines);
+        const ids = parseGdSubRefs(res.getRaw("endings"));
+        if (!ids.includes(op.sub_id)) ids.push(op.sub_id);
+        res.setRaw("endings", formatSubRefArray(edExt, ids));
+        break;
+      }
+      case "remove_court_ending": {
+        const edExt = findScriptExtId(doc, "court_ending.gd", "res://src/court/court_ending.gd", "3_ending");
+        doc.removeSubResource(op.sub_id);
+        const ids = parseGdSubRefs(res.getRaw("endings")).filter((id) => id !== op.sub_id);
+        res.setRaw("endings", formatSubRefArray(edExt, ids));
+        break;
+      }
     }
   }
 
@@ -1052,6 +1100,9 @@ window.TresCore = (() => {
       if (!sec) continue;
       if (edit.kind === "string_array") {
         sec.setStringArray(edit.prop, (edit.value || []).map(String), edit.array_kind || "PackedStringArray");
+      } else if (edit.kind === "string_name_array") {
+        const items = (edit.value || []).map((v) => String(v || "").trim()).filter(Boolean);
+        sec.setRaw(edit.prop, `Array[StringName]([${items.map(formatGdStringName).join(", ")}])`);
       } else if (edit.kind === "int") {
         sec.setRaw(edit.prop, String(parseInt(edit.value, 10) || 0));
       } else if (edit.kind === "bool") {

@@ -98,7 +98,7 @@
   function setFieldValue(file, section, prop, value, original, kind = "string", arrayKind = "PackedStringArray", extra = {}) {
     const key = editKey(file, section, prop);
     const same =
-      kind === "string_array"
+      kind === "string_array" || kind === "string_name_array"
         ? JSON.stringify(value) === JSON.stringify(original)
         : value === original;
     if (same) {
@@ -1824,6 +1824,101 @@
     return frag;
   }
 
+  function createEvidenceListField({ file, section, prop, label, original }) {
+    const origArr = Array.isArray(original) ? original : [];
+    const wrapper = el("div", { class: "sub-block", style: "background:#f6f1e7;" });
+
+    function renderList() {
+      wrapper.innerHTML = "";
+      const currentArr = [...getFieldValue(file, section, prop, origArr)];
+      const dirty = isFieldDirty(file, section, prop);
+      const allEvOpts = getAllEvidenceOptions();
+
+      const revertBtn = el("button", {
+        class: "revert-btn",
+        text: "↺ 되돌리기",
+        type: "button",
+        style: dirty ? "" : "display:none",
+        onClick: () => {
+          setFieldValue(file, section, prop, [...origArr], origArr, "string_name_array");
+          renderList();
+        },
+      });
+
+      const addBtn = el("button", {
+        class: "btn btn-ghost btn-sm",
+        text: "+ 정답 증거 추가",
+        type: "button",
+        onClick: () => {
+          const first = allEvOpts[0] ? allEvOpts[0].id : "";
+          const next = [...currentArr, first];
+          setFieldValue(file, section, prop, next, origArr, "string_name_array");
+          renderList();
+        },
+      });
+
+      wrapper.appendChild(
+        el("div", { class: "field-label-bar" }, [
+          el("span", { class: "field-label", text: `${label} (${currentArr.length}개)` }),
+          el("div", { class: "field-meta" }, [revertBtn, addBtn]),
+        ])
+      );
+
+      if (currentArr.length === 0) {
+        wrapper.appendChild(
+          el("div", { style: "font-size:12px; color:var(--ink-muted);", text: "연결된 정답 증거가 없습니다. '+ 정답 증거 추가'를 눌러 추가하세요." })
+        );
+        return;
+      }
+
+      const listEl = el("div", { class: "line-list" });
+      currentArr.forEach((evId, idx) => {
+        const opts = allEvOpts.map((o) => ({ value: o.id, label: o.label }));
+        if (evId && !opts.some((o) => o.value === evId)) {
+          opts.unshift({ value: evId, label: `[직접지정] ${evId}` });
+        }
+        opts.unshift({ value: "", label: "(정답 증거 선택)" });
+
+        const sel = el(
+          "select",
+          { class: "field-input" },
+          opts.map((o) => el("option", { value: o.value, text: o.label, selected: o.value === evId }))
+        );
+        sel.addEventListener("change", () => {
+          const next = [...getFieldValue(file, section, prop, origArr)];
+          next[idx] = sel.value;
+          setFieldValue(file, section, prop, next, origArr, "string_name_array");
+          renderList();
+        });
+
+        const delBtn = el("button", {
+          class: "line-del-btn",
+          text: "×",
+          type: "button",
+          title: "이 증거 제거",
+          onClick: () => {
+            const next = [...getFieldValue(file, section, prop, origArr)];
+            next.splice(idx, 1);
+            setFieldValue(file, section, prop, next, origArr, "string_name_array");
+            renderList();
+          },
+        });
+
+        listEl.appendChild(
+          el("div", { class: "line-item" }, [
+            el("span", { class: "line-idx", text: `#${idx + 1}` }),
+            el("div", { class: "line-item-body" }, [sel]),
+            delBtn,
+          ])
+        );
+      });
+      wrapper.appendChild(listEl);
+    }
+
+    renderList();
+    return wrapper;
+  }
+
   function renderCourtTab() {
     const court = state.data.court;
     const frag = document.createDocumentFragment();
@@ -1831,7 +1926,7 @@
       el("div", { class: "section-header" }, [
         el("div", {}, [
           el("h2", { text: "법정 공방 · 엔딩 · 수사 발표" }),
-          el("p", { class: "section-desc", text: "증인 신문 대사, 검사 반박, 4종 엔딩 본문, 수사본부 발표 문구를 편집합니다." }),
+          el("p", { class: "section-desc", text: "증인 신문 대사, 제시할 정답 증거, 검사 반박, 엔딩 본문, 수사본부 발표 문구를 편집하거나 새로 추가합니다." }),
         ]),
       ])
     );
@@ -1854,6 +1949,52 @@
     );
 
     if (state.courtSubTab === "stages") {
+      const allEvOpts = getAllEvidenceOptions();
+      frag.appendChild(
+        el("div", { style: "display:flex; gap:8px; margin-bottom:14px;" }, [
+          el("button", {
+            class: "btn btn-primary btn-sm",
+            text: "+ 새 법정 증인 공방 추가",
+            onClick: () => {
+              const subId = nextUniqueSubId("Stage", court.stages.map((s) => s.sub_id));
+              const lastRound = court.stages.length > 0 ? court.stages[court.stages.length - 1].round_number : 1;
+              const firstEv = allEvOpts[0] ? [allEvOpts[0].id] : [];
+              const newStage = {
+                sub_id: subId,
+                round_number: lastRound,
+                witness_name: "새 증인",
+                testimony_text: "",
+                prosecutor_line_broken: "",
+                missing_lines: [],
+                has_missing_lines: false,
+                prosecutor_line_standing: "",
+                correct_line: "",
+                wrong_line: "",
+                correct_clue_ids: firstEv,
+              };
+              court.stages.push(newStage);
+              pushStructuralOp({
+                op: "add_court_stage",
+                file: court.file,
+                sub_id: subId,
+                round_number: lastRound,
+                witness_name: newStage.witness_name,
+                testimony_text: "",
+                correct_clue_ids: firstEv,
+                prosecutor_line_broken: "",
+                prosecutor_line_standing: "",
+                correct_line: "",
+                wrong_line: "",
+              });
+              renderWorkspace();
+              showToast("새 법정 증인 공방이 맨 아래에 추가되었습니다.", "ok");
+            },
+          }),
+        ])
+      );
+
+      const roundOpts = [1, 2, 3, 4].map((n) => ({ value: n, label: `${n}라운드` }));
+
       for (const st of court.stages) {
         if (
           !matchesSearch(
@@ -1863,21 +2004,63 @@
             st.prosecutor_line_standing,
             st.correct_line,
             st.wrong_line,
-            st.missing_lines
+            st.missing_lines,
+            st.correct_clue_ids
           )
         ) {
           continue;
         }
+        const curRound = Number(getFieldValue(court.file, st.sub_id, "round_number", st.round_number));
+        const curWitness = getFieldValue(court.file, st.sub_id, "witness_name", st.witness_name);
+        const curClues = getFieldValue(court.file, st.sub_id, "correct_clue_ids", st.correct_clue_ids);
+
         frag.appendChild(
           el("div", { class: "card" }, [
             el("div", { class: "card-header" }, [
               el("div", { class: "card-title-group" }, [
-                el("span", { class: "tag tag-ev", text: `${st.round_number}라운드` }),
-                el("h3", { class: "card-title", text: `증인: ${st.witness_name}` }),
-                el("span", { class: "tag tag-id", text: st.correct_clue_ids.join(", ") }),
+                el("span", { class: "tag tag-ev", text: `${curRound}라운드` }),
+                el("h3", { class: "card-title", text: `증인: ${curWitness || "(이름 없음)"}` }),
+                el("span", { class: "tag tag-id", text: curClues.join(", ") || "증거 미지정" }),
               ]),
+              el("button", {
+                class: "btn btn-danger-ghost btn-sm",
+                text: "공방 삭제",
+                onClick: () => {
+                  if (!confirm(`"${curWitness}" 공방(${st.sub_id})을 삭제할까요?`)) return;
+                  const idx = court.stages.indexOf(st);
+                  if (idx >= 0) court.stages.splice(idx, 1);
+                  pushStructuralOp({ op: "remove_court_stage", file: court.file, sub_id: st.sub_id });
+                  renderWorkspace();
+                },
+              }),
             ]),
             el("div", { class: "card-body" }, [
+              createSelectField({
+                file: court.file,
+                section: st.sub_id,
+                prop: "round_number",
+                label: "법정 라운드 (round_number)",
+                original: st.round_number,
+                options: roundOpts,
+                kind: "int",
+                onAfterChange: () => renderWorkspace(),
+              }),
+              createTextField({
+                file: court.file,
+                section: st.sub_id,
+                prop: "witness_name",
+                label: "증인 이름 (witness_name)",
+                original: st.witness_name,
+                multiline: false,
+                limit: LIMITS.short,
+              }),
+              createEvidenceListField({
+                file: court.file,
+                section: st.sub_id,
+                prop: "correct_clue_ids",
+                label: "제시하는 정답 증거 목록 (correct_clue_ids)",
+                original: st.correct_clue_ids,
+              }),
               createTextField({
                 file: court.file,
                 section: st.sub_id,
@@ -1893,17 +2076,15 @@
                 original: st.prosecutor_line_broken,
                 limit: LIMITS.description,
               }),
-              st.has_missing_lines
-                ? createArrayField({
-                    file: court.file,
-                    section: st.sub_id,
-                    prop: "missing_lines",
-                    label: "검사 부분 부족 대사 (missing_lines)",
-                    original: st.missing_lines,
-                    arrayKind: "Array[String]",
-                    allowAddRemove: false,
-                  })
-                : null,
+              createArrayField({
+                file: court.file,
+                section: st.sub_id,
+                prop: "missing_lines",
+                label: "검사 부분 부족 대사 (missing_lines, 증거별 대응)",
+                original: st.missing_lines || [],
+                arrayKind: "Array[String]",
+                allowAddRemove: true,
+              }),
               createTextField({
                 file: court.file,
                 section: st.sub_id,
@@ -1930,6 +2111,31 @@
         );
       }
     } else if (state.courtSubTab === "endings") {
+      frag.appendChild(
+        el("div", { style: "display:flex; gap:8px; margin-bottom:14px;" }, [
+          el("button", {
+            class: "btn btn-primary btn-sm",
+            text: "+ 새 엔딩 추가",
+            onClick: () => {
+              const subId = nextUniqueSubId("Ending", court.endings.map((e) => e.sub_id));
+              const edId = `ending_${court.endings.length + 1}`;
+              const newEd = { sub_id: subId, id: edId, title: "새 엔딩", text: "" };
+              court.endings.push(newEd);
+              pushStructuralOp({
+                op: "add_court_ending",
+                file: court.file,
+                sub_id: subId,
+                ending_id: edId,
+                title: newEd.title,
+                text: "",
+              });
+              renderWorkspace();
+              showToast("새 엔딩이 추가되었습니다.", "ok");
+            },
+          }),
+        ])
+      );
+
       for (const ed of court.endings) {
         if (!matchesSearch(ed.id, ed.title, ed.text)) continue;
         frag.appendChild(
@@ -1939,6 +2145,17 @@
                 el("span", { class: "tag tag-warn", text: ed.id }),
                 el("h3", { class: "card-title", text: ed.title }),
               ]),
+              el("button", {
+                class: "btn btn-danger-ghost btn-sm",
+                text: "엔딩 삭제",
+                onClick: () => {
+                  if (!confirm(`엔딩 "${ed.title}" (${ed.sub_id})를 삭제할까요?`)) return;
+                  const idx = court.endings.indexOf(ed);
+                  if (idx >= 0) court.endings.splice(idx, 1);
+                  pushStructuralOp({ op: "remove_court_ending", file: court.file, sub_id: ed.sub_id });
+                  renderWorkspace();
+                },
+              }),
             ]),
             el("div", { class: "card-body" }, [
               createTextField({
