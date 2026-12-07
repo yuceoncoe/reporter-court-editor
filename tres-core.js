@@ -644,10 +644,23 @@ window.TresCore = (() => {
         })
         .filter(Boolean);
 
+      const baseName = fname.replace(/\.tres$/, "");
+      const detName = res.getString("detective_name");
+      let friendlyTitle = baseName;
+      if (baseName.includes("recess")) {
+        const ord = baseName.includes("first") ? "1차" : baseName.includes("second") ? "2차" : baseName.includes("third") ? "3차" : "";
+        const roundHint = baseName.includes("first") ? "법정 1R 후" : baseName.includes("second") ? "법정 2R 후" : baseName.includes("third") ? "법정 3R 후" : "";
+        friendlyTitle = `${ord ? ord + " " : ""}휴정 면담${roundHint ? ` (${roundHint})` : ""}`;
+      } else if (baseName.includes("detective")) {
+        friendlyTitle = `본 면담${detName ? ` (${detName})` : ""}`;
+      } else if (detName) {
+        friendlyTitle = `${detName} — ${baseName}`;
+      }
+
       sessions.push({
         file: rel,
         filename: fname,
-        title: (res.getString("detective_name") ? `${res.getString("detective_name")} — ` : "") + fname.replace(/\.tres$/, ""),
+        title: friendlyTitle,
         detective_name: res.getString("detective_name"),
         wrong_reaction_line: res.getString("wrong_reaction_line"),
         already_resolved_line: res.getString("already_resolved_line"),
