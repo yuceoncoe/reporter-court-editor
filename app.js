@@ -2794,6 +2794,41 @@
     const ws = $("#workspace");
     ws.innerHTML = "";
     try {
+      if (state.search.trim()) {
+        ws.appendChild(
+          el("div", {
+            style: "display:flex; align-items:center; justify-content:space-between; gap:10px; padding:8px 12px; margin-bottom:12px; background:var(--warn-soft); border:1px solid #f3d28e; border-radius:8px; font-size:13px;",
+          }, [
+            el("span", { text: `검색 필터 적용 중: "${state.search.trim()}"` }),
+            el("button", {
+              class: "btn btn-ghost btn-sm",
+              text: "검색어 지우기 ✕",
+              onClick: () => {
+                state.search = "";
+                const inp = $("#global-search");
+                if (inp) inp.value = "";
+                $("#search-count").textContent = "";
+                renderWorkspace();
+              },
+            }),
+          ])
+        );
+      }
+      if (
+        state.data.clues.length === 0 &&
+        state.data.opening.steps.length === 0 &&
+        state.data.field.floors.length === 0 &&
+        state.data.interviews.sessions.length === 0
+      ) {
+        ws.appendChild(
+          el("div", { class: "empty-state" }, [
+            el("p", { text: `현재 연결된 곳(${state.backend ? state.backend.label : "없음"})에서 게임 데이터 파일(assets/data/*.tres)을 찾지 못했습니다.` }),
+            el("p", { style: "font-size:12px; margin-top:6px;", text: "저장소 이름이 게임 저장소(소유자/저장소이름)와 브랜치(main)가 맞는지 상단의 '연결 변경'에서 확인해 주세요." }),
+            el("button", { class: "btn btn-primary btn-sm", style: "margin-top:10px;", text: "연결 변경 열기", onClick: openConnectModal }),
+          ])
+        );
+        return;
+      }
       let content;
       switch (state.activeTab) {
         case "clues":
