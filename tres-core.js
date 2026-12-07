@@ -948,8 +948,28 @@ window.TresCore = (() => {
         ];
         doc.addSubResource(op.sub_id, lines);
         const ids = parseGdSubRefs(res.getRaw("statements"));
-        if (!ids.includes(op.sub_id)) ids.push(op.sub_id);
+        if (!ids.includes(op.sub_id)) {
+          if (op.insert_after_sub_id) {
+            const afterIdx = ids.indexOf(op.insert_after_sub_id);
+            if (afterIdx >= 0) ids.splice(afterIdx + 1, 0, op.sub_id);
+            else ids.push(op.sub_id);
+          } else {
+            ids.push(op.sub_id);
+          }
+        }
         res.setRaw("statements", formatSubRefArray(stExt, ids));
+        break;
+      }
+      case "move_interview_statement": {
+        const stExt = findScriptExtId(doc, "interview_statement.gd", "res://src/interview/interview_statement.gd", "2_statement");
+        const ids = parseGdSubRefs(res.getRaw("statements"));
+        const idx = ids.indexOf(op.sub_id);
+        const target = idx + (op.direction < 0 ? -1 : 1);
+        if (idx >= 0 && target >= 0 && target < ids.length) {
+          const [moved] = ids.splice(idx, 1);
+          ids.splice(target, 0, moved);
+          res.setRaw("statements", formatSubRefArray(stExt, ids));
+        }
         break;
       }
       case "remove_interview_statement": {
