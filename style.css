@@ -1039,10 +1039,11 @@ kbd {
 @media (max-width: 860px) {
   html, body {
     height: auto;
-    overflow-x: hidden;
+    overflow-x: clip;
   }
 
   .topbar {
+    position: static;
     flex-wrap: wrap;
     gap: 8px;
     padding: 10px 12px;
@@ -1104,7 +1105,7 @@ kbd {
     padding: 8px 10px;
     position: sticky;
     top: 0;
-    z-index: 20;
+    z-index: 25;
     overflow: visible;
   }
 

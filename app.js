@@ -2783,6 +2783,9 @@
     state.activeTab = tab;
     $$(".nav-item").forEach((btn) => btn.classList.toggle("active", btn.dataset.tab === tab));
     renderWorkspace();
+    const ws = $("#workspace");
+    if (ws) ws.scrollTop = 0;
+    window.scrollTo(0, 0);
   }
 
   function renderWorkspace() {
@@ -2815,6 +2818,9 @@
           content = document.createDocumentFragment();
       }
       ws.appendChild(content);
+      if (ws.children.length === 0) {
+        ws.innerHTML = `<div class="empty-state">표시할 항목이 없습니다. (탭: ${state.activeTab})</div>`;
+      }
     } catch (err) {
       console.error("renderWorkspace error:", err);
       ws.innerHTML = `<div class="empty-state">화면 표시 오류: ${err && err.message ? err.message : err}</div>`;
