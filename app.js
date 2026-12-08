@@ -2402,6 +2402,44 @@
                 })
               : null,
             fuMode === "evidence" || fuMode === "both"
+              ? (() => {
+                  const curPresClue = getFieldValue(sess.file, fu.sub_id, "present_clue_id", fu.present_clue_id || "");
+                  const fuEvOpts = allEvOpts.filter((o) => !o.id.startsWith("mc_")).map((o) => ({ value: o.id, label: o.label }));
+                  if (curPresClue && !fuEvOpts.some((o) => o.value === curPresClue)) {
+                    fuEvOpts.unshift({ value: curPresClue, label: `[직접지정] ${curPresClue}` });
+                  }
+                  fuEvOpts.unshift({ value: "", label: "(지정 안 함 — 이 진술의 다른 유효 증거 허용)" });
+                  return createSelectField({
+                    file: sess.file,
+                    section: fu.sub_id,
+                    prop: "present_clue_id",
+                    label: "꼬리 질문에서 요구하는 정답 추가 증거 (present_clue_id)",
+                    original: fu.present_clue_id || "",
+                    options: fuEvOpts,
+                    kind: "string_name",
+                  });
+                })()
+              : null,
+            fuMode === "evidence" || fuMode === "both"
+              ? createArrayField({
+                  file: sess.file,
+                  section: fu.sub_id,
+                  prop: "present_reporter_lines",
+                  label: "추가 증거 제시 성공 시 기자 대사 (present_reporter_lines)",
+                  original: fu.present_reporter_lines || [],
+                })
+              : null,
+            fuMode === "evidence" || fuMode === "both"
+              ? createTextField({
+                  file: sess.file,
+                  section: fu.sub_id,
+                  prop: "present_success_line",
+                  label: "추가 증거 제시 성공 시 형사 반응 대사 (비워두면 위 반박 반응 사용)",
+                  original: fu.present_success_line || "",
+                  placeholder: "예: 그 증거까지 있다면 확실하군.",
+                })
+              : null,
+            fuMode === "evidence" || fuMode === "both"
               ? createTextField({
                   file: sess.file,
                   section: fu.sub_id,

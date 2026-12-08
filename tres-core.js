@@ -632,6 +632,9 @@ window.TresCore = (() => {
                     present_option_text: fsec.getString("present_option_text"),
                     witness_prompt: fsec.getString("witness_prompt"),
                     same_clue_line: fsec.getString("same_clue_line"),
+                    present_clue_id: fsec.getStringName("present_clue_id"),
+                    present_reporter_lines: fsec.getStringArray("present_reporter_lines")[0],
+                    present_success_line: fsec.getString("present_success_line"),
                     witnesses,
                   };
                 }
@@ -877,7 +880,10 @@ window.TresCore = (() => {
           }
           if (ch.follow_up) {
             const fu = ch.follow_up;
-            for (const k of ["prompt_line", "witness_option_text", "present_option_text", "witness_prompt", "same_clue_line"]) {
+            for (const k of [
+              "prompt_line", "witness_option_text", "present_option_text", "witness_prompt",
+              "same_clue_line", "present_reporter_lines", "present_success_line",
+            ]) {
               mark(sess.file, fu.sub_id, k);
             }
             for (const w of fu.witnesses || []) {
