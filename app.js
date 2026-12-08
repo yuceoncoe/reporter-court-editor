@@ -14,6 +14,10 @@
     fieldKindFilter: "all", // all | people | objects
     interviewSubTab: 0, // session index or "attitude"
     courtSubTab: "stages", // stages | endings | investigation
+    dialogueViewMode: "node", // "node" | "list"
+    selectedOpeningSubId: null,
+    selectedInterviewNode: null, // { sessionIdx, type: "common"|"statement"|"choice", subId }
+    selectedCourtStageSubId: null,
     pendingEdits: new Map(), // key -> { file, section, prop, kind, array_kind, value, original, delete_if_empty }
     structuralOps: [],
     newClues: [],
@@ -95,6 +99,91 @@
 
   function isFieldDirty(file, section, prop) {
     return state.pendingEdits.has(editKey(file, section, prop));
+  }
+
+  function hasSectionDirty(file, sections) {
+    const list = Array.isArray(sections) ? sections : [sections];
+    const set = new Set(list.filter(Boolean));
+    for (const edit of state.pendingEdits.values()) {
+      if (edit.file === file && set.has(edit.section)) return true;
+    }
+    return false;
+  }
+
+  function createViewModeSwitcher() {
+    const isNode = state.dialogueViewMode !== "list";
+    return el("div", { class: "view-mode-switch", role: "group", "aria-label": "보기 모드 전환" }, [
+      el("button", {
+        type: "button",
+        class: `view-mode-btn${isNode ? " active" : ""}`,
+        text: "🔀 노드 보기",
+        onClick: () => {
+          if (state.dialogueViewMode === "node") return;
+          state.dialogueViewMode = "node";
+          renderWorkspace();
+        },
+      }),
+      el("button", {
+        type: "button",
+        class: `view-mode-btn${!isNode ? " active" : ""}`,
+        text: "📋 전체 펼치기",
+        onClick: () => {
+          if (state.dialogueViewMode === "list") return;
+          state.dialogueViewMode = "list";
+          renderWorkspace();
+        },
+      }),
+    ]);
+  }
+
+  function createBottomInspector({ title, badges = [], content = null, onClose = null, onPrev = null, onNext = null, emptyHint = "위 노드 블럭을 클릭하면 하단 설정창에서 대사와 조건을 편집할 수 있습니다." }) {
+    if (!content) {
+      return el("div", { class: "bottom-inspector is-empty" }, [
+        el("div", { class: "bottom-inspector-bar" }, [
+          el("div", { class: "bottom-inspector-title" }, [
+            el("span", { text: "⚙️ 하단 설정창" }),
+            el("span", { style: "font-weight:400; font-size:12px;", text: `— ${emptyHint}` }),
+          ]),
+        ]),
+      ]);
+    }
+
+    return el("div", { class: "bottom-inspector" }, [
+      el("div", { class: "bottom-inspector-bar" }, [
+        el("div", { class: "bottom-inspector-title" }, [
+          el("span", { text: "⚙️ 설정창" }),
+          ...badges,
+          el("span", { text: title }),
+        ]),
+        el("div", { class: "bottom-inspector-actions" }, [
+          onPrev
+            ? el("button", {
+                type: "button",
+                class: "btn btn-ghost btn-sm",
+                text: "◀ 이전",
+                onClick: onPrev,
+              })
+            : null,
+          onNext
+            ? el("button", {
+                type: "button",
+                class: "btn btn-ghost btn-sm",
+                text: "다음 ▶",
+                onClick: onNext,
+              })
+            : null,
+          onClose
+            ? el("button", {
+                type: "button",
+                class: "btn btn-ghost btn-sm",
+                text: "✕ 닫기",
+                onClick: onClose,
+              })
+            : null,
+        ]),
+      ]),
+      el("div", { class: "bottom-inspector-body" }, [content]),
+    ]);
   }
 
   function setFieldValue(file, section, prop, value, original, kind = "string", arrayKind = "PackedStringArray", extra = {}) {
@@ -929,36 +1018,40 @@
           el("h2", { text: "오프닝 시퀀스 대사" }),
           el("p", { class: "section-desc", text: "게임 시작 시 표시되는 타이틀 카드와 오프닝 대사를 편집하거나 새 대사를 추가합니다." }),
         ]),
-        el("button", {
-          class: "btn btn-primary",
-          text: "+ 오프닝 대사 추가",
-          onClick: () => {
-            const subId = nextUniqueSubId("Step", op.steps.map((s) => s.sub_id));
-            const last = op.steps[op.steps.length - 1];
-            const newStep = {
-              sub_id: subId,
-              index: op.steps.length + 1,
-              kind: 1,
-              speaker: op.reporter_speaker || "기자",
-              text: "",
-              note: "",
-              image_path: last ? last.image_path : "",
-              image_url: last ? last.image_url : "",
-            };
-            op.steps.push(newStep);
-            pushStructuralOp({
-              op: "add_opening_step",
-              file: op.file,
-              sub_id: subId,
-              kind: 1,
-              speaker: newStep.speaker,
-              text: "",
-              image_path: newStep.image_path,
-            });
-            renderWorkspace();
-            showToast("새 오프닝 대사가 맨 아래에 추가되었습니다.", "ok");
-          },
-        }),
+        el("div", { style: "display:flex; align-items:center; gap:8px; flex-wrap:wrap;" }, [
+          createViewModeSwitcher(),
+          el("button", {
+            class: "btn btn-primary",
+            text: "+ 오프닝 대사 추가",
+            onClick: () => {
+              const subId = nextUniqueSubId("Step", op.steps.map((s) => s.sub_id));
+              const last = op.steps[op.steps.length - 1];
+              const newStep = {
+                sub_id: subId,
+                index: op.steps.length + 1,
+                kind: 1,
+                speaker: op.reporter_speaker || "기자",
+                text: "",
+                note: "",
+                image_path: last ? last.image_path : "",
+                image_url: last ? last.image_url : "",
+              };
+              op.steps.push(newStep);
+              pushStructuralOp({
+                op: "add_opening_step",
+                file: op.file,
+                sub_id: subId,
+                kind: 1,
+                speaker: newStep.speaker,
+                text: "",
+                image_path: newStep.image_path,
+              });
+              state.selectedOpeningSubId = subId;
+              renderWorkspace();
+              showToast("새 오프닝 대사가 맨 아래에 추가되었습니다.", "ok");
+            },
+          }),
+        ]),
       ])
     );
 
@@ -968,8 +1061,9 @@
       return frag;
     }
 
-    for (const step of steps) {
+    function renderOpeningStepCard(step) {
       const kindTag = step.kind === 0 ? "타이틀 카드" : "대사";
+      const curSpeaker = getFieldValue(op.file, step.sub_id, "speaker", step.speaker);
       const right = el("div", { style: "display:flex; flex-direction:column; gap:10px;" }, [
         step.kind === 1
           ? createTextField({
@@ -1011,34 +1105,123 @@
           ])
         : right;
 
-      frag.appendChild(
-        el("div", { class: "card" }, [
-          el("div", { class: "card-header" }, [
-            el("div", { class: "card-title-group" }, [
-              el("span", { class: "tag", text: `#${step.index}` }),
-              el("span", { class: `tag ${step.kind === 0 ? "tag-warn" : "tag-ev"}`, text: kindTag }),
-              el("h3", { class: "card-title", text: step.speaker || "타이틀 카드" }),
-            ]),
-            el("div", { style: "display:flex; align-items:center; gap:6px;" }, [
-              el("span", { class: "tag tag-id", text: step.sub_id }),
-              el("button", {
-                class: "btn btn-danger-ghost btn-sm",
-                text: "삭제",
-                onClick: () => {
-                  if (!confirm(`오프닝 #${step.index} (${step.sub_id})를 삭제할까요?`)) return;
-                  const idx = op.steps.indexOf(step);
-                  if (idx >= 0) op.steps.splice(idx, 1);
-                  op.steps.forEach((s, i) => (s.index = i + 1));
-                  pushStructuralOp({ op: "remove_opening_step", file: op.file, sub_id: step.sub_id });
-                  renderWorkspace();
-                },
-              }),
-            ]),
+      return el("div", { class: "card" }, [
+        el("div", { class: "card-header" }, [
+          el("div", { class: "card-title-group" }, [
+            el("span", { class: "tag", text: `#${step.index}` }),
+            el("span", { class: `tag ${step.kind === 0 ? "tag-warn" : "tag-ev"}`, text: kindTag }),
+            el("h3", { class: "card-title", text: curSpeaker || "타이틀 카드" }),
           ]),
-          el("div", { class: "card-body" }, [content]),
-        ])
+          el("div", { style: "display:flex; align-items:center; gap:6px;" }, [
+            el("span", { class: "tag tag-id", text: step.sub_id }),
+            el("button", {
+              class: "btn btn-danger-ghost btn-sm",
+              text: "삭제",
+              onClick: () => {
+                if (!confirm(`오프닝 #${step.index} (${step.sub_id})를 삭제할까요?`)) return;
+                const idx = op.steps.indexOf(step);
+                if (idx >= 0) op.steps.splice(idx, 1);
+                op.steps.forEach((s, i) => (s.index = i + 1));
+                if (state.selectedOpeningSubId === step.sub_id) state.selectedOpeningSubId = null;
+                pushStructuralOp({ op: "remove_opening_step", file: op.file, sub_id: step.sub_id });
+                renderWorkspace();
+              },
+            }),
+          ]),
+        ]),
+        el("div", { class: "card-body" }, [content]),
+      ]);
+    }
+
+    if (state.dialogueViewMode === "list") {
+      for (const step of steps) {
+        frag.appendChild(renderOpeningStepCard(step));
+      }
+      return frag;
+    }
+
+    // Node-Flow + Bottom Inspector mode
+    const selectedStep = steps.find((s) => s.sub_id === state.selectedOpeningSubId) || null;
+    const selectedIdx = selectedStep ? steps.indexOf(selectedStep) : -1;
+
+    const grid = el("div", { class: "node-grid" });
+    for (const step of steps) {
+      const isSelected = selectedStep && selectedStep.sub_id === step.sub_id;
+      const curSpeaker = getFieldValue(op.file, step.sub_id, "speaker", step.speaker);
+      const curText = getFieldValue(op.file, step.sub_id, "text", step.text);
+      const dirty = hasSectionDirty(op.file, step.sub_id);
+
+      const inner = el("div", { style: "min-width:0; flex:1;" }, [
+        el("div", { class: "node-block-head" }, [
+          el("span", { class: "tag", text: `#${step.index}` }),
+          el("span", { class: `tag ${step.kind === 0 ? "tag-warn" : "tag-ev"}`, text: step.kind === 0 ? "타이틀" : (curSpeaker || "대사") }),
+          dirty ? el("span", { class: "node-dirty-dot", title: "수정됨" }) : null,
+        ]),
+        el("div", {
+          class: `node-block-preview${curText ? "" : " empty"}`,
+          text: curText || "(대사 미입력)",
+        }),
+      ]);
+
+      grid.appendChild(
+        el(
+          "button",
+          {
+            type: "button",
+            class: `node-block${isSelected ? " selected" : ""}`,
+            onClick: () => {
+              state.selectedOpeningSubId = isSelected ? null : step.sub_id;
+              renderWorkspace();
+            },
+          },
+          [
+            step.image_url
+              ? el("div", { class: "node-opening-card" }, [
+                  el("img", { class: "node-opening-thumb", src: step.image_url, alt: `Step ${step.index}` }),
+                  inner,
+                ])
+              : inner,
+          ]
+        )
       );
     }
+
+    const inspector = createBottomInspector({
+      title: selectedStep
+        ? `#${selectedStep.index} ${selectedStep.kind === 0 ? "타이틀 카드" : (getFieldValue(op.file, selectedStep.sub_id, "speaker", selectedStep.speaker) || "대사")}`
+        : "",
+      badges: selectedStep ? [el("span", { class: "tag tag-id", text: selectedStep.sub_id })] : [],
+      content: selectedStep ? renderOpeningStepCard(selectedStep) : null,
+      onPrev:
+        selectedIdx > 0
+          ? () => {
+              state.selectedOpeningSubId = steps[selectedIdx - 1].sub_id;
+              renderWorkspace();
+            }
+          : null,
+      onNext:
+        selectedIdx >= 0 && selectedIdx < steps.length - 1
+          ? () => {
+              state.selectedOpeningSubId = steps[selectedIdx + 1].sub_id;
+              renderWorkspace();
+            }
+          : null,
+      onClose: () => {
+        state.selectedOpeningSubId = null;
+        renderWorkspace();
+      },
+    });
+
+    frag.appendChild(
+      el("div", { class: "node-workspace" }, [
+        el("div", { class: "node-canvas" }, [
+          el("div", { class: "node-section-label", text: `🎬 오프닝 흐름 (${steps.length}개 블럭 — 클릭해 하단에서 편집)` }),
+          grid,
+        ]),
+        inspector,
+      ])
+    );
+
     return frag;
   }
 
@@ -1464,6 +1647,7 @@
           el("h2", { text: "형사 · 휴정 면담 대사" }),
           el("p", { class: "section-desc", text: "면담 진술, 증거 제시 반박 반응(태도 5단계 포함), 질문 선택지를 편집합니다." }),
         ]),
+        state.interviewSubTab !== "attitude" ? createViewModeSwitcher() : null,
       ])
     );
 
@@ -1517,7 +1701,7 @@
     const hasLevelLinesInSess = sess.statements.some((s) => s.challenges.some((c) => c.has_level_lines));
 
     frag.appendChild(
-      el("div", { style: "display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px;" }, [
+      el("div", { style: "display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:14px;" }, [
         el("button", {
           class: "btn btn-primary btn-sm",
           text: "+ 새 면담 진술 추가",
@@ -1542,6 +1726,7 @@
               line: "",
               is_hidden: false,
             });
+            state.selectedInterviewNode = { sessionIdx: state.interviewSubTab, type: "statement", subId };
             renderWorkspace();
             showToast(`새 면담 진술(${stId})이 맨 아래에 추가되었습니다.`, "ok");
           },
@@ -1569,6 +1754,7 @@
               question: "",
               answer_line: "",
             });
+            state.selectedInterviewNode = { sessionIdx: state.interviewSubTab, type: "choice", subId };
             renderWorkspace();
             showToast(`새 기자 질문 선택지(${chId})가 추가되었습니다.`, "ok");
           },
@@ -1576,37 +1762,36 @@
       ])
     );
 
-    if (matchesSearch(sess.wrong_reaction_line, sess.already_resolved_line, sess.closing_line, "공통", "마무리")) {
-      frag.appendChild(
-        el("div", { class: "card" }, [
-          el("div", { class: "card-header" }, [
-            el("h3", { class: "card-title", text: `${sess.title} — 공통 대사` }),
-          ]),
-          el("div", { class: "card-body" }, [
-            createTextField({
-              file: sess.file,
-              section: "__resource__",
-              prop: "wrong_reaction_line",
-              label: "오답 증거 제시 시 (wrong_reaction_line)",
-              original: sess.wrong_reaction_line,
-            }),
-            createTextField({
-              file: sess.file,
-              section: "__resource__",
-              prop: "already_resolved_line",
-              label: "이미 해결된 진술에 재제시 시 (already_resolved_line)",
-              original: sess.already_resolved_line,
-            }),
-            createTextField({
-              file: sess.file,
-              section: "__resource__",
-              prop: "closing_line",
-              label: "면담 마무리 (closing_line)",
-              original: sess.closing_line,
-            }),
-          ]),
-        ])
-      );
+    const commonMatches = matchesSearch(sess.wrong_reaction_line, sess.already_resolved_line, sess.closing_line, "공통", "마무리");
+    function renderCommonLinesCard() {
+      return el("div", { class: "card" }, [
+        el("div", { class: "card-header" }, [
+          el("h3", { class: "card-title", text: `${sess.title} — 공통 대사` }),
+        ]),
+        el("div", { class: "card-body" }, [
+          createTextField({
+            file: sess.file,
+            section: "__resource__",
+            prop: "wrong_reaction_line",
+            label: "오답 증거 제시 시 (wrong_reaction_line)",
+            original: sess.wrong_reaction_line,
+          }),
+          createTextField({
+            file: sess.file,
+            section: "__resource__",
+            prop: "already_resolved_line",
+            label: "이미 해결된 진술에 재제시 시 (already_resolved_line)",
+            original: sess.already_resolved_line,
+          }),
+          createTextField({
+            file: sess.file,
+            section: "__resource__",
+            prop: "closing_line",
+            label: "면담 마무리 (closing_line)",
+            original: sess.closing_line,
+          }),
+        ]),
+      ]);
     }
 
     const stmtOptions = [
@@ -1763,9 +1948,10 @@
       }
     }
 
-    function renderStatementCard(st, depth = 0, parentInfo = null) {
-      if (!st || renderedIds.has(st.id)) return null;
-      renderedIds.add(st.id);
+    function renderStatementCard(st, depth = 0, parentInfo = null, opts = {}) {
+      const includeNestedChildren = opts.includeNestedChildren !== false;
+      if (!st || (includeNestedChildren && renderedIds.has(st.id))) return null;
+      if (includeNestedChildren) renderedIds.add(st.id);
 
       const curHidden = Boolean(getFieldValue(sess.file, st.sub_id, "is_hidden", st.is_hidden));
       const hiddenCheckbox = el("input", { type: "checkbox", checked: curHidden });
@@ -2609,6 +2795,7 @@
                   onClick: () => {
                     const child = insertStatementAfter(st, true);
                     setFieldValue(sess.file, ch.sub_id, "reveal_statement_id", child.id, ch.reveal_statement_id || "", "string_name");
+                    state.selectedInterviewNode = { sessionIdx: state.interviewSubTab, type: "statement", subId: child.sub_id };
                     renderWorkspace();
                     showToast(`숨김 진술(${child.id})이 "${st.id}" 아래에 종속 추가되었습니다.`, "ok");
                   },
@@ -2618,13 +2805,15 @@
           }
         }
 
-        const nestedChild = curRevId && stmtById.has(curRevId) && !renderedIds.has(curRevId) ? stmtById.get(curRevId) : null;
-        const nestedChildHidden = nestedChild
-          ? Boolean(getFieldValue(sess.file, nestedChild.sub_id, "is_hidden", nestedChild.is_hidden))
-          : false;
-        if (nestedChild && nestedChildHidden) {
-          const nestedCard = renderStatementCard(nestedChild, depth + 1, { parentId: st.id, clueId: curClueId });
-          if (nestedCard) body.appendChild(nestedCard);
+        if (includeNestedChildren) {
+          const nestedChild = curRevId && stmtById.has(curRevId) && !renderedIds.has(curRevId) ? stmtById.get(curRevId) : null;
+          const nestedChildHidden = nestedChild
+            ? Boolean(getFieldValue(sess.file, nestedChild.sub_id, "is_hidden", nestedChild.is_hidden))
+            : false;
+          if (nestedChild && nestedChildHidden) {
+            const nestedCard = renderStatementCard(nestedChild, depth + 1, { parentId: st.id, clueId: curClueId });
+            if (nestedCard) body.appendChild(nestedCard);
+          }
         }
       }
 
@@ -2636,6 +2825,7 @@
               text: "+ 바로 아래에 진술 끼워넣기",
               onClick: () => {
                 const created = insertStatementAfter(st, false);
+                state.selectedInterviewNode = { sessionIdx: state.interviewSubTab, type: "statement", subId: created.sub_id };
                 renderWorkspace();
                 showToast(`"${st.id}" 바로 아래에 새 진술(${created.id})이 끼워졌습니다.`, "ok");
               },
@@ -2646,7 +2836,7 @@
 
       const stIdx = sess.statements.indexOf(st);
       const cardStyle =
-        depth > 0
+        depth > 0 && includeNestedChildren
           ? `margin-top:10px; margin-bottom:0; border-left:4px solid var(--accent); background:#fffaf4;`
           : "";
 
@@ -2696,6 +2886,9 @@
                 if (!confirm(`진술 ${st.id} (${st.sub_id})를 삭제할까요?`)) return;
                 const idx = sess.statements.indexOf(st);
                 if (idx >= 0) sess.statements.splice(idx, 1);
+                if (state.selectedInterviewNode && state.selectedInterviewNode.subId === st.sub_id) {
+                  state.selectedInterviewNode = null;
+                }
                 pushStructuralOp({ op: "remove_interview_statement", file: sess.file, sub_id: st.sub_id });
                 renderWorkspace();
               },
@@ -2706,90 +2899,414 @@
       ]);
     }
 
-    // 1. Render top-level (non-linked-hidden) statements in order, nesting their unlocked hidden chains underneath
+    function renderChoiceCard(ch) {
+      return el("div", { class: "card" }, [
+        el("div", { class: "card-header" }, [
+          el("div", { class: "card-title-group" }, [
+            el("span", { class: "tag tag-person", text: `선택지 ${ch.id}` }),
+            ch.available_after_statement_id
+              ? el("span", { class: "tag", text: `조건: ${ch.available_after_statement_id} 이후` })
+              : null,
+          ]),
+          el("button", {
+            class: "btn btn-danger-ghost btn-sm",
+            text: "선택지 삭제",
+            onClick: () => {
+              if (!confirm(`선택지 ${ch.id}를 삭제할까요?`)) return;
+              const idx = sess.choices.indexOf(ch);
+              if (idx >= 0) sess.choices.splice(idx, 1);
+              if (state.selectedInterviewNode && state.selectedInterviewNode.subId === ch.sub_id) {
+                state.selectedInterviewNode = null;
+              }
+              pushStructuralOp({ op: "remove_interview_choice", file: sess.file, sub_id: ch.sub_id });
+              renderWorkspace();
+            },
+          }),
+        ]),
+        el("div", { class: "card-body" }, [
+          createTextField({
+            file: sess.file,
+            section: ch.sub_id,
+            prop: "question",
+            label: "기자 질문 버튼 (question)",
+            original: ch.question,
+            multiline: false,
+            limit: LIMITS.question,
+          }),
+          createTextField({
+            file: sess.file,
+            section: ch.sub_id,
+            prop: "answer_line",
+            label: "형사 답변 (answer_line)",
+            original: ch.answer_line,
+          }),
+          createSelectField({
+            file: sess.file,
+            section: ch.sub_id,
+            prop: "reveal_statement_id",
+            label: "질문 시 해금할 숨김 진술 (reveal_statement_id)",
+            original: ch.reveal_statement_id || "",
+            options: stmtOptions,
+            kind: "string_name",
+            onAfterChange: (val) => {
+              if (val) {
+                clearUnlockLinksTo(val, ch.sub_id);
+                const target = stmtById.get(val);
+                if (target && !Boolean(getFieldValue(sess.file, target.sub_id, "is_hidden", target.is_hidden))) {
+                  setFieldValue(sess.file, target.sub_id, "is_hidden", true, target.is_hidden, "bool");
+                }
+              }
+              renderWorkspace();
+            },
+          }),
+        ]),
+      ]);
+    }
+
+    if (state.dialogueViewMode === "list") {
+      if (commonMatches) {
+        frag.appendChild(renderCommonLinesCard());
+      }
+      // 1. Render top-level (non-linked-hidden) statements in order, nesting their unlocked hidden chains underneath
+      for (const st of sess.statements) {
+        if (linkedHiddenIds.has(st.id)) continue;
+        if (!statementOrDescendantMatches(st)) continue;
+        const card = renderStatementCard(st, 0, null);
+        if (card) frag.appendChild(card);
+      }
+
+      // 2. Fallback: any remaining unrendered hidden statements (e.g. cyclic or orphan)
+      for (const st of sess.statements) {
+        if (renderedIds.has(st.id)) continue;
+        if (!statementOrDescendantMatches(st)) continue;
+        const card = renderStatementCard(st, 0, null);
+        if (card) frag.appendChild(card);
+      }
+
+      if (sess.choices.length > 0) {
+        const visibleChoices = sess.choices.filter((c) => matchesSearch(c.id, c.question, c.answer_line));
+        if (visibleChoices.length > 0) {
+          frag.appendChild(el("h3", { style: "margin: 24px 0 10px;", text: "기자 질문 선택지 (choices)" }));
+          for (const ch of visibleChoices) {
+            frag.appendChild(renderChoiceCard(ch));
+          }
+        }
+      }
+      return frag;
+    }
+
+    // -----------------------------------------------------------------------
+    // Node-Flow + Docked Bottom Inspector Mode
+    // -----------------------------------------------------------------------
+    const courtInv = state.data.court && state.data.court.investigation;
+    const isMainSess = !sess.filename.includes("recess");
+    const secretSet = new Set(
+      isMainSess && courtInv
+        ? getFieldValue(state.data.court.file, courtInv.sub_id, "secret_statement_ids", courtInv.secret_statement_ids || [])
+        : []
+    );
+    const evLabelMap = new Map(allEvOpts.map((o) => [o.id, o.label]));
+    const curSel =
+      state.selectedInterviewNode && state.selectedInterviewNode.sessionIdx === state.interviewSubTab
+        ? state.selectedInterviewNode
+        : null;
+
+    const orderedNodes = [];
+    const canvasChildren = [];
+
+    // Common lines node
+    if (commonMatches) {
+      const commonNodeEntry = { type: "common", subId: "__resource__", title: `${sess.title} — 공통 대사` };
+      orderedNodes.push(commonNodeEntry);
+      const isSelected = curSel && curSel.type === "common";
+      const commonDirty = hasSectionDirty(sess.file, "__resource__");
+      const curClosing = getFieldValue(sess.file, "__resource__", "closing_line", sess.closing_line);
+      canvasChildren.push(
+        el(
+          "button",
+          {
+            type: "button",
+            class: `node-block is-common-node${isSelected ? " selected" : ""}`,
+            onClick: () => {
+              state.selectedInterviewNode = isSelected
+                ? null
+                : { sessionIdx: state.interviewSubTab, type: "common", subId: "__resource__" };
+              renderWorkspace();
+            },
+          },
+          [
+            el("div", { class: "node-block-head" }, [
+              el("span", { class: "tag", text: "⚙️ 공통 대사" }),
+              el("span", { class: "node-block-title", text: `${sess.title} (오답 · 재제시 · 마무리)` }),
+              commonDirty ? el("span", { class: "node-dirty-dot", title: "수정됨" }) : null,
+            ]),
+            el("div", {
+              class: `node-block-preview${curClosing ? "" : " empty"}`,
+              text: curClosing ? `마무리: ${curClosing}` : "(마무리 대사 미입력)",
+            }),
+          ]
+        )
+      );
+    }
+
+    function collectStmtSections(st) {
+      const secs = [st.sub_id];
+      for (const c of st.challenges || []) {
+        secs.push(c.sub_id);
+        if (c.follow_up) {
+          secs.push(c.follow_up.sub_id);
+          for (const w of c.follow_up.witnesses || []) secs.push(w.sub_id);
+        }
+      }
+      return secs;
+    }
+
+    const nodeVisited = new Set();
+
+    function buildStatementNodeTree(st, depth = 0, parentInfo = null) {
+      if (!st || nodeVisited.has(st.id)) return null;
+      nodeVisited.add(st.id);
+
+      const curLine = getFieldValue(sess.file, st.sub_id, "line", st.line);
+      const curHidden = Boolean(getFieldValue(sess.file, st.sub_id, "is_hidden", st.is_hidden));
+      const curBlocks = Boolean(
+        getFieldValue(sess.file, st.sub_id, "blocks_advance_until_resolved", Boolean(st.blocks_advance_until_resolved))
+      );
+      const isSecret = isMainSess && secretSet.has(st.id);
+      const dirty = hasSectionDirty(sess.file, collectStmtSections(st));
+      const isSelected = curSel && curSel.type === "statement" && curSel.subId === st.sub_id;
+
+      const entry = {
+        type: "statement",
+        subId: st.sub_id,
+        title: `진술 ${st.id}`,
+        st,
+        depth,
+        parentInfo,
+      };
+      orderedNodes.push(entry);
+
+      const metaPills = [];
+      const challenges = st.challenges || [];
+      if (challenges.length === 0) {
+        metaPills.push(el("span", { class: "node-pill", text: "단순 진술" }));
+      } else {
+        for (const ch of challenges) {
+          const curClue = getFieldValue(sess.file, ch.sub_id, "clue_id", ch.clue_id || "");
+          const isQuiz = Boolean(ch.is_quiz || (ch.quiz_options && ch.quiz_options.length > 0));
+          const evShort = curClue ? (evLabelMap.get(curClue) || curClue).slice(0, 22) : "미지정";
+          metaPills.push(
+            el("span", {
+              class: `node-pill ${isQuiz ? "pill-ok" : "pill-accent"}`,
+              text: isQuiz ? `📝 선택지 (${curClue || "퀴즈"})` : `🗂 증거: ${evShort}`,
+            })
+          );
+          if (ch.follow_up) {
+            metaPills.push(el("span", { class: "node-pill", text: "💬 꼬리질문" }));
+          }
+          const revId = getFieldValue(sess.file, ch.sub_id, "reveal_statement_id", ch.reveal_statement_id || "");
+          if (revId) {
+            metaPills.push(el("span", { class: "node-pill pill-warn", text: `↳ 해금: ${revId}` }));
+          }
+        }
+      }
+
+      const blockBtn = el(
+        "button",
+        {
+          type: "button",
+          class: `node-block${curHidden ? " is-hidden-node" : ""}${isSelected ? " selected" : ""}`,
+          onClick: () => {
+            state.selectedInterviewNode = isSelected
+              ? null
+              : { sessionIdx: state.interviewSubTab, type: "statement", subId: st.sub_id };
+            renderWorkspace();
+          },
+        },
+        [
+          el("div", { class: "node-block-head" }, [
+            el("span", {
+              class: `tag ${curHidden ? "tag-warn" : "tag-ev"}`,
+              text: curHidden ? `숨김 ${st.id}` : `진술 ${st.id}`,
+            }),
+            curBlocks ? el("span", { class: "tag tag-warn", text: "🔒 차단" }) : null,
+            isSecret ? el("span", { class: "tag tag-ok", text: "⭐ 비밀" }) : null,
+            dirty ? el("span", { class: "node-dirty-dot", title: "수정됨" }) : null,
+          ]),
+          el("div", {
+            class: `node-block-preview${curLine ? "" : " empty"}`,
+            text: curLine || "(대사 미입력)",
+          }),
+          el("div", { class: "node-block-meta" }, metaPills),
+        ]
+      );
+
+      // Collect unlocked hidden children to render as visual branches underneath
+      const branchItems = [];
+      for (const ch of challenges) {
+        const curRevId = getFieldValue(sess.file, ch.sub_id, "reveal_statement_id", ch.reveal_statement_id || "");
+        const curClueId = getFieldValue(sess.file, ch.sub_id, "clue_id", ch.clue_id || "");
+        const isQuiz = Boolean(ch.is_quiz || (ch.quiz_options && ch.quiz_options.length > 0));
+        const child = curRevId && stmtById.has(curRevId) && !nodeVisited.has(curRevId) ? stmtById.get(curRevId) : null;
+        const childHidden = child ? Boolean(getFieldValue(sess.file, child.sub_id, "is_hidden", child.is_hidden)) : false;
+        if (child && childHidden) {
+          const childTree = buildStatementNodeTree(child, depth + 1, { parentId: st.id, clueId: curClueId });
+          if (childTree) {
+            branchItems.push(
+              el("div", { class: "node-branch-item" }, [
+                el("div", {
+                  class: "node-branch-pill",
+                  text: `↳ ${isQuiz ? "선택지" : "증거"} 반박 성공 → 해금`,
+                }),
+                childTree,
+              ])
+            );
+          }
+        }
+      }
+
+      return el("div", { class: "node-flow-item" }, [
+        blockBtn,
+        branchItems.length > 0 ? el("div", { class: "node-branch-group" }, branchItems) : null,
+      ]);
+    }
+
+    const flowNodes = [];
     for (const st of sess.statements) {
       if (linkedHiddenIds.has(st.id)) continue;
       if (!statementOrDescendantMatches(st)) continue;
-      const card = renderStatementCard(st, 0, null);
-      if (card) frag.appendChild(card);
+      const tree = buildStatementNodeTree(st, 0, null);
+      if (tree) flowNodes.push(tree);
     }
 
-    // 2. Fallback: any remaining unrendered hidden statements (e.g. cyclic or orphan)
+    const flowEl = el("div", { class: "node-flow" });
+    flowNodes.forEach((nodeEl, idx) => {
+      if (idx > 0) flowEl.appendChild(el("div", { class: "node-arrow", "aria-hidden": "true" }));
+      flowEl.appendChild(nodeEl);
+    });
+
+    canvasChildren.push(
+      el("div", { class: "node-section-label", text: `🎙 진술 흐름 (${sess.statements.length}개 — 블럭 클릭 시 하단 설정창 표시)` }),
+      flowNodes.length > 0
+        ? flowEl
+        : el("div", { class: "empty-state", style: "padding:24px;", text: "표시할 진술이 없습니다." })
+    );
+
+    // Orphan hidden statements fallback
+    const orphanTrees = [];
     for (const st of sess.statements) {
-      if (renderedIds.has(st.id)) continue;
+      if (nodeVisited.has(st.id)) continue;
       if (!statementOrDescendantMatches(st)) continue;
-      const card = renderStatementCard(st, 0, null);
-      if (card) frag.appendChild(card);
+      const tree = buildStatementNodeTree(st, 0, null);
+      if (tree) orphanTrees.push(tree);
+    }
+    if (orphanTrees.length > 0) {
+      canvasChildren.push(
+        el("div", { class: "node-section-label", style: "margin-top:18px;", text: `🔒 미연결 숨김 진술 (${orphanTrees.length}개)` }),
+        el("div", { class: "node-flow", style: "gap:10px;" }, orphanTrees)
+      );
     }
 
+    // Reporter choices node grid
     if (sess.choices.length > 0) {
       const visibleChoices = sess.choices.filter((c) => matchesSearch(c.id, c.question, c.answer_line));
       if (visibleChoices.length > 0) {
-        frag.appendChild(el("h3", { style: "margin: 24px 0 10px;", text: "기자 질문 선택지 (choices)" }));
+        const choiceGrid = el("div", { class: "node-grid" });
         for (const ch of visibleChoices) {
-          frag.appendChild(
-            el("div", { class: "card" }, [
-              el("div", { class: "card-header" }, [
-                el("div", { class: "card-title-group" }, [
+          orderedNodes.push({ type: "choice", subId: ch.sub_id, title: `기자 질문 선택지 ${ch.id}`, ch });
+          const isSelected = curSel && curSel.type === "choice" && curSel.subId === ch.sub_id;
+          const curQ = getFieldValue(sess.file, ch.sub_id, "question", ch.question);
+          const curRev = getFieldValue(sess.file, ch.sub_id, "reveal_statement_id", ch.reveal_statement_id || "");
+          const dirty = hasSectionDirty(sess.file, ch.sub_id);
+
+          choiceGrid.appendChild(
+            el(
+              "button",
+              {
+                type: "button",
+                class: `node-block${isSelected ? " selected" : ""}`,
+                onClick: () => {
+                  state.selectedInterviewNode = isSelected
+                    ? null
+                    : { sessionIdx: state.interviewSubTab, type: "choice", subId: ch.sub_id };
+                  renderWorkspace();
+                },
+              },
+              [
+                el("div", { class: "node-block-head" }, [
                   el("span", { class: "tag tag-person", text: `선택지 ${ch.id}` }),
-                  ch.available_after_statement_id
-                    ? el("span", { class: "tag", text: `조건: ${ch.available_after_statement_id} 이후` })
-                    : null,
+                  curRev ? el("span", { class: "node-pill pill-warn", text: `↳ 해금: ${curRev}` }) : null,
+                  dirty ? el("span", { class: "node-dirty-dot", title: "수정됨" }) : null,
                 ]),
-                el("button", {
-                  class: "btn btn-danger-ghost btn-sm",
-                  text: "선택지 삭제",
-                  onClick: () => {
-                    if (!confirm(`선택지 ${ch.id}를 삭제할까요?`)) return;
-                    const idx = sess.choices.indexOf(ch);
-                    if (idx >= 0) sess.choices.splice(idx, 1);
-                    pushStructuralOp({ op: "remove_interview_choice", file: sess.file, sub_id: ch.sub_id });
-                    renderWorkspace();
-                  },
+                el("div", {
+                  class: `node-block-preview${curQ ? "" : " empty"}`,
+                  text: curQ || "(질문 미입력)",
                 }),
-              ]),
-              el("div", { class: "card-body" }, [
-                createTextField({
-                  file: sess.file,
-                  section: ch.sub_id,
-                  prop: "question",
-                  label: "기자 질문 버튼 (question)",
-                  original: ch.question,
-                  multiline: false,
-                  limit: LIMITS.question,
-                }),
-                createTextField({
-                  file: sess.file,
-                  section: ch.sub_id,
-                  prop: "answer_line",
-                  label: "형사 답변 (answer_line)",
-                  original: ch.answer_line,
-                }),
-                createSelectField({
-                  file: sess.file,
-                  section: ch.sub_id,
-                  prop: "reveal_statement_id",
-                  label: "질문 시 해금할 숨김 진술 (reveal_statement_id)",
-                  original: ch.reveal_statement_id || "",
-                  options: stmtOptions,
-                  kind: "string_name",
-                  onAfterChange: (val) => {
-                    if (val) {
-                      clearUnlockLinksTo(val, ch.sub_id);
-                      const target = stmtById.get(val);
-                      if (target && !Boolean(getFieldValue(sess.file, target.sub_id, "is_hidden", target.is_hidden))) {
-                        setFieldValue(sess.file, target.sub_id, "is_hidden", true, target.is_hidden, "bool");
-                      }
-                    }
-                    renderWorkspace();
-                  },
-                }),
-              ]),
-            ])
+              ]
+            )
           );
         }
+        canvasChildren.push(
+          el("div", { class: "node-section-label", style: "margin-top:20px;", text: `💬 기자 질문 선택지 (${visibleChoices.length}개)` }),
+          choiceGrid
+        );
       }
     }
+
+    // Resolve selected node for bottom inspector
+    const selIdx = curSel
+      ? orderedNodes.findIndex((n) => n.type === curSel.type && n.subId === curSel.subId)
+      : -1;
+    const selEntry = selIdx >= 0 ? orderedNodes[selIdx] : null;
+    let inspectorContent = null;
+    let inspectorBadges = [];
+    if (selEntry) {
+      if (selEntry.type === "common") {
+        inspectorContent = renderCommonLinesCard();
+        inspectorBadges = [el("span", { class: "tag", text: "공통" })];
+      } else if (selEntry.type === "statement") {
+        inspectorContent = renderStatementCard(selEntry.st, selEntry.depth, selEntry.parentInfo, {
+          includeNestedChildren: false,
+        });
+        inspectorBadges = [el("span", { class: "tag tag-id", text: selEntry.st.sub_id })];
+      } else if (selEntry.type === "choice") {
+        inspectorContent = renderChoiceCard(selEntry.ch);
+        inspectorBadges = [el("span", { class: "tag tag-id", text: selEntry.ch.sub_id })];
+      }
+    }
+
+    const inspector = createBottomInspector({
+      title: selEntry ? selEntry.title : "",
+      badges: inspectorBadges,
+      content: inspectorContent,
+      onPrev:
+        selIdx > 0
+          ? () => {
+              const prev = orderedNodes[selIdx - 1];
+              state.selectedInterviewNode = { sessionIdx: state.interviewSubTab, type: prev.type, subId: prev.subId };
+              renderWorkspace();
+            }
+          : null,
+      onNext:
+        selIdx >= 0 && selIdx < orderedNodes.length - 1
+          ? () => {
+              const next = orderedNodes[selIdx + 1];
+              state.selectedInterviewNode = { sessionIdx: state.interviewSubTab, type: next.type, subId: next.subId };
+              renderWorkspace();
+            }
+          : null,
+      onClose: () => {
+        state.selectedInterviewNode = null;
+        renderWorkspace();
+      },
+    });
+
+    frag.appendChild(
+      el("div", { class: "node-workspace" }, [
+        el("div", { class: "node-canvas" }, canvasChildren),
+        inspector,
+      ])
+    );
 
     return frag;
   }
@@ -2898,6 +3415,7 @@
           el("h2", { text: "법정 공방 · 엔딩 · 수사 발표" }),
           el("p", { class: "section-desc", text: "증인 신문 대사, 제시할 정답 증거, 검사 반박, 엔딩 본문, 수사본부 발표 문구를 편집하거나 새로 추가합니다." }),
         ]),
+        state.courtSubTab === "stages" ? createViewModeSwitcher() : null,
       ])
     );
 
@@ -2956,6 +3474,7 @@
                 correct_line: "",
                 wrong_line: "",
               });
+              state.selectedCourtStageSubId = subId;
               renderWorkspace();
               showToast("새 법정 증인 공방이 맨 아래에 추가되었습니다.", "ok");
             },
@@ -2965,21 +3484,20 @@
 
       const roundOpts = [1, 2, 3, 4].map((n) => ({ value: n, label: `${n}라운드` }));
 
-      for (const st of court.stages) {
-        if (
-          !matchesSearch(
-            st.witness_name,
-            st.testimony_text,
-            st.prosecutor_line_broken,
-            st.prosecutor_line_standing,
-            st.correct_line,
-            st.wrong_line,
-            st.missing_lines,
-            st.correct_clue_ids
-          )
-        ) {
-          continue;
-        }
+      const visibleStages = court.stages.filter((st) =>
+        matchesSearch(
+          st.witness_name,
+          st.testimony_text,
+          st.prosecutor_line_broken,
+          st.prosecutor_line_standing,
+          st.correct_line,
+          st.wrong_line,
+          st.missing_lines,
+          st.correct_clue_ids
+        )
+      );
+
+      function renderCourtStageCard(st) {
         const curRound = Number(getFieldValue(court.file, st.sub_id, "round_number", st.round_number));
         const curWitness = getFieldValue(court.file, st.sub_id, "witness_name", st.witness_name);
         const curClues = getFieldValue(court.file, st.sub_id, "correct_clue_ids", st.correct_clue_ids);
@@ -2990,104 +3508,213 @@
           renderWorkspace();
         });
 
-        frag.appendChild(
-          el("div", { class: "card" }, [
-            el("div", { class: "card-header" }, [
-              el("div", { class: "card-title-group" }, [
-                el("span", { class: "tag tag-ev", text: `${curRound}라운드` }),
-                curKeyWitness ? el("span", { class: "tag tag-warn", text: "⭐ 핵심 증인" }) : null,
-                el("h3", { class: "card-title", text: `증인: ${curWitness || "(이름 없음)"}` }),
-                el("span", { class: "tag tag-id", text: curClues.join(", ") || "증거 미지정" }),
-              ]),
-              el("button", {
-                class: "btn btn-danger-ghost btn-sm",
-                text: "공방 삭제",
-                onClick: () => {
-                  if (!confirm(`"${curWitness}" 공방(${st.sub_id})을 삭제할까요?`)) return;
-                  const idx = court.stages.indexOf(st);
-                  if (idx >= 0) court.stages.splice(idx, 1);
-                  pushStructuralOp({ op: "remove_court_stage", file: court.file, sub_id: st.sub_id });
-                  renderWorkspace();
+        return el("div", { class: "card" }, [
+          el("div", { class: "card-header" }, [
+            el("div", { class: "card-title-group" }, [
+              el("span", { class: "tag tag-ev", text: `${curRound}라운드` }),
+              curKeyWitness ? el("span", { class: "tag tag-warn", text: "⭐ 핵심 증인" }) : null,
+              el("h3", { class: "card-title", text: `증인: ${curWitness || "(이름 없음)"}` }),
+              el("span", { class: "tag tag-id", text: curClues.join(", ") || "증거 미지정" }),
+            ]),
+            el("button", {
+              class: "btn btn-danger-ghost btn-sm",
+              text: "공방 삭제",
+              onClick: () => {
+                if (!confirm(`"${curWitness}" 공방(${st.sub_id})을 삭제할까요?`)) return;
+                const idx = court.stages.indexOf(st);
+                if (idx >= 0) court.stages.splice(idx, 1);
+                if (state.selectedCourtStageSubId === st.sub_id) state.selectedCourtStageSubId = null;
+                pushStructuralOp({ op: "remove_court_stage", file: court.file, sub_id: st.sub_id });
+                renderWorkspace();
+              },
+            }),
+          ]),
+          el("div", { class: "card-body" }, [
+            el("label", { class: "checkbox-row", style: "font-size:12px; color:var(--ink-soft);" }, [
+              kwCb,
+              el("span", { text: "⭐ 핵심 증인으로 지정 (엔딩 분기 '핵심 증인 붕괴 필수' 조건과 연동)" }),
+            ]),
+            createSelectField({
+              file: court.file,
+              section: st.sub_id,
+              prop: "round_number",
+              label: "법정 라운드 (round_number)",
+              original: st.round_number,
+              options: roundOpts,
+              kind: "int",
+              onAfterChange: () => renderWorkspace(),
+            }),
+            createTextField({
+              file: court.file,
+              section: st.sub_id,
+              prop: "witness_name",
+              label: "증인 이름 (witness_name)",
+              original: st.witness_name,
+              multiline: false,
+              limit: LIMITS.short,
+            }),
+            createEvidenceListField({
+              file: court.file,
+              section: st.sub_id,
+              prop: "correct_clue_ids",
+              label: "제시하는 정답 증거 목록 (correct_clue_ids)",
+              original: st.correct_clue_ids,
+            }),
+            createTextField({
+              file: court.file,
+              section: st.sub_id,
+              prop: "testimony_text",
+              label: "증인 증언 (testimony_text)",
+              original: st.testimony_text,
+            }),
+            createTextField({
+              file: court.file,
+              section: st.sub_id,
+              prop: "prosecutor_line_broken",
+              label: "검사 반박 — 증거 확보 시 (prosecutor_line_broken)",
+              original: st.prosecutor_line_broken,
+              limit: LIMITS.description,
+            }),
+            createArrayField({
+              file: court.file,
+              section: st.sub_id,
+              prop: "missing_lines",
+              label: "검사 부분 부족 대사 (missing_lines, 증거별 대응)",
+              original: st.missing_lines || [],
+              arrayKind: "Array[String]",
+              allowAddRemove: true,
+            }),
+            createTextField({
+              file: court.file,
+              section: st.sub_id,
+              prop: "prosecutor_line_standing",
+              label: "검사 반박 실패 시 (prosecutor_line_standing)",
+              original: st.prosecutor_line_standing,
+            }),
+            createTextField({
+              file: court.file,
+              section: st.sub_id,
+              prop: "correct_line",
+              label: "증인 붕괴/자백 대사 (correct_line)",
+              original: st.correct_line,
+            }),
+            createTextField({
+              file: court.file,
+              section: st.sub_id,
+              prop: "wrong_line",
+              label: "증인 버팀 대사 (wrong_line)",
+              original: st.wrong_line,
+            }),
+          ]),
+        ]);
+      }
+
+      if (state.dialogueViewMode === "list") {
+        for (const st of visibleStages) {
+          frag.appendChild(renderCourtStageCard(st));
+        }
+      } else {
+        // Node-Flow + Bottom Inspector mode (grouped by round)
+        const roundMap = new Map();
+        for (const st of visibleStages) {
+          const r = Number(getFieldValue(court.file, st.sub_id, "round_number", st.round_number)) || 1;
+          if (!roundMap.has(r)) roundMap.set(r, []);
+          roundMap.get(r).push(st);
+        }
+        const sortedRounds = Array.from(roundMap.keys()).sort((a, b) => a - b);
+        const orderedStages = sortedRounds.flatMap((r) => roundMap.get(r));
+        const selectedStage = orderedStages.find((s) => s.sub_id === state.selectedCourtStageSubId) || null;
+        const selectedIdx = selectedStage ? orderedStages.indexOf(selectedStage) : -1;
+
+        const roundFlow = el("div", { class: "node-flow", style: "max-width:960px;" });
+        sortedRounds.forEach((roundNum, rIdx) => {
+          if (rIdx > 0) roundFlow.appendChild(el("div", { class: "node-arrow", "aria-hidden": "true" }));
+          const stList = roundMap.get(roundNum);
+          const grid = el("div", { class: "node-grid" });
+          for (const st of stList) {
+            const isSelected = selectedStage && selectedStage.sub_id === st.sub_id;
+            const curWitness = getFieldValue(court.file, st.sub_id, "witness_name", st.witness_name);
+            const curTestimony = getFieldValue(court.file, st.sub_id, "testimony_text", st.testimony_text);
+            const curClues = getFieldValue(court.file, st.sub_id, "correct_clue_ids", st.correct_clue_ids) || [];
+            const curKeyWitness = Boolean(getFieldValue(court.file, st.sub_id, "is_key_witness", Boolean(st.is_key_witness)));
+            const dirty = hasSectionDirty(court.file, st.sub_id);
+
+            grid.appendChild(
+              el(
+                "button",
+                {
+                  type: "button",
+                  class: `node-block${isSelected ? " selected" : ""}`,
+                  onClick: () => {
+                    state.selectedCourtStageSubId = isSelected ? null : st.sub_id;
+                    renderWorkspace();
+                  },
                 },
-              }),
+                [
+                  el("div", { class: "node-block-head" }, [
+                    el("span", { class: "tag tag-ev", text: `${roundNum}R` }),
+                    el("span", { class: "node-block-title", text: curWitness || "(증인 미지정)" }),
+                    curKeyWitness ? el("span", { class: "tag tag-warn", text: "⭐ 핵심" }) : null,
+                    dirty ? el("span", { class: "node-dirty-dot", title: "수정됨" }) : null,
+                  ]),
+                  el("div", {
+                    class: `node-block-preview${curTestimony ? "" : " empty"}`,
+                    text: curTestimony || "(증언 미입력)",
+                  }),
+                  el("div", { class: "node-block-meta" }, [
+                    el("span", {
+                      class: `node-pill ${curClues.length > 0 ? "pill-accent" : ""}`,
+                      text: curClues.length > 0 ? `🗂 정답 증거 ${curClues.length}개: ${curClues.join(", ")}` : "증거 미지정",
+                    }),
+                  ]),
+                ]
+              )
+            );
+          }
+
+          roundFlow.appendChild(
+            el("div", { class: "node-round-group" }, [
+              el("div", { class: "node-round-title", text: `⚖️ ${roundNum}라운드 (${stList.length}명)` }),
+              grid,
+            ])
+          );
+        });
+
+        const inspector = createBottomInspector({
+          title: selectedStage
+            ? `${getFieldValue(court.file, selectedStage.sub_id, "round_number", selectedStage.round_number)}라운드 — 증인: ${getFieldValue(court.file, selectedStage.sub_id, "witness_name", selectedStage.witness_name) || "(이름 없음)"}`
+            : "",
+          badges: selectedStage ? [el("span", { class: "tag tag-id", text: selectedStage.sub_id })] : [],
+          content: selectedStage ? renderCourtStageCard(selectedStage) : null,
+          onPrev:
+            selectedIdx > 0
+              ? () => {
+                  state.selectedCourtStageSubId = orderedStages[selectedIdx - 1].sub_id;
+                  renderWorkspace();
+                }
+              : null,
+          onNext:
+            selectedIdx >= 0 && selectedIdx < orderedStages.length - 1
+              ? () => {
+                  state.selectedCourtStageSubId = orderedStages[selectedIdx + 1].sub_id;
+                  renderWorkspace();
+                }
+              : null,
+          onClose: () => {
+            state.selectedCourtStageSubId = null;
+            renderWorkspace();
+          },
+        });
+
+        frag.appendChild(
+          el("div", { class: "node-workspace" }, [
+            el("div", { class: "node-canvas" }, [
+              el("div", { class: "node-section-label", text: `⚖️ 법정 공방 흐름 (${visibleStages.length}개 증인 — 클릭해 하단에서 편집)` }),
+              visibleStages.length > 0
+                ? roundFlow
+                : el("div", { class: "empty-state", style: "padding:24px;", text: "표시할 법정 공방이 없습니다." }),
             ]),
-            el("div", { class: "card-body" }, [
-              el("label", { class: "checkbox-row", style: "font-size:12px; color:var(--ink-soft);" }, [
-                kwCb,
-                el("span", { text: "⭐ 핵심 증인으로 지정 (엔딩 분기 '핵심 증인 붕괴 필수' 조건과 연동)" }),
-              ]),
-              createSelectField({
-                file: court.file,
-                section: st.sub_id,
-                prop: "round_number",
-                label: "법정 라운드 (round_number)",
-                original: st.round_number,
-                options: roundOpts,
-                kind: "int",
-                onAfterChange: () => renderWorkspace(),
-              }),
-              createTextField({
-                file: court.file,
-                section: st.sub_id,
-                prop: "witness_name",
-                label: "증인 이름 (witness_name)",
-                original: st.witness_name,
-                multiline: false,
-                limit: LIMITS.short,
-              }),
-              createEvidenceListField({
-                file: court.file,
-                section: st.sub_id,
-                prop: "correct_clue_ids",
-                label: "제시하는 정답 증거 목록 (correct_clue_ids)",
-                original: st.correct_clue_ids,
-              }),
-              createTextField({
-                file: court.file,
-                section: st.sub_id,
-                prop: "testimony_text",
-                label: "증인 증언 (testimony_text)",
-                original: st.testimony_text,
-              }),
-              createTextField({
-                file: court.file,
-                section: st.sub_id,
-                prop: "prosecutor_line_broken",
-                label: "검사 반박 — 증거 확보 시 (prosecutor_line_broken)",
-                original: st.prosecutor_line_broken,
-                limit: LIMITS.description,
-              }),
-              createArrayField({
-                file: court.file,
-                section: st.sub_id,
-                prop: "missing_lines",
-                label: "검사 부분 부족 대사 (missing_lines, 증거별 대응)",
-                original: st.missing_lines || [],
-                arrayKind: "Array[String]",
-                allowAddRemove: true,
-              }),
-              createTextField({
-                file: court.file,
-                section: st.sub_id,
-                prop: "prosecutor_line_standing",
-                label: "검사 반박 실패 시 (prosecutor_line_standing)",
-                original: st.prosecutor_line_standing,
-              }),
-              createTextField({
-                file: court.file,
-                section: st.sub_id,
-                prop: "correct_line",
-                label: "증인 붕괴/자백 대사 (correct_line)",
-                original: st.correct_line,
-              }),
-              createTextField({
-                file: court.file,
-                section: st.sub_id,
-                prop: "wrong_line",
-                label: "증인 버팀 대사 (wrong_line)",
-                original: st.wrong_line,
-              }),
-            ]),
+            inspector,
           ])
         );
       }
