@@ -1857,6 +1857,175 @@
         ]);
       }
 
+      const allOptionSubIds = () =>
+        sess.statements.flatMap((s) =>
+          (s.challenges || []).flatMap((c) => [
+            ...((c.quiz_options || []).map((q) => q.sub_id)),
+            ...((c.follow_up && c.follow_up.witnesses ? c.follow_up.witnesses : []).map((w) => w.sub_id)),
+          ])
+        );
+      const allFollowUpSubIds = () =>
+        sess.statements.flatMap((s) => (s.challenges || []).filter((c) => c.follow_up).map((c) => c.follow_up.sub_id));
+
+      const ch = st.challenges && st.challenges.length > 0 ? st.challenges[0] : null;
+      const isQuiz = Boolean(ch && (ch.is_quiz || (ch.quiz_options && ch.quiz_options.length > 0)));
+      const resolveMode = !ch ? "none" : isQuiz ? "quiz" : "evidence";
+
+      const resolveSel = el("select", { class: "field-input", style: "max-width:260px;" }, [
+        el("option", { value: "none", text: "없음 (단순 진술)", selected: resolveMode === "none" }),
+        el("option", { value: "evidence", text: "🗂 증거 제시", selected: resolveMode === "evidence" }),
+        el("option", { value: "quiz", text: "📝 선택지 제시 (객관식)", selected: resolveMode === "quiz" }),
+      ]);
+      resolveSel.addEventListener("change", () => {
+        const nextMode = resolveSel.value;
+        if (nextMode === resolveMode) return;
+        if (nextMode === "none") {
+          if (ch && !confirm("해결 방법을 '없음'으로 바꾸면 이 진술의 반박·꼬리 질문 설정이 제거됩니다. 계속할까요?")) {
+            resolveSel.value = resolveMode;
+            return;
+          }
+          for (const rem of [...(st.challenges || [])]) {
+            pushStructuralOp({
+              op: "remove_interview_challenge",
+              file: sess.file,
+              statement_sub_id: st.sub_id,
+              sub_id: rem.sub_id,
+            });
+          }
+          st.challenges = [];
+          renderWorkspace();
+          return;
+        }
+        if (!ch) {
+          const allChIds = sess.statements.flatMap((s) => s.challenges.map((c) => c.sub_id));
+          const subId = nextUniqueSubId(`Challenge_${st.id}`, allChIds);
+          if (nextMode === "evidence") {
+            const firstEv = allEvOpts.find((o) => !o.id.startsWith("mc_"));
+            const evId = firstEv ? firstEv.id : "";
+            const newCh = {
+              sub_id: subId,
+              clue_id: evId,
+              reaction_line: "",
+              level_lines: hasLevelLinesInSess ? ["", "", "", "", ""] : [],
+              has_level_lines: hasLevelLinesInSess,
+              reveal_statement_id: "",
+              reveal_info: "",
+              follow_up: null,
+              quiz_prompt: "",
+              quiz_options: [],
+              is_quiz: false,
+            };
+            st.challenges = [newCh];
+            pushStructuralOp({
+              op: "add_interview_challenge",
+              file: sess.file,
+              statement_sub_id: st.sub_id,
+              sub_id: subId,
+              clue_id: evId,
+              reaction_line: "",
+              reveal_info: "",
+              with_level_lines: hasLevelLinesInSess,
+            });
+          } else {
+            const mcId = nextUniqueSubId(`mc_${st.id}`, sess.statements.flatMap((s) => s.challenges.map((c) => c.clue_id)));
+            const usedOpts = allOptionSubIds();
+            const opt1Sub = nextUniqueSubId("QuizOpt", usedOpts);
+            usedOpts.push(opt1Sub);
+            const opt2Sub = nextUniqueSubId("QuizOpt", usedOpts);
+            const starterOpts = [
+              { sub_id: opt1Sub, id: "opt_1", text: "정답 선택지", is_correct: true, detective_line: "", reporter_lines: [] },
+              { sub_id: opt2Sub, id: "opt_2", text: "오답 선택지", is_correct: false, detective_line: "", reporter_lines: [] },
+            ];
+            const newCh = {
+              sub_id: subId,
+              clue_id: mcId,
+              reaction_line: "",
+              level_lines: hasLevelLinesInSess ? ["", "", "", "", ""] : [],
+              has_level_lines: hasLevelLinesInSess,
+              reveal_statement_id: "",
+              reveal_info: "",
+              follow_up: null,
+              quiz_prompt: "",
+              quiz_options: starterOpts,
+              is_quiz: true,
+            };
+            st.challenges = [newCh];
+            pushStructuralOp({
+              op: "add_interview_challenge",
+              file: sess.file,
+              statement_sub_id: st.sub_id,
+              sub_id: subId,
+              clue_id: mcId,
+              reaction_line: "",
+              reveal_info: "",
+              with_level_lines: hasLevelLinesInSess,
+              is_quiz: true,
+              quiz_prompt: "",
+              quiz_options: starterOpts,
+            });
+          }
+          renderWorkspace();
+          return;
+        }
+        // Switching between evidence <-> quiz on existing challenge
+        const curClueId = getFieldValue(sess.file, ch.sub_id, "clue_id", ch.clue_id || "");
+        if (nextMode === "quiz") {
+          const mcId = curClueId && curClueId.startsWith("mc_") ? curClueId : `mc_${st.id}`;
+          if (mcId !== curClueId) {
+            setFieldValue(sess.file, ch.sub_id, "clue_id", mcId, ch.clue_id || "", "string_name");
+            ch.clue_id = mcId;
+          }
+          ch.is_quiz = true;
+          if (!ch.quiz_options || ch.quiz_options.length === 0) {
+            ch.quiz_options = [];
+            const used = allOptionSubIds();
+            const sub1 = nextUniqueSubId("QuizOpt", used);
+            used.push(sub1);
+            const sub2 = nextUniqueSubId("QuizOpt", used);
+            for (const opt of [
+              { sub_id: sub1, id: "opt_1", text: "정답 선택지", is_correct: true, detective_line: "", reporter_lines: [] },
+              { sub_id: sub2, id: "opt_2", text: "오답 선택지", is_correct: false, detective_line: "", reporter_lines: [] },
+            ]) {
+              ch.quiz_options.push(opt);
+              pushStructuralOp({
+                op: "add_quiz_option",
+                file: sess.file,
+                challenge_sub_id: ch.sub_id,
+                sub_id: opt.sub_id,
+                q_id: opt.id,
+                text: opt.text,
+                is_correct: opt.is_correct,
+                detective_line: "",
+              });
+            }
+          }
+        } else {
+          if (!confirm("선택지 보기를 모두 제거하고 '증거 제시' 방식으로 바꿀까요?")) {
+            resolveSel.value = "quiz";
+            return;
+          }
+          for (const opt of [...(ch.quiz_options || [])]) {
+            pushStructuralOp({
+              op: "remove_quiz_option",
+              file: sess.file,
+              challenge_sub_id: ch.sub_id,
+              sub_id: opt.sub_id,
+            });
+          }
+          ch.quiz_options = [];
+          ch.is_quiz = false;
+          const firstEv = allEvOpts.find((o) => !o.id.startsWith("mc_"));
+          if (firstEv) {
+            setFieldValue(sess.file, ch.sub_id, "clue_id", firstEv.id, ch.clue_id || "", "string_name");
+          }
+        }
+        renderWorkspace();
+      });
+
+      // Step 1: 상단 설정 (숨김 진술 / 해결 전 진행 불가 / 비밀 엔딩 조건)
+      // Step 2: 해결 방법 선택 (없음 / 증거 제시 / 선택지 제시)
+      // Step 3: 대사들 (형사 진술 -> 정답 증거/선택지 -> 반박 반응 -> 해금할 숨김 진술)
+      // Step 4: 꼬리 질문 (맨 마지막 고정)
       const body = el("div", { class: "card-body" }, [
         el("div", { style: "display:flex; flex-wrap:wrap; gap:14px; align-items:center;" }, [
           el("label", { class: "checkbox-row", style: "font-size:12px; color:var(--ink-soft);" }, [
@@ -1870,13 +2039,6 @@
           secretCheckboxWrap,
         ]),
         unlockSourceRow,
-        createTextField({
-          file: sess.file,
-          section: st.sub_id,
-          prop: "line",
-          label: "형사 진술 (line)",
-          original: st.line,
-        }),
         curBlocksAdvance || st.has_blocks_advance_line
           ? createTextField({
               file: sess.file,
@@ -1887,93 +2049,29 @@
               placeholder: "예: 이 부분은 확인하고 넘어가야 할 것 같소.",
             })
           : null,
+        el("div", { class: "field-row", style: "background:#f6f1e7; padding:8px 10px; border-radius:8px; border:1px solid #e4d9c5;" }, [
+          el("div", { class: "field-label-bar" }, [
+            el("span", { class: "field-label", text: "해결 방법 (없음 / 증거 제시 / 선택지 제시)" }),
+          ]),
+          resolveSel,
+        ]),
+        createTextField({
+          file: sess.file,
+          section: st.sub_id,
+          prop: "line",
+          label: "형사 진술 (line)",
+          original: st.line,
+        }),
       ]);
 
-      const allOptionSubIds = () =>
-        sess.statements.flatMap((s) =>
-          (s.challenges || []).flatMap((c) => [
-            ...((c.quiz_options || []).map((q) => q.sub_id)),
-            ...((c.follow_up && c.follow_up.witnesses ? c.follow_up.witnesses : []).map((w) => w.sub_id)),
-          ])
-        );
-      const allFollowUpSubIds = () =>
-        sess.statements.flatMap((s) => (s.challenges || []).filter((c) => c.follow_up).map((c) => c.follow_up.sub_id));
-
-      for (const ch of st.challenges) {
+      if (ch) {
         const curClueId = getFieldValue(sess.file, ch.sub_id, "clue_id", ch.clue_id || "");
         const curRevId = getFieldValue(sess.file, ch.sub_id, "reveal_statement_id", ch.reveal_statement_id || "");
-        const isQuiz = Boolean(ch.is_quiz || (ch.quiz_options && ch.quiz_options.length > 0));
-        const evOpts = allEvOpts.map((o) => ({ value: o.id, label: o.label }));
+        const evOpts = allEvOpts.filter((o) => !o.id.startsWith("mc_")).map((o) => ({ value: o.id, label: o.label }));
         if (curClueId && !evOpts.some((o) => o.value === curClueId)) {
           evOpts.unshift({ value: curClueId, label: `[직접지정] ${curClueId}` });
         }
         evOpts.unshift({ value: "", label: "(정답 증거 선택)" });
-
-        const nestedChild = curRevId && stmtById.has(curRevId) && !renderedIds.has(curRevId) ? stmtById.get(curRevId) : null;
-        const nestedChildHidden = nestedChild
-          ? Boolean(getFieldValue(sess.file, nestedChild.sub_id, "is_hidden", nestedChild.is_hidden))
-          : false;
-
-        const modeSel = el("select", { class: "field-input", style: "max-width:240px;" }, [
-          el("option", { value: "evidence", text: "🗂 증거 제시로 반박", selected: !isQuiz }),
-          el("option", { value: "quiz", text: "📝 객관식 선택지로 반박", selected: isQuiz }),
-        ]);
-        modeSel.addEventListener("change", () => {
-          const nextIsQuiz = modeSel.value === "quiz";
-          if (nextIsQuiz === isQuiz) return;
-          if (nextIsQuiz) {
-            const mcId = curClueId && curClueId.startsWith("mc_") ? curClueId : `mc_${st.id}`;
-            if (mcId !== curClueId) {
-              setFieldValue(sess.file, ch.sub_id, "clue_id", mcId, ch.clue_id || "", "string_name");
-              ch.clue_id = mcId;
-            }
-            ch.is_quiz = true;
-            if (!ch.quiz_options || ch.quiz_options.length === 0) {
-              ch.quiz_options = [];
-              const used = allOptionSubIds();
-              const sub1 = nextUniqueSubId("QuizOpt", used);
-              used.push(sub1);
-              const sub2 = nextUniqueSubId("QuizOpt", used);
-              const starters = [
-                { sub_id: sub1, id: "opt_1", text: "정답 선택지", is_correct: true, detective_line: "", reporter_lines: [] },
-                { sub_id: sub2, id: "opt_2", text: "오답 선택지", is_correct: false, detective_line: "", reporter_lines: [] },
-              ];
-              for (const opt of starters) {
-                ch.quiz_options.push(opt);
-                pushStructuralOp({
-                  op: "add_quiz_option",
-                  file: sess.file,
-                  challenge_sub_id: ch.sub_id,
-                  sub_id: opt.sub_id,
-                  q_id: opt.id,
-                  text: opt.text,
-                  is_correct: opt.is_correct,
-                  detective_line: "",
-                });
-              }
-            }
-          } else {
-            if (!confirm("객관식 선택지 보기를 모두 제거하고 '증거 제시' 방식으로 바꿀까요?")) {
-              modeSel.value = "quiz";
-              return;
-            }
-            for (const opt of [...(ch.quiz_options || [])]) {
-              pushStructuralOp({
-                op: "remove_quiz_option",
-                file: sess.file,
-                challenge_sub_id: ch.sub_id,
-                sub_id: opt.sub_id,
-              });
-            }
-            ch.quiz_options = [];
-            ch.is_quiz = false;
-            const firstEv = allEvOpts.find((o) => !o.id.startsWith("mc_"));
-            if (firstEv) {
-              setFieldValue(sess.file, ch.sub_id, "clue_id", firstEv.id, ch.clue_id || "", "string_name");
-            }
-          }
-          renderWorkspace();
-        });
 
         const useAttitudeLevels = Boolean(hasLevelLinesInSess || ch.has_level_lines);
         const normalizedLevels = useAttitudeLevels
@@ -1983,113 +2081,30 @@
             })
           : [];
 
-        const chBlock = el("div", { class: "sub-block" }, [
-          el("div", { class: "sub-block-title", style: "justify-content:space-between;" }, [
-            el("div", { style: "display:flex; align-items:center; gap:8px; flex-wrap:wrap;" }, [
-              el("span", {
-                class: `tag ${isQuiz ? "tag-person" : "tag-ev"}`,
-                text: isQuiz ? `객관식 반박 (${curClueId || `mc_${st.id}`})` : `정답 증거: ${curClueId || "미선택"}`,
-              }),
-              curRevId ? el("span", { class: "tag tag-warn", text: `↳ 해금: ${curRevId}` }) : null,
-            ]),
-            el("button", {
-              class: "btn btn-danger-ghost btn-sm",
-              text: "반박 삭제",
-              onClick: () => {
-                if (!confirm(`이 반박(${ch.sub_id})을 삭제할까요?`)) return;
-                const idx = st.challenges.indexOf(ch);
-                if (idx >= 0) st.challenges.splice(idx, 1);
-                pushStructuralOp({
-                  op: "remove_interview_challenge",
-                  file: sess.file,
-                  statement_sub_id: st.sub_id,
-                  sub_id: ch.sub_id,
-                });
-                renderWorkspace();
-              },
-            }),
-          ]),
-          el("div", { class: "field-row" }, [
-            el("div", { class: "field-label-bar" }, [
-              el("span", { class: "field-label", text: "반박 방식 선택 (증거 vs 객관식)" }),
-            ]),
-            modeSel,
-          ]),
-          !isQuiz
-            ? createSelectField({
-                file: sess.file,
-                section: ch.sub_id,
-                prop: "clue_id",
-                label: "제시하는 정답 증거 (clue_id)",
-                original: ch.clue_id || "",
-                options: evOpts,
-                kind: "string_name",
-                onAfterChange: () => renderWorkspace(),
-              })
-            : null,
-          createSelectField({
-            file: sess.file,
-            section: ch.sub_id,
-            prop: "reveal_statement_id",
-            label: "반박 성공 시 해금할 숨김 진술 (reveal_statement_id)",
-            original: ch.reveal_statement_id || "",
-            options: stmtOptions,
-            kind: "string_name",
-            onAfterChange: (val) => {
-              if (val) {
-                clearUnlockLinksTo(val, ch.sub_id);
-                const target = stmtById.get(val);
-                if (target && !Boolean(getFieldValue(sess.file, target.sub_id, "is_hidden", target.is_hidden))) {
-                  setFieldValue(sess.file, target.sub_id, "is_hidden", true, target.is_hidden, "bool");
-                }
-              }
-              renderWorkspace();
-            },
-          }),
-          useAttitudeLevels
-            ? createArrayField({
-                file: sess.file,
-                section: ch.sub_id,
-                prop: "level_lines",
-                label: "형사 태도 단계별 반응 (Lv3 보통이 기본 반응으로 자동 연동)",
-                original: normalizedLevels,
-                arrayKind: "Array[String]",
-                fixedLabels: ATTITUDE_LABELS,
-                allowAddRemove: false,
-                onAfterChange: (nextArr) => {
-                  const lv3 = (nextArr && nextArr[2]) || "";
-                  setFieldValue(sess.file, ch.sub_id, "reaction_line", lv3, ch.reaction_line || "", "string");
-                },
-              })
-            : createTextField({
-                file: sess.file,
-                section: ch.sub_id,
-                prop: "reaction_line",
-                label: "반박 성공 시 형사 반응 (reaction_line)",
-                original: ch.reaction_line,
-              }),
-          createTextField({
-            file: sess.file,
-            section: ch.sub_id,
-            prop: "reveal_info",
-            label: "확보 정보 요약 배너 (reveal_info)",
-            original: ch.reveal_info,
-            multiline: false,
-            limit: LIMITS.dialogue,
-          }),
-        ]);
-
-        // Multiple-choice quiz options editor
-        if (isQuiz) {
+        // Step 3 (continued): 정답 증거 또는 선택지 + 반박 성공 반응 + 해금 진술
+        if (!isQuiz) {
+          body.appendChild(
+            createSelectField({
+              file: sess.file,
+              section: ch.sub_id,
+              prop: "clue_id",
+              label: "제시하는 정답 증거 (clue_id)",
+              original: ch.clue_id || "",
+              options: evOpts,
+              kind: "string_name",
+              onAfterChange: () => renderWorkspace(),
+            })
+          );
+        } else {
           const quizBox = el("div", { class: "sub-block", style: "background:#f2f6fb; border-left:4px solid #3c6ea8;" }, [
             el("div", { class: "sub-block-title", style: "justify-content:space-between;" }, [
               el("div", { style: "display:flex; align-items:center; gap:8px; flex-wrap:wrap;" }, [
-                el("span", { class: "tag tag-person", text: "객관식 선택지 설정 (진술 등장 시 자동 팝업)" }),
+                el("span", { class: "tag tag-person", text: "선택지 설정 (진술 등장 시 자동 팝업)" }),
                 el("span", { class: "tag tag-id", text: `법정 연동 ID: ${curClueId || `mc_${st.id}`}` }),
               ]),
               el("button", {
                 class: "btn btn-ghost btn-sm",
-                text: "+ 객관식 보기 추가",
+                text: "+ 보기 추가",
                 onClick: () => {
                   const subId = nextUniqueSubId("QuizOpt", allOptionSubIds());
                   const qId = `opt_${(ch.quiz_options || []).length + 1}`;
@@ -2114,7 +2129,7 @@
                     detective_line: "",
                   });
                   renderWorkspace();
-                  showToast("새 객관식 보기가 추가되었습니다.", "ok");
+                  showToast("새 선택지 보기가 추가되었습니다.", "ok");
                 },
               }),
             ]),
@@ -2122,7 +2137,7 @@
               file: sess.file,
               section: ch.sub_id,
               prop: "quiz_prompt",
-              label: "객관식 팝업 질문 문구 (비워두면 위 형사 진술 그대로 표시)",
+              label: "선택지 팝업 질문 문구 (비워두면 위 형사 진술 그대로 표시)",
               original: ch.quiz_prompt || "",
               multiline: false,
               placeholder: "예: 이 상황에서 기자로서 어떻게 반박할까?",
@@ -2143,13 +2158,12 @@
                   el("div", { style: "display:flex; align-items:center; gap:8px; flex-wrap:wrap;" }, [
                     el("span", { class: `tag ${curCorrect ? "tag-person" : ""}`, text: curCorrect ? "정답 보기" : "오답 보기" }),
                     el("span", { text: opt.text || opt.id }),
-                    el("span", { class: "tag tag-id", text: opt.sub_id }),
                   ]),
                   el("button", {
                     class: "btn btn-danger-ghost btn-sm",
                     text: "삭제",
                     onClick: () => {
-                      if (!confirm(`객관식 보기 "${opt.text}" (${opt.sub_id})를 삭제할까요?`)) return;
+                      if (!confirm(`보기 "${opt.text}" (${opt.sub_id})를 삭제할까요?`)) return;
                       const idx = ch.quiz_options.indexOf(opt);
                       if (idx >= 0) ch.quiz_options.splice(idx, 1);
                       pushStructuralOp({
@@ -2180,7 +2194,7 @@
                       file: sess.file,
                       section: opt.sub_id,
                       prop: "reporter_lines",
-                      label: "정답 선택 시 기자 대사 (선택, 비워두면 바로 형사 반응)",
+                      label: "정답 선택 시 기자 대사 (선택)",
                       original: opt.reporter_lines || [],
                     })
                   : createTextField({
@@ -2193,13 +2207,73 @@
               ])
             );
           }
-          chBlock.appendChild(quizBox);
+          body.appendChild(quizBox);
         }
 
-        // Action row for follow-up + hidden child statement
-        const chActions = el("div", { style: "display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px;" }, [
-          !ch.follow_up
-            ? el("button", {
+        body.appendChild(
+          useAttitudeLevels
+            ? createArrayField({
+                file: sess.file,
+                section: ch.sub_id,
+                prop: "level_lines",
+                label: "반박 성공 시 형사 반응 (Lv3 보통이 기본 반응으로 자동 연동)",
+                original: normalizedLevels,
+                arrayKind: "Array[String]",
+                fixedLabels: ATTITUDE_LABELS,
+                allowAddRemove: false,
+                onAfterChange: (nextArr) => {
+                  const lv3 = (nextArr && nextArr[2]) || "";
+                  setFieldValue(sess.file, ch.sub_id, "reaction_line", lv3, ch.reaction_line || "", "string");
+                },
+              })
+            : createTextField({
+                file: sess.file,
+                section: ch.sub_id,
+                prop: "reaction_line",
+                label: "반박 성공 시 형사 반응 (reaction_line)",
+                original: ch.reaction_line,
+              })
+        );
+
+        body.appendChild(
+          createSelectField({
+            file: sess.file,
+            section: ch.sub_id,
+            prop: "reveal_statement_id",
+            label: "반박 성공 시 해금할 숨김 진술 (reveal_statement_id)",
+            original: ch.reveal_statement_id || "",
+            options: stmtOptions,
+            kind: "string_name",
+            onAfterChange: (val) => {
+              if (val) {
+                clearUnlockLinksTo(val, ch.sub_id);
+                const target = stmtById.get(val);
+                if (target && !Boolean(getFieldValue(sess.file, target.sub_id, "is_hidden", target.is_hidden))) {
+                  setFieldValue(sess.file, target.sub_id, "is_hidden", true, target.is_hidden, "bool");
+                }
+              }
+              renderWorkspace();
+            },
+          })
+        );
+
+        // Step 4: 꼬리 질문 (항상 맨 마지막 고정)
+        if (!ch.follow_up) {
+          body.appendChild(
+            el("div", { style: "display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px;" }, [
+              !curRevId
+                ? el("button", {
+                    class: "btn btn-ghost btn-sm",
+                    text: "+ 해금되는 숨김 진술 추가",
+                    onClick: () => {
+                      const child = insertStatementAfter(st, true);
+                      setFieldValue(sess.file, ch.sub_id, "reveal_statement_id", child.id, ch.reveal_statement_id || "", "string_name");
+                      renderWorkspace();
+                      showToast(`숨김 진술(${child.id})이 "${st.id}" 아래에 종속 추가되었습니다.`, "ok");
+                    },
+                  })
+                : null,
+              el("button", {
                 class: "btn btn-ghost btn-sm",
                 text: "+ 꼬리 질문 추가",
                 onClick: () => {
@@ -2219,6 +2293,9 @@
                     present_option_text: "",
                     witness_prompt: "",
                     same_clue_line: "",
+                    present_clue_id: "",
+                    present_reporter_lines: [],
+                    present_success_line: "",
                     witnesses: starterWitnesses,
                   };
                   pushStructuralOp({
@@ -2236,33 +2313,15 @@
                   renderWorkspace();
                   showToast("꼬리 질문이 추가되었습니다.", "ok");
                 },
-              })
-            : null,
-          !curRevId
-            ? el("button", {
-                class: "btn btn-ghost btn-sm",
-                text: "+ 이 반박으로 해금되는 숨김 진술 추가",
-                onClick: () => {
-                  const child = insertStatementAfter(st, true);
-                  setFieldValue(sess.file, ch.sub_id, "reveal_statement_id", child.id, ch.reveal_statement_id || "", "string_name");
-                  renderWorkspace();
-                  showToast(`숨김 진술(${child.id})이 "${st.id}" 반박 아래에 종속 추가되었습니다.`, "ok");
-                },
-              })
-            : null,
-        ]);
-        if (chActions.children.length > 0) chBlock.appendChild(chActions);
-
-        if (ch.follow_up) {
+              }),
+            ])
+          );
+        } else {
           const fu = ch.follow_up;
           const curPresentText = String(getFieldValue(sess.file, fu.sub_id, "present_option_text", fu.present_option_text || "")).trim();
           const curWitOptText = String(getFieldValue(sess.file, fu.sub_id, "witness_option_text", fu.witness_option_text || "")).trim();
           const hasWitList = (fu.witnesses || []).length > 0;
-          const fuMode = curPresentText
-            ? hasWitList && curWitOptText
-              ? "both"
-              : "evidence"
-            : "quiz";
+          const fuMode = curPresentText ? (hasWitList && curWitOptText ? "both" : "evidence") : "quiz";
 
           const fuModeSel = el("select", { class: "field-input", style: "max-width:260px;" }, [
             el("option", { value: "quiz", text: "📝 객관식 선택지", selected: fuMode === "quiz" }),
@@ -2489,7 +2548,6 @@
                     el("div", { style: "display:flex; align-items:center; gap:8px; flex-wrap:wrap;" }, [
                       el("span", { class: `tag ${curCorrect ? "tag-person" : ""}`, text: curCorrect ? "정답 보기" : "오답 보기" }),
                       el("span", { text: w.text || w.id }),
-                      el("span", { class: "tag tag-id", text: w.sub_id }),
                     ]),
                     el("button", {
                       class: "btn btn-danger-ghost btn-sm",
@@ -2541,114 +2599,50 @@
             }
           }
 
-          chBlock.appendChild(fuBox);
+          body.appendChild(fuBox);
+          if (!curRevId) {
+            body.appendChild(
+              el("div", { style: "display:flex; justify-content:flex-end;" }, [
+                el("button", {
+                  class: "btn btn-ghost btn-sm",
+                  text: "+ 해금되는 숨김 진술 추가",
+                  onClick: () => {
+                    const child = insertStatementAfter(st, true);
+                    setFieldValue(sess.file, ch.sub_id, "reveal_statement_id", child.id, ch.reveal_statement_id || "", "string_name");
+                    renderWorkspace();
+                    showToast(`숨김 진술(${child.id})이 "${st.id}" 아래에 종속 추가되었습니다.`, "ok");
+                  },
+                }),
+              ])
+            );
+          }
         }
 
-        // Render linked hidden statement nested right underneath this challenge!
+        const nestedChild = curRevId && stmtById.has(curRevId) && !renderedIds.has(curRevId) ? stmtById.get(curRevId) : null;
+        const nestedChildHidden = nestedChild
+          ? Boolean(getFieldValue(sess.file, nestedChild.sub_id, "is_hidden", nestedChild.is_hidden))
+          : false;
         if (nestedChild && nestedChildHidden) {
           const nestedCard = renderStatementCard(nestedChild, depth + 1, { parentId: st.id, clueId: curClueId });
-          if (nestedCard) chBlock.appendChild(nestedCard);
+          if (nestedCard) body.appendChild(nestedCard);
         }
-
-        body.appendChild(chBlock);
       }
 
-      body.appendChild(
-        el("div", { style: "display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px;" }, [
-          el("button", {
-            class: "btn btn-ghost btn-sm",
-            text: "+ 정답 증거 반박 추가",
-            onClick: () => {
-              const allChIds = sess.statements.flatMap((s) => s.challenges.map((c) => c.sub_id));
-              const subId = nextUniqueSubId(`Challenge_${st.id}`, allChIds);
-              const firstEv = allEvOpts[0] ? allEvOpts[0].id : "";
-              const newCh = {
-                sub_id: subId,
-                clue_id: firstEv,
-                reaction_line: "",
-                level_lines: hasLevelLinesInSess ? ["", "", "", "", ""] : [],
-                has_level_lines: hasLevelLinesInSess,
-                reveal_statement_id: "",
-                reveal_info: "",
-                follow_up: null,
-                quiz_prompt: "",
-                quiz_options: [],
-                is_quiz: false,
-              };
-              st.challenges.push(newCh);
-              pushStructuralOp({
-                op: "add_interview_challenge",
-                file: sess.file,
-                statement_sub_id: st.sub_id,
-                sub_id: subId,
-                clue_id: firstEv,
-                reaction_line: "",
-                reveal_info: "",
-                with_level_lines: hasLevelLinesInSess,
-              });
-              renderWorkspace();
-              showToast(`진술 ${st.id}에 정답 증거 반박이 추가되었습니다.`, "ok");
-            },
-          }),
-          el("button", {
-            class: "btn btn-ghost btn-sm",
-            text: "+ 객관식 선택지 반박 추가",
-            onClick: () => {
-              const allChIds = sess.statements.flatMap((s) => s.challenges.map((c) => c.sub_id));
-              const subId = nextUniqueSubId(`Challenge_${st.id}`, allChIds);
-              const mcId = nextUniqueSubId(`mc_${st.id}`, sess.statements.flatMap((s) => s.challenges.map((c) => c.clue_id)));
-              const usedOpts = allOptionSubIds();
-              const opt1Sub = nextUniqueSubId("QuizOpt", usedOpts);
-              usedOpts.push(opt1Sub);
-              const opt2Sub = nextUniqueSubId("QuizOpt", usedOpts);
-              const starterOpts = [
-                { sub_id: opt1Sub, id: "opt_1", text: "정답 선택지", is_correct: true, detective_line: "", reporter_lines: [] },
-                { sub_id: opt2Sub, id: "opt_2", text: "오답 선택지", is_correct: false, detective_line: "", reporter_lines: [] },
-              ];
-              const newCh = {
-                sub_id: subId,
-                clue_id: mcId,
-                reaction_line: "",
-                level_lines: hasLevelLinesInSess ? ["", "", "", "", ""] : [],
-                has_level_lines: hasLevelLinesInSess,
-                reveal_statement_id: "",
-                reveal_info: "",
-                follow_up: null,
-                quiz_prompt: "",
-                quiz_options: starterOpts,
-                is_quiz: true,
-              };
-              st.challenges.push(newCh);
-              pushStructuralOp({
-                op: "add_interview_challenge",
-                file: sess.file,
-                statement_sub_id: st.sub_id,
-                sub_id: subId,
-                clue_id: mcId,
-                reaction_line: "",
-                reveal_info: "",
-                with_level_lines: hasLevelLinesInSess,
-                is_quiz: true,
-                quiz_prompt: "",
-                quiz_options: starterOpts,
-              });
-              renderWorkspace();
-              showToast(`진술 ${st.id}에 객관식 선택지 반박(${mcId})이 추가되었습니다.`, "ok");
-            },
-          }),
-          depth === 0
-            ? el("button", {
-                class: "btn btn-ghost btn-sm",
-                text: "+ 바로 아래에 진술 끼워넣기",
-                onClick: () => {
-                  const created = insertStatementAfter(st, false);
-                  renderWorkspace();
-                  showToast(`"${st.id}" 바로 아래에 새 진술(${created.id})이 끼워졌습니다.`, "ok");
-                },
-              })
-            : null,
-        ])
-      );
+      if (depth === 0) {
+        body.appendChild(
+          el("div", { style: "display:flex; justify-content:flex-end;" }, [
+            el("button", {
+              class: "btn btn-ghost btn-sm",
+              text: "+ 바로 아래에 진술 끼워넣기",
+              onClick: () => {
+                const created = insertStatementAfter(st, false);
+                renderWorkspace();
+                showToast(`"${st.id}" 바로 아래에 새 진술(${created.id})이 끼워졌습니다.`, "ok");
+              },
+            }),
+          ])
+        );
+      }
 
       const stIdx = sess.statements.indexOf(st);
       const cardStyle =
