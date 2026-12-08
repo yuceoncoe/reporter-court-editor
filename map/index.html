@@ -960,7 +960,7 @@ function decodeGhBlobText(blob) {
   return new TextDecoder().decode(u);
 }
 function extractFieldPeopleFromTres(text) {
-  const extMatch = text.match(/\[ext_resource[^>]*path="res:\/\/src\/field\/field_person\.gd"[^>]*id="([^"]+)"/);
+  const extMatch = text.match(/\[ext_resource[^\]]*path="res:\/\/src\/field\/field_person\.gd"[^\]]*id="([^"]+)"/);
   if (!extMatch) return [];
   const personExtId = extMatch[1];
   const out = [];
