@@ -636,6 +636,20 @@ window.TresCore = (() => {
                   };
                 }
               }
+              const quiz_options = parseGdSubRefs(csec.getRaw("quiz_options"))
+                .map((qid) => {
+                  const qsec = doc.getSubResource(qid);
+                  if (!qsec) return null;
+                  return {
+                    sub_id: qid,
+                    id: qsec.getStringName("id", qid),
+                    text: qsec.getString("text"),
+                    is_correct: qsec.getBool("is_correct", false),
+                    detective_line: qsec.getString("detective_line"),
+                    reporter_lines: qsec.getStringArray("reporter_lines")[0],
+                  };
+                })
+                .filter(Boolean);
               return {
                 sub_id: cid,
                 clue_id: csec.getStringName("clue_id"),
@@ -645,6 +659,9 @@ window.TresCore = (() => {
                 reveal_statement_id: csec.getStringName("reveal_statement_id"),
                 reveal_info: csec.getString("reveal_info"),
                 follow_up,
+                quiz_prompt: csec.getString("quiz_prompt"),
+                quiz_options,
+                is_quiz: quiz_options.length > 0,
               };
             })
             .filter(Boolean);
@@ -653,6 +670,7 @@ window.TresCore = (() => {
             id: ssec.getStringName("id", sid),
             line: ssec.getString("line"),
             is_hidden: ssec.getBool("is_hidden", false),
+            blocks_advance_until_resolved: ssec.getBool("blocks_advance_until_resolved", false),
             blocks_advance_line: ssec.getString("blocks_advance_line"),
             has_blocks_advance_line: ssec.getRaw("blocks_advance_line") !== null,
             challenges,
@@ -853,7 +871,10 @@ window.TresCore = (() => {
       for (const st of sess.statements) {
         for (const k of ["line", "blocks_advance_line"]) mark(sess.file, st.sub_id, k);
         for (const ch of st.challenges) {
-          for (const k of ["reaction_line", "level_lines", "reveal_info"]) mark(sess.file, ch.sub_id, k);
+          for (const k of ["reaction_line", "level_lines", "reveal_info", "quiz_prompt"]) mark(sess.file, ch.sub_id, k);
+          for (const q of ch.quiz_options || []) {
+            for (const k of ["text", "detective_line", "reporter_lines"]) mark(sess.file, q.sub_id, k);
+          }
           if (ch.follow_up) {
             const fu = ch.follow_up;
             for (const k of ["prompt_line", "witness_option_text", "present_option_text", "witness_prompt", "same_clue_line"]) {
@@ -1173,6 +1194,23 @@ window.TresCore = (() => {
         }
         lines.push(`reveal_statement_id = &""`);
         lines.push(`reveal_info = ${formatGdString(op.reveal_info || "")}`);
+        if (op.is_quiz) {
+          const wExt = findScriptExtId(doc, "interview_witness_option.gd", "res://src/interview/interview_witness_option.gd", "6_witness");
+          const qIds = [];
+          for (const opt of op.quiz_options || []) {
+            const qLines = [
+              `script = ExtResource("${wExt}")`,
+              `id = ${formatGdStringName(opt.id || opt.sub_id)}`,
+              `text = ${formatGdString(opt.text || "")}`,
+              `is_correct = ${opt.is_correct ? "true" : "false"}`,
+              `detective_line = ${formatGdString(opt.detective_line || "")}`,
+            ];
+            doc.addSubResource(opt.sub_id, qLines, op.statement_sub_id);
+            qIds.push(opt.sub_id);
+          }
+          lines.push(`quiz_prompt = ${formatGdString(op.quiz_prompt || "")}`);
+          lines.push(`quiz_options = ${formatSubRefArray(wExt, qIds)}`);
+        }
         doc.addSubResource(op.sub_id, lines, op.statement_sub_id);
         const ids = parseGdSubRefs(ssec.getRaw("challenges"));
         if (!ids.includes(op.sub_id)) ids.push(op.sub_id);
@@ -1182,12 +1220,97 @@ window.TresCore = (() => {
       case "remove_interview_challenge": {
         const chExt = findScriptExtId(doc, "interview_challenge.gd", "res://src/interview/interview_challenge.gd", "3_challenge");
         const ssec = doc.getSubResource(op.statement_sub_id);
+        const csec = doc.getSubResource(op.sub_id);
+        if (csec) {
+          for (const qid of parseGdSubRefs(csec.getRaw("quiz_options"))) {
+            doc.removeSubResource(qid);
+          }
+          for (const fuid of parseGdSubRefs(csec.getRaw("follow_up"))) {
+            const fsec = doc.getSubResource(fuid);
+            if (fsec) {
+              for (const wid of parseGdSubRefs(fsec.getRaw("witnesses"))) {
+                doc.removeSubResource(wid);
+              }
+            }
+            doc.removeSubResource(fuid);
+          }
+        }
         doc.removeSubResource(op.sub_id);
         if (ssec) {
           const ids = parseGdSubRefs(ssec.getRaw("challenges")).filter((id) => id !== op.sub_id);
           if (ids.length === 0) ssec.deleteKey("challenges");
           else ssec.setRaw("challenges", formatSubRefArray(chExt, ids));
         }
+        break;
+      }
+      case "add_quiz_option": {
+        const wExt = findScriptExtId(doc, "interview_witness_option.gd", "res://src/interview/interview_witness_option.gd", "6_witness");
+        const csec = doc.getSubResource(op.challenge_sub_id);
+        if (!csec) break;
+        const lines = [
+          `script = ExtResource("${wExt}")`,
+          `id = ${formatGdStringName(op.q_id || op.sub_id)}`,
+          `text = ${formatGdString(op.text || "")}`,
+          `is_correct = ${op.is_correct ? "true" : "false"}`,
+          `detective_line = ${formatGdString(op.detective_line || "")}`,
+        ];
+        doc.addSubResource(op.sub_id, lines, op.challenge_sub_id);
+        const ids = parseGdSubRefs(csec.getRaw("quiz_options"));
+        if (!ids.includes(op.sub_id)) ids.push(op.sub_id);
+        csec.setRaw("quiz_options", formatSubRefArray(wExt, ids));
+        break;
+      }
+      case "remove_quiz_option": {
+        const wExt = findScriptExtId(doc, "interview_witness_option.gd", "res://src/interview/interview_witness_option.gd", "6_witness");
+        const csec = doc.getSubResource(op.challenge_sub_id);
+        doc.removeSubResource(op.sub_id);
+        if (csec) {
+          const ids = parseGdSubRefs(csec.getRaw("quiz_options")).filter((id) => id !== op.sub_id);
+          if (ids.length === 0) csec.deleteKey("quiz_options");
+          else csec.setRaw("quiz_options", formatSubRefArray(wExt, ids));
+        }
+        break;
+      }
+      case "add_interview_followup": {
+        const fExt = findScriptExtId(doc, "interview_follow_up.gd", "res://src/interview/interview_follow_up.gd", "5_followup");
+        const wExt = findScriptExtId(doc, "interview_witness_option.gd", "res://src/interview/interview_witness_option.gd", "6_witness");
+        const csec = doc.getSubResource(op.challenge_sub_id);
+        if (!csec) break;
+        const wIds = [];
+        for (const w of op.witnesses || []) {
+          const wLines = [
+            `script = ExtResource("${wExt}")`,
+            `id = ${formatGdStringName(w.id || w.sub_id)}`,
+            `text = ${formatGdString(w.text || "")}`,
+            `is_correct = ${w.is_correct ? "true" : "false"}`,
+            `detective_line = ${formatGdString(w.detective_line || "")}`,
+          ];
+          doc.addSubResource(w.sub_id, wLines, op.challenge_sub_id);
+          wIds.push(w.sub_id);
+        }
+        const fLines = [
+          `script = ExtResource("${fExt}")`,
+          `prompt_line = ${formatGdString(op.prompt_line || "")}`,
+          `witness_option_text = ${formatGdString(op.witness_option_text || "")}`,
+          `present_option_text = ${formatGdString(op.present_option_text || "")}`,
+          `witness_prompt = ${formatGdString(op.witness_prompt || "")}`,
+          `witnesses = ${formatSubRefArray(wExt, wIds)}`,
+          `same_clue_line = ${formatGdString(op.same_clue_line || "")}`,
+        ];
+        doc.addSubResource(op.sub_id, fLines, op.challenge_sub_id);
+        csec.setRaw("follow_up", `SubResource("${op.sub_id}")`);
+        break;
+      }
+      case "remove_interview_followup": {
+        const csec = doc.getSubResource(op.challenge_sub_id);
+        const fsec = doc.getSubResource(op.sub_id);
+        if (fsec) {
+          for (const wid of parseGdSubRefs(fsec.getRaw("witnesses"))) {
+            doc.removeSubResource(wid);
+          }
+        }
+        doc.removeSubResource(op.sub_id);
+        if (csec) csec.deleteKey("follow_up");
         break;
       }
       case "add_interview_choice": {
