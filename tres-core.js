@@ -776,16 +776,36 @@ window.TresCore = (() => {
       if (invRefs.length > 0) {
         const isec = cDoc.getSubResource(invRefs[0]);
         if (isec) {
+          const unlistedRefs = parseGdSubRefs(isec.getRaw("unlisted_ending"));
+          const wrongRules = parseGdSubRefs(isec.getRaw("wrong_suspect_rules"))
+            .map((rid) => {
+              const rsec = cDoc.getSubResource(rid);
+              if (!rsec) return null;
+              const endRefs = parseGdSubRefs(rsec.getRaw("ending"));
+              return {
+                sub_id: rid,
+                suspect_clue_id: rsec.getStringName("suspect_clue_id"),
+                trigger_mode: rsec.getInt("trigger_mode", 0),
+                clue_id: rsec.getStringName("clue_id"),
+                announce_line: rsec.getString("announce_line"),
+                ending_sub_id: endRefs[0] || "",
+              };
+            })
+            .filter(Boolean);
           court.investigation = {
             sub_id: invRefs[0],
+            culprit_clue_id: isec.getStringName("culprit_clue_id"),
             culprit_evidence_clue_ids: scanQuotedStrings(isec.getRaw("culprit_evidence_clue_ids") || ""),
             min_culprit_evidence: isec.getInt("min_culprit_evidence", 1),
+            wrong_suspect_clue_id: isec.getStringName("wrong_suspect_clue_id"),
+            unlisted_ending_sub_id: unlistedRefs[0] || "",
+            wrong_suspect_rules: wrongRules,
             secret_statement_ids: scanQuotedStrings(isec.getRaw("secret_statement_ids") || ""),
             announce_line_culprit: isec.getString("announce_line_culprit"),
             announce_line_wrong: isec.getString("announce_line_wrong"),
             wrong_game_over_message: isec.getString("wrong_game_over_message"),
           };
-          parseGdSubRefs(isec.getRaw("unlisted_ending")).forEach((ueid) => {
+          unlistedRefs.forEach((ueid) => {
             if (seenEndings.has(ueid)) return;
             const usec = cDoc.getSubResource(ueid);
             if (usec) {
@@ -924,6 +944,9 @@ window.TresCore = (() => {
     if (court.investigation) {
       for (const k of ["announce_line_culprit", "announce_line_wrong", "wrong_game_over_message"]) {
         mark(court.file, court.investigation.sub_id, k);
+      }
+      for (const r of court.investigation.wrong_suspect_rules || []) {
+        mark(court.file, r.sub_id, "announce_line");
       }
     }
     for (const k of ["reask_line", "original_photo_hint_line", "exit_confirm_line", "exit_evidence_line"]) {
@@ -1417,6 +1440,49 @@ window.TresCore = (() => {
         }
         break;
       }
+      case "add_wrong_suspect_rule": {
+        const rExt = findScriptExtId(doc, "wrong_suspect_rule.gd", "res://src/court/wrong_suspect_rule.gd", "5_wrong_rule");
+        const isec = doc.getSubResource(op.investigation_sub_id);
+        if (!isec) break;
+        const lines = [
+          `script = ExtResource("${rExt}")`,
+          `suspect_clue_id = ${formatGdStringName(op.suspect_clue_id || "")}`,
+          `trigger_mode = ${Number(op.trigger_mode || 0)}`,
+          `clue_id = ${formatGdStringName(op.clue_id || "")}`,
+          `announce_line = ${formatGdString(op.announce_line || "")}`,
+        ];
+        if (op.ending_sub_id) lines.push(`ending = SubResource("${op.ending_sub_id}")`);
+        doc.addSubResource(op.sub_id, lines, op.investigation_sub_id);
+        const ids = parseGdSubRefs(isec.getRaw("wrong_suspect_rules"));
+        if (!ids.includes(op.sub_id)) ids.push(op.sub_id);
+        isec.setRaw("wrong_suspect_rules", formatSubRefArray(rExt, ids));
+        break;
+      }
+      case "remove_wrong_suspect_rule": {
+        const rExt = findScriptExtId(doc, "wrong_suspect_rule.gd", "res://src/court/wrong_suspect_rule.gd", "5_wrong_rule");
+        const isec = doc.getSubResource(op.investigation_sub_id);
+        doc.removeSubResource(op.sub_id);
+        if (isec) {
+          const ids = parseGdSubRefs(isec.getRaw("wrong_suspect_rules")).filter((id) => id !== op.sub_id);
+          if (ids.length === 0) isec.deleteKey("wrong_suspect_rules");
+          else isec.setRaw("wrong_suspect_rules", formatSubRefArray(rExt, ids));
+        }
+        break;
+      }
+      case "move_wrong_suspect_rule": {
+        const rExt = findScriptExtId(doc, "wrong_suspect_rule.gd", "res://src/court/wrong_suspect_rule.gd", "5_wrong_rule");
+        const isec = doc.getSubResource(op.investigation_sub_id);
+        if (!isec) break;
+        const ids = parseGdSubRefs(isec.getRaw("wrong_suspect_rules"));
+        const idx = ids.indexOf(op.sub_id);
+        const nextIdx = idx + Number(op.direction || 0);
+        if (idx >= 0 && nextIdx >= 0 && nextIdx < ids.length) {
+          const [moved] = ids.splice(idx, 1);
+          ids.splice(nextIdx, 0, moved);
+          isec.setRaw("wrong_suspect_rules", formatSubRefArray(rExt, ids));
+        }
+        break;
+      }
       case "add_witness_option": {
         const wExt = findScriptExtId(doc, "interview_witness_option.gd", "res://src/interview/interview_witness_option.gd", "6_witness");
         const fsec = doc.getSubResource(op.followup_sub_id);
@@ -1500,6 +1566,10 @@ window.TresCore = (() => {
           const extId = doc.ensureExtResource(edit.res_type || "Resource", resPath, `clue_${base}`);
           sec.setRaw(edit.prop, `ExtResource("${extId}")`);
         }
+      } else if (edit.kind === "sub_resource") {
+        const sid = String(edit.value ?? "").trim();
+        if (!sid) sec.deleteKey(edit.prop);
+        else sec.setRaw(edit.prop, `SubResource("${sid}")`);
       } else if (edit.kind === "delete_key") {
         sec.deleteKey(edit.prop);
       } else {

@@ -3381,45 +3381,310 @@
       };
       renderSecretPicker();
 
+      const personClues = (state.data.clues || []).filter(
+        (c) => Number(getFieldValue(c.file, "__resource__", "kind", c.kind)) === 3 || c.id.startsWith("person_")
+      );
+      const makePersonOpts = (curId) => {
+        const opts = personClues.map((c) => ({
+          value: c.id,
+          label: `${getFieldValue(c.file, "__resource__", "display_name", c.display_name) || c.id} (${c.id})`,
+        }));
+        if (curId && !opts.some((o) => o.value === curId)) {
+          opts.unshift({ value: curId, label: `[직접지정] ${curId}` });
+        }
+        opts.unshift({ value: "", label: "(인물 선택)" });
+        return opts;
+      };
+      const allEvOpts = getAllEvidenceOptions();
+      const makeEvOpts = (curId) => {
+        const opts = allEvOpts.map((o) => ({ value: o.id, label: o.label }));
+        if (curId && !opts.some((o) => o.value === curId)) {
+          opts.unshift({ value: curId, label: `[직접지정] ${curId}` });
+        }
+        opts.unshift({ value: "", label: "(기준 증거·객관식 선택)" });
+        return opts;
+      };
+      const makeEndingOpts = (emptyLabel) => [
+        { value: "", label: emptyLabel },
+        ...court.endings.map((e) => ({
+          value: e.sub_id,
+          label: `${getFieldValue(court.file, e.sub_id, "title", e.title) || e.id} (${e.id})`,
+        })),
+      ];
+
+      // 1. 진범 지목 판정 카드
+      const curCulpritId = getFieldValue(court.file, inv.sub_id, "culprit_clue_id", inv.culprit_clue_id || "");
       frag.appendChild(
         el("div", { class: "card" }, [
           el("div", { class: "card-header" }, [
-            el("h3", { class: "card-title", text: "수사본부 발표 · 진범 지목 및 비밀 엔딩 조건" }),
+            el("div", { class: "card-title-group" }, [
+              el("span", { class: "tag tag-ev", text: "1단계 · 진범 지목" }),
+              el("h3", { class: "card-title", text: "진범 특정 조건 (충족 시 법정 공판 진행)" }),
+            ]),
           ]),
           el("div", { class: "card-body" }, [
+            createSelectField({
+              file: court.file,
+              section: inv.sub_id,
+              prop: "culprit_clue_id",
+              label: "진범으로 지목할 인물 (culprit_clue_id)",
+              original: inv.culprit_clue_id || "",
+              options: makePersonOpts(curCulpritId),
+              kind: "string_name",
+              onAfterChange: () => renderWorkspace(),
+            }),
             createEvidenceListField({
               file: court.file,
               section: inv.sub_id,
               prop: "culprit_evidence_clue_ids",
-              label: "진범 지목에 인정되는 증거 목록 (culprit_evidence_clue_ids)",
+              label: "진범 지목에 인정되는 증거·객관식 목록 (culprit_evidence_clue_ids)",
               original: inv.culprit_evidence_clue_ids || [],
             }),
             el("div", { class: "field-row" }, [
-              el("span", { class: "field-label", text: "진범 지목 최소 필요 증거 수 (min_culprit_evidence)" }),
+              el("span", { class: "field-label", text: "진범 지목 최소 필요 개수 (min_culprit_evidence)" }),
               minCulpritInput,
             ]),
-            secretBox,
             createTextField({
               file: court.file,
               section: inv.sub_id,
               prop: "announce_line_culprit",
-              label: "진범 특정 발표 (announce_line_culprit)",
+              label: "진범 특정 시 수사본부 발표 대사 (announce_line_culprit)",
               original: inv.announce_line_culprit,
+            }),
+          ]),
+        ])
+      );
+
+      // 2. 다중 오판 분기 규칙 카드
+      const wrongRules = inv.wrong_suspect_rules || (inv.wrong_suspect_rules = []);
+      const rulesBody = el("div", { class: "card-body" }, [
+        el("p", {
+          style: "font-size:12px; color:var(--ink-soft); margin:0 0 8px;",
+          text: "진범 조건을 못 채웠을 때 위에서부터 순서대로 검사해 처음 일치하는 규칙의 오판 인물·발표 대사·엔딩이 적용됩니다.",
+        }),
+      ]);
+
+      if (wrongRules.length === 0) {
+        rulesBody.appendChild(
+          el("div", {
+            style: "font-size:12px; color:var(--ink-muted); padding:8px 0;",
+            text: "추가된 조건별 오판 규칙이 없습니다. 모든 오판은 아래 '기본 오판' 설정으로 처리됩니다.",
+          })
+        );
+      }
+
+      wrongRules.forEach((rule, rIdx) => {
+        const curMode = Number(getFieldValue(court.file, rule.sub_id, "trigger_mode", rule.trigger_mode || 0));
+        const curClue = getFieldValue(court.file, rule.sub_id, "clue_id", rule.clue_id || "");
+        const curSusp = getFieldValue(court.file, rule.sub_id, "suspect_clue_id", rule.suspect_clue_id || "");
+
+        rulesBody.appendChild(
+          el("div", { class: "sub-block", style: "background:#faf6ee; border-left:4px solid #b55442;" }, [
+            el("div", { class: "sub-block-title", style: "justify-content:space-between;" }, [
+              el("div", { style: "display:flex; align-items:center; gap:8px; flex-wrap:wrap;" }, [
+                el("span", { class: "tag tag-warn", text: `오판 규칙 #${rIdx + 1}` }),
+                el("span", {
+                  class: "tag tag-id",
+                  text: `${curClue || "증거 미선택"} ${curMode === 1 ? "해결 시" : "미해결 시"} → ${curSusp || "인물 미선택"}`,
+                }),
+              ]),
+              el("div", { style: "display:flex; gap:4px; align-items:center;" }, [
+                rIdx > 0
+                  ? el("button", {
+                      class: "btn btn-ghost btn-sm",
+                      text: "▲",
+                      title: "우선순위 위로",
+                      onClick: () => {
+                        const [moved] = wrongRules.splice(rIdx, 1);
+                        wrongRules.splice(rIdx - 1, 0, moved);
+                        pushStructuralOp({
+                          op: "move_wrong_suspect_rule",
+                          file: court.file,
+                          investigation_sub_id: inv.sub_id,
+                          sub_id: rule.sub_id,
+                          direction: -1,
+                        });
+                        renderWorkspace();
+                      },
+                    })
+                  : null,
+                rIdx < wrongRules.length - 1
+                  ? el("button", {
+                      class: "btn btn-ghost btn-sm",
+                      text: "▼",
+                      title: "우선순위 아래로",
+                      onClick: () => {
+                        const [moved] = wrongRules.splice(rIdx, 1);
+                        wrongRules.splice(rIdx + 1, 0, moved);
+                        pushStructuralOp({
+                          op: "move_wrong_suspect_rule",
+                          file: court.file,
+                          investigation_sub_id: inv.sub_id,
+                          sub_id: rule.sub_id,
+                          direction: 1,
+                        });
+                        renderWorkspace();
+                      },
+                    })
+                  : null,
+                el("button", {
+                  class: "btn btn-danger-ghost btn-sm",
+                  text: "규칙 삭제",
+                  onClick: () => {
+                    if (!confirm(`오판 규칙 #${rIdx + 1} (${rule.sub_id})를 삭제할까요?`)) return;
+                    wrongRules.splice(rIdx, 1);
+                    pushStructuralOp({
+                      op: "remove_wrong_suspect_rule",
+                      file: court.file,
+                      investigation_sub_id: inv.sub_id,
+                      sub_id: rule.sub_id,
+                    });
+                    renderWorkspace();
+                  },
+                }),
+              ]),
+            ]),
+            createSelectField({
+              file: court.file,
+              section: rule.sub_id,
+              prop: "trigger_mode",
+              label: "조건 방식 (trigger_mode)",
+              original: rule.trigger_mode || 0,
+              options: [
+                { value: 0, label: "❌ 이 증거/객관식을 해결 못 했을 때" },
+                { value: 1, label: "✅ 이 증거/객관식을 해결했을 때" },
+              ],
+              kind: "int",
+              onAfterChange: () => renderWorkspace(),
+            }),
+            createSelectField({
+              file: court.file,
+              section: rule.sub_id,
+              prop: "clue_id",
+              label: "기준 증거 · 객관식 반박 (clue_id)",
+              original: rule.clue_id || "",
+              options: makeEvOpts(curClue),
+              kind: "string_name",
+              onAfterChange: () => renderWorkspace(),
+            }),
+            createSelectField({
+              file: court.file,
+              section: rule.sub_id,
+              prop: "suspect_clue_id",
+              label: "오판으로 지목될 인물 (suspect_clue_id)",
+              original: rule.suspect_clue_id || "",
+              options: makePersonOpts(curSusp),
+              kind: "string_name",
+              onAfterChange: () => renderWorkspace(),
+            }),
+            createTextField({
+              file: court.file,
+              section: rule.sub_id,
+              prop: "announce_line",
+              label: "전용 수사본부 발표 대사 (비워두면 아래 기본 오판 대사 사용)",
+              original: rule.announce_line || "",
+            }),
+            createSelectField({
+              file: court.file,
+              section: rule.sub_id,
+              prop: "ending",
+              label: "전용 엔딩 (비워두면 아래 기본 미지목 엔딩 사용)",
+              original: rule.ending_sub_id || "",
+              options: makeEndingOpts("(기본 미지목 엔딩 사용)"),
+              kind: "sub_resource",
+            }),
+          ])
+        );
+      });
+
+      frag.appendChild(
+        el("div", { class: "card" }, [
+          el("div", { class: "card-header" }, [
+            el("div", { class: "card-title-group" }, [
+              el("span", { class: "tag tag-warn", text: "2단계 · 조건별 오판 분기" }),
+              el("h3", { class: "card-title", text: `오판 분기 규칙 (${wrongRules.length}개)` }),
+            ]),
+            el("button", {
+              class: "btn btn-primary btn-sm",
+              text: "+ 오판 분기 규칙 추가",
+              onClick: () => {
+                const subId = nextUniqueSubId("WrongRule", wrongRules.map((r) => r.sub_id));
+                const firstPerson = personClues[0] ? personClues[0].id : "";
+                const firstEv = allEvOpts[0] ? allEvOpts[0].id : "";
+                const newRule = {
+                  sub_id: subId,
+                  suspect_clue_id: firstPerson,
+                  trigger_mode: 0,
+                  clue_id: firstEv,
+                  announce_line: "",
+                  ending_sub_id: "",
+                };
+                wrongRules.push(newRule);
+                pushStructuralOp({
+                  op: "add_wrong_suspect_rule",
+                  file: court.file,
+                  investigation_sub_id: inv.sub_id,
+                  sub_id: subId,
+                  suspect_clue_id: firstPerson,
+                  trigger_mode: 0,
+                  clue_id: firstEv,
+                  announce_line: "",
+                  ending_sub_id: "",
+                });
+                renderWorkspace();
+                showToast("새 오판 분기 규칙이 추가되었습니다.", "ok");
+              },
+            }),
+          ]),
+          rulesBody,
+        ])
+      );
+
+      // 3. 기본 오판 및 비밀 엔딩 조건 카드
+      const curWrongId = getFieldValue(court.file, inv.sub_id, "wrong_suspect_clue_id", inv.wrong_suspect_clue_id || "");
+      frag.appendChild(
+        el("div", { class: "card" }, [
+          el("div", { class: "card-header" }, [
+            el("div", { class: "card-title-group" }, [
+              el("span", { class: "tag tag-person", text: "3단계 · 기본 오판 & 비밀 조건" }),
+              el("h3", { class: "card-title", text: "기본 오판 설정 (위 규칙 모두 불일치 시) · 비밀 엔딩 조건" }),
+            ]),
+          ]),
+          el("div", { class: "card-body" }, [
+            createSelectField({
+              file: court.file,
+              section: inv.sub_id,
+              prop: "wrong_suspect_clue_id",
+              label: "기본 오판 인물 (wrong_suspect_clue_id)",
+              original: inv.wrong_suspect_clue_id || "",
+              options: makePersonOpts(curWrongId),
+              kind: "string_name",
+              onAfterChange: () => renderWorkspace(),
             }),
             createTextField({
               file: court.file,
               section: inv.sub_id,
               prop: "announce_line_wrong",
-              label: "오판 발표 (announce_line_wrong)",
+              label: "기본 오판 발표 대사 (announce_line_wrong)",
               original: inv.announce_line_wrong,
+            }),
+            createSelectField({
+              file: court.file,
+              section: inv.sub_id,
+              prop: "unlisted_ending",
+              label: "기본 미지목 엔딩 (unlisted_ending)",
+              original: inv.unlisted_ending_sub_id || "",
+              options: makeEndingOpts("(엔딩 없음 — 게임오버 화면 표시)"),
+              kind: "sub_resource",
             }),
             createTextField({
               file: court.file,
               section: inv.sub_id,
               prop: "wrong_game_over_message",
-              label: "게임오버 안내 문구 (wrong_game_over_message)",
+              label: "게임오버 안내 문구 (미지목 엔딩이 없을 때 표시)",
               original: inv.wrong_game_over_message,
             }),
+            secretBox,
           ]),
         ])
       );
