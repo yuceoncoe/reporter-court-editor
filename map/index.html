@@ -144,6 +144,8 @@ let P = null;               // project
 let cur = 0;                // floor index
 let mode = 'select', layer = 'prop', tab = 'prop';
 let brush = { tile: null, wall: null, prop: null, person: null };  // asset id per kind
+let rosterPeople = [];      // [{ id, name, asset }] designated game people
+let activePersonId = null;  // active person id for placement on map
 let sel = null;             // {type:'item', uid} | {type:'cell', layer, key} | {type:'asset', id}
 let showGrid = true;
 const view = { s: 0.5, ox: 0, oy: 0 };
@@ -459,11 +461,94 @@ cv.addEventListener('pointerleave', () => { if (!gest) { hover = null; dirty = t
 cv.addEventListener('contextmenu', e => e.preventDefault());
 cv.addEventListener('wheel', e => { e.preventDefault(); if (e.ctrlKey || !e.deltaX && Math.abs(e.deltaY) >= 40 || e.deltaMode) zoomAt(e.offsetX, e.offsetY, Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015))); else { view.ox -= e.deltaX; view.oy -= e.deltaY; dirty = true; } }, { passive: false });
 let snapItems = false;
+function syncRosterFromProject() {
+  const personAssets = assetsOf('person');
+  const fallbackAsset = idx => (personAssets[idx % Math.max(1, personAssets.length)] || personAssets[0])?.id || null;
+  const byId = new Map(rosterPeople.map(p => [p.id, p]));
+  let idx = byId.size;
+  for (const f of P.floors) {
+    for (const it of f.items) {
+      if (asset(it.asset)?.kind !== 'person' || !it.id) continue;
+      if (!byId.has(it.id)) {
+        const entry = { id: it.id, name: it.name || it.id, asset: it.asset || fallbackAsset(idx++) };
+        rosterPeople.push(entry);
+        byId.set(it.id, entry);
+      } else {
+        const entry = byId.get(it.id);
+        if (!entry.asset) entry.asset = it.asset;
+        if (!entry.name && it.name) entry.name = it.name;
+      }
+    }
+  }
+  if (!activePersonId && rosterPeople.length) activePersonId = rosterPeople[0].id;
+}
+function findPersonPlacement(personId) {
+  for (let fi = 0; fi < P.floors.length; fi++) {
+    const fl = P.floors[fi];
+    const it = fl.items.find(i => i.id === personId && asset(i.asset)?.kind === 'person');
+    if (it) return { floorIdx: fi, floor: fl, item: it };
+  }
+  return null;
+}
+function defaultFloorCenter(fl) {
+  const keys = Object.keys(fl.ground);
+  if (!keys.length) return { x: 500, y: 900 };
+  const pts = keys.map(k => { const c = unkey(k); return cellCenter(c.x, c.y); });
+  const x = Math.round(pts.reduce((s, p) => s + p.x, 0) / pts.length);
+  const y = Math.round(pts.reduce((s, p) => s + p.y, 0) / pts.length);
+  return { x, y };
+}
+function movePersonToFloor(personId, targetFloorIdx, pos = null) {
+  syncRosterFromProject();
+  const rp = rosterPeople.find(p => p.id === personId);
+  if (!rp) return;
+  const prev = findPersonPlacement(personId);
+  pushUndo();
+  for (const fl of P.floors) {
+    fl.items = fl.items.filter(i => !(i.id === personId && asset(i.asset)?.kind === 'person'));
+  }
+  if (targetFloorIdx < 0 || targetFloorIdx >= P.floors.length) {
+    sel = null;
+    changed();
+    toast(`${rp.name}을(를) 배치에서 뺐어요`);
+    return;
+  }
+  const fl = P.floors[targetFloorIdx];
+  const personAssets = assetsOf('person');
+  const assetId = rp.asset || prev?.item?.asset || personAssets[0]?.id;
+  if (!assetId) { toast('인물 기본 이미지가 없어요'); return; }
+  const at = pos || (prev && prev.floorIdx === targetFloorIdx ? { x: prev.item.x, y: prev.item.y } : defaultFloorCenter(fl));
+  const uid = nextId('i', fl.items);
+  fl.items.push({
+    uid,
+    asset: assetId,
+    name: rp.name,
+    id: rp.id,
+    x: Math.round(at.x),
+    y: Math.round(at.y),
+    scale: prev?.item?.scale ?? 1,
+    flip: prev?.item?.flip ?? false,
+  });
+  activePersonId = rp.id;
+  if (cur !== targetFloorIdx) {
+    cur = targetFloorIdx;
+    renderTabs();
+    fit();
+  }
+  sel = { type: 'item', uid };
+  changed();
+  toast(`${rp.name} → ${fl.name} 배치 완료`);
+}
 function tapSelect(m, c) {
   // select mode: strictly scoped to active layer
-  if (layer === 'prop' || layer === 'person') {
+  if (layer === 'person') {
     if (sel) { sel = null; renderSide(); dirty = true; return; }
-    return placeItem(layer, m);
+    if (!activePersonId) { toast('먼저 오른쪽 목록에서 배치할 인물을 골라요'); return; }
+    return movePersonToFloor(activePersonId, cur, m);
+  }
+  if (layer === 'prop') {
+    if (sel) { sel = null; renderSide(); dirty = true; return; }
+    return placeItem('prop', m);
   }
   const f = F();
   if (layer === 'walls') {
@@ -510,14 +595,42 @@ function renderSide() {
   if (sel && sel.type === 'item') return renderItem();
   if (sel && sel.type === 'cell') return renderCell();
   if (sel && sel.type === 'asset') return renderAsset();
-  $('sideTitle').textContent = '이미지 팔레트';
+  syncRosterFromProject();
+  $('sideTitle').textContent = tab === 'person' ? '인물 배치 (지정된 인물)' : '이미지 팔레트';
   const tabs = [['tile', '바닥층'], ['wall', '벽층'], ['prop', '물건'], ['person', '인물']];
   let h = `<div class="tabs">${tabs.map(([k, l]) => `<button data-tab="${k}" class="${tab === k ? 'on' : ''}">${l}</button>`).join('')}</div>`;
-  const tip = { tile: '바닥층: 고른 타일로 칠하기·사각 채우기를 해요.', wall: '벽층: 고른 벽 타일로 칠해요. 게임에서 벽 충돌로 반영돼요.', prop: '물건: 빈 곳을 눌러 놓고, 놓인 물건만 선택·이동할 수 있어요.', person: '인물: 빈 곳을 눌러 놓고, 놓인 인물만 선택·이동할 수 있어요.' }[tab];
-  h += `<p class="note">${tip} 이름을 고치거나 새 PNG로 바꾸려면 아래 ✎를 눌러요.</p>`;
-  h += paletteHTML(tab, 'pick');
-  const a = asset(brush[tab]);
-  if (a) h += `<div class="btns"><button data-act="editAsset" data-id="${a.id}">✎ "${esc(a.label)}" 이미지 바꾸기·이름</button></div>`;
+  if (tab === 'person') {
+    h += `<p class="note">게임에 등록된 모든 인물의 층과 위치만 배치합니다. 인물을 고른 뒤 맵 빈 곳을 누르면 현재 층(${esc(F().name)})으로 이동하고, 아래 드롭다운으로 다른 층으로도 바로 옮길 수 있어요.</p>`;
+    if (!rosterPeople.length) {
+      h += `<p class="note">아직 불러온 인물이 없어요. GitHub에서 프로젝트를 불러오면 모든 인물이 자동으로 표시돼요.</p>`;
+    } else {
+      h += `<div style="display:flex;flex-direction:column;gap:8px">`;
+      for (const p of rosterPeople) {
+        const pl = findPersonPlacement(p.id);
+        const onCur = pl && pl.floorIdx === cur;
+        const a = asset(pl?.item?.asset || p.asset);
+        const isActive = activePersonId === p.id;
+        const floorOpts = [`<option value="-1" ${!pl ? 'selected' : ''}>미배치</option>`]
+          .concat(P.floors.map((fl, fi) => `<option value="${fi}" ${pl && pl.floorIdx === fi ? 'selected' : ''}>${esc(fl.name)}</option>`))
+          .join('');
+        h += `<div data-personpick="${esc(p.id)}" style="display:flex;align-items:center;gap:8px;padding:8px;border-radius:10px;background:var(--ink);border:2px solid ${isActive ? 'var(--accent)' : 'var(--line)'};cursor:pointer">
+          ${a ? `<img alt="" src="${a.data}" style="width:32px;height:44px;object-fit:contain;flex:none">` : ''}
+          <div style="flex:1;min-width:0">
+            <div style="font-weight:700;font-size:13px">${esc(p.name)} ${onCur ? '<span class="badge" style="margin-left:4px">현재 층</span>' : ''}</div>
+            <div class="note" style="margin:2px 0 0">${esc(p.id)} · ${pl ? `${esc(pl.floor.name)} (${pl.item.x}, ${pl.item.y})` : '미배치'}</div>
+          </div>
+          <select data-personfloor="${esc(p.id)}" style="width:auto;min-width:74px;padding:4px 6px;font-size:12px" title="배치할 층 선택">${floorOpts}</select>
+        </div>`;
+      }
+      h += `</div>`;
+    }
+  } else {
+    const tip = { tile: '바닥층: 고른 타일로 칠하기·사각 채우기를 해요.', wall: '벽층: 고른 벽 타일로 칠해요. 게임에서 벽 충돌로 반영돼요.', prop: '물건: 빈 곳을 눌러 놓고, 놓인 물건만 선택·이동할 수 있어요.' }[tab];
+    h += `<p class="note">${tip} 이름을 고치거나 새 PNG로 바꾸려면 아래 ✎를 눌러요.</p>`;
+    h += paletteHTML(tab, 'pick');
+    const a = asset(brush[tab]);
+    if (a) h += `<div class="btns"><button data-act="editAsset" data-id="${a.id}">✎ "${esc(a.label)}" 이미지 바꾸기·이름</button></div>`;
+  }
   h += `<div class="h">이 층 (${esc(F().name)})</div><div class="row"><span>층 이름</span><input type="text" data-floor="name" value="${esc(F().name)}"></div><div class="row"><span>칸 수</span><div class="pair"><input type="number" data-floor="cols" value="${F().cols}" min="4" max="200"><input type="number" data-floor="rows" value="${F().rows}" min="4" max="200"></div></div>`;
   const propCount = F().items.filter(i => asset(i.asset)?.kind === 'prop').length;
   const personCount = F().items.filter(i => asset(i.asset)?.kind === 'person').length;
@@ -527,6 +640,20 @@ function renderSide() {
 function renderItem() {
   const it = F().items.find(i => i.uid === sel.uid), a = asset(it.asset), kind = a ? a.kind : 'prop';
   $('sideTitle').innerHTML = `<span class="badge">${KIND_KO[kind]}</span> ${esc(it.name)}`;
+  if (kind === 'person') {
+    const floorOpts = [`<option value="-1">미배치</option>`]
+      .concat(P.floors.map((fl, fi) => `<option value="${fi}" ${fi === cur ? 'selected' : ''}>${esc(fl.name)}</option>`))
+      .join('');
+    let h = `<div class="preview"><img alt="" src="${a ? a.data : ''}"><div><b>${esc(it.name)}</b><div class="note">ID: ${esc(it.id)} · 지정된 게임 인물 (배치 전용)</div></div></div>`;
+    h += `<div class="h">배치 설정</div>`;
+    h += `<div class="row"><span>배치 층</span><select data-personfloor="${esc(it.id)}">${floorOpts}</select></div>`;
+    h += `<div class="row"><span>발 위치</span><div class="pair"><input type="number" data-it="x" value="${it.x}"><input type="number" data-it="y" value="${it.y}"></div></div>`;
+    h += `<div class="row"><span>방향</span><label><input type="checkbox" data-it="flip" ${it.flip ? 'checked' : ''}> 좌우 반전</label></div>`;
+    h += `<div class="btns"><button data-act="delItem" class="danger">배치에서 빼기</button><button data-act="deselect">인물 목록</button></div>`;
+    h += `<p class="note">맵에서 끌어서 위치를 바꾸거나 위 '배치 층'에서 원하는 층으로 바로 옮길 수 있어요. 게임에도 그 층과 위치로 그대로 반영돼요.</p>`;
+    sBody.innerHTML = h;
+    return;
+  }
   let h = `<div class="preview"><img alt="" src="${a ? a.data : ''}"><div><b>${esc(a ? a.label : '(이미지 없음)')}</b><div class="note">${a ? `${a.w}×${a.h}px · ${esc(a.file)}.png${a.temp ? ' · 임시 그림' : ''}` : ''}</div></div></div>`;
   h += `<div class="h">이미지 바꾸기 — 이 ${KIND_KO[kind]}만</div>` + paletteHTML(kind, 'swap');
   h += `<div class="h">정보</div>`;
@@ -561,6 +688,18 @@ function renderAsset() {
 }
 let uploadTarget = null;   // {kind} new asset | {replace:id}
 sBody.addEventListener('click', e => {
+  if (e.target.closest('select[data-personfloor]')) return;
+  const pp = e.target.closest('[data-personpick]');
+  if (pp) {
+    const pid = pp.dataset.personpick;
+    activePersonId = pid;
+    const pl = findPersonPlacement(pid);
+    if (pl && pl.floorIdx === cur) {
+      sel = { type: 'item', uid: pl.item.uid };
+    }
+    renderSide(); dirty = true;
+    return;
+  }
   const t = e.target.closest('[data-tab],[data-pick],[data-swap],[data-cellswap],[data-up],[data-act]'); if (!t) return;
   if (t.dataset.tab) { setLayer(KIND_LAYER[t.dataset.tab] || 'ground'); renderSide(); return; }
   if (t.dataset.pick) { brush[tab] = t.dataset.pick; if (isTileLayer(layer) && mode === 'select') setMode('paint'); if (!isTileLayer(layer) && mode !== 'select') setMode('select'); renderSide(); save(); return; }
@@ -585,6 +724,10 @@ sBody.addEventListener('click', e => {
 });
 sBody.addEventListener('change', e => {
   const t = e.target;
+  if (t.dataset.personfloor) {
+    movePersonToFloor(t.dataset.personfloor, +t.value);
+    return;
+  }
   if (t.dataset.it) {
     const it = F().items.find(i => i.uid === sel.uid); pushUndo();
     const k = t.dataset.it;
@@ -810,14 +953,63 @@ async function ghCommit(c, files, message, onStep) {
     }
   }
 }
+function decodeGhBlobText(blob) {
+  const bin = atob(blob.content.replace(/\n/g, ''));
+  const u = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  return new TextDecoder().decode(u);
+}
+function extractFieldPeopleFromTres(text) {
+  const extMatch = text.match(/\[ext_resource[^>]*path="res:\/\/src\/field\/field_person\.gd"[^>]*id="([^"]+)"/);
+  if (!extMatch) return [];
+  const personExtId = extMatch[1];
+  const out = [];
+  const blocks = text.split(/\n(?=\[sub_resource )/);
+  for (const b of blocks) {
+    if (!b.includes(`script = ExtResource("${personExtId}")`)) continue;
+    const idM = b.match(/^id\s*=\s*&"([^"]+)"/m);
+    const nameM = b.match(/^display_name\s*=\s*"((?:[^"\\]|\\.)*)"/m);
+    if (idM) {
+      const name = nameM ? nameM[1].replace(/\\"/g, '"').replace(/\\\\/g, '\\') : idM[1];
+      out.push({ id: idM[1], name });
+    }
+  }
+  return out;
+}
 async function ghLoadProject(c) {
   const ref = await ghApi(c, `/git/ref/heads/${encodeURIComponent(c.branch)}?t=${Date.now()}`);
   const t = await ghApi(c, `/git/trees/${(await ghApi(c, `/git/commits/${ref.object.sha}`)).tree.sha}?recursive=1`);
   const item = (t.tree || []).find(x => x.path === projPath());
   if (!item) throw new Error(`${c.branch} 브랜치에 ${projPath()}이 없어요. 먼저 커밋할 때 "프로젝트 파일도 함께"를 켜 주세요.`);
   const blob = await ghApi(c, `/git/blobs/${item.sha}`);
-  const bin = atob(blob.content.replace(/\n/g, '')); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
-  return JSON.parse(new TextDecoder().decode(u));
+  const proj = JSON.parse(decodeGhBlobText(blob));
+  try {
+    const fieldFiles = (t.tree || []).filter(x => x.type === 'blob' && x.path.startsWith('assets/data/field/') && x.path.endsWith('.tres'));
+    const blobs = await Promise.all(fieldFiles.map(f => ghApi(c, `/git/blobs/${f.sha}`).catch(() => null)));
+    const found = [];
+    for (const fb of blobs) {
+      if (!fb) continue;
+      for (const p of extractFieldPeopleFromTres(decodeGhBlobText(fb))) {
+        if (!found.some(x => x.id === p.id)) found.push(p);
+      }
+    }
+    if (found.length) {
+      const personAssets = (proj.P?.assets || []).filter(a => a.kind === 'person');
+      const existingAssets = new Map();
+      for (const fl of proj.P?.floors || []) {
+        for (const it of fl.items || []) {
+          if (it.id && personAssets.some(a => a.id === it.asset)) existingAssets.set(it.id, it.asset);
+        }
+      }
+      rosterPeople = found.map((p, idx) => ({
+        id: p.id,
+        name: p.name,
+        asset: existingAssets.get(p.id) || personAssets[idx % Math.max(1, personAssets.length)]?.id || null,
+      }));
+      activePersonId = rosterPeople[0]?.id || null;
+    }
+  } catch (_) { /* keep project-derived roster */ }
+  return proj;
 }
 function ghFormHTML(forCommit) {
   const c = ghCfg();
