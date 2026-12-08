@@ -3181,6 +3181,120 @@
   }
 
   // -------------------------------------------------------------------------
+  // Tab: Auto-discovered Extra / New Texts
+  // -------------------------------------------------------------------------
+  function renderExtraTextsTab() {
+    const frag = document.createDocumentFragment();
+    const extraFiles = state.data.extra_texts || [];
+    const totalFields = extraFiles.reduce(
+      (acc, f) => acc + (f.sections || []).reduce((sAcc, s) => sAcc + (s.fields || []).length, 0),
+      0
+    );
+
+    frag.appendChild(
+      el("div", { class: "section-header" }, [
+        el("h2", { text: "기타·신규 텍스트 (자동 감지)" }),
+        el("p", {
+          text:
+            "전용 탭에 아직 배치되지 않았거나 게임 개발 중 새로 추가된 데이터 파일·대사·선택지 텍스트가 자동으로 나타납니다. 여기서 수정해도 게임 원본 파일(.tres)에 그대로 저장됩니다.",
+        }),
+      ])
+    );
+
+    if (totalFields === 0) {
+      frag.appendChild(
+        el("div", {
+          class: "empty-state",
+          text: "현재 모든 게임 텍스트가 앞의 전용 탭들에 깔끔하게 정리되어 있습니다. 앞으로 새 텍스트나 기능이 추가되면 이곳에 자동으로 표시됩니다.",
+        })
+      );
+      return frag;
+    }
+
+    let renderedCount = 0;
+    for (const fileEntry of extraFiles) {
+      const shortFile = fileEntry.file.replace(/^assets\/data\//, "");
+      const matchingSections = [];
+      for (const sec of fileEntry.sections || []) {
+        const matchingFields = (sec.fields || []).filter((f) =>
+          matchesSearch(
+            shortFile,
+            sec.section,
+            f.prop,
+            Array.isArray(f.value) ? f.value.join(" ") : f.value
+          )
+        );
+        if (matchingFields.length > 0) {
+          matchingSections.push({ section: sec.section, fields: matchingFields });
+        }
+      }
+      if (matchingSections.length === 0) continue;
+
+      const fileFieldCount = matchingSections.reduce((acc, s) => acc + s.fields.length, 0);
+      renderedCount += fileFieldCount;
+
+      const body = el("div", { class: "card-body" });
+      for (const sec of matchingSections) {
+        const secLabel = sec.section === "__resource__" ? "파일 기본 정보 ([resource])" : `항목: ${sec.section}`;
+        const secBox = el("div", { class: "sub-block" }, [
+          el("div", { class: "sub-block-header" }, [
+            el("strong", { text: secLabel }),
+            el("span", { class: "badge", text: `${sec.fields.length}개 항목` }),
+          ]),
+        ]);
+
+        for (const f of sec.fields) {
+          if (f.kind === "string_array") {
+            secBox.appendChild(
+              createArrayField({
+                file: fileEntry.file,
+                section: sec.section,
+                prop: f.prop,
+                label: f.prop,
+                original: f.value,
+                arrayKind: f.array_kind || "PackedStringArray",
+                limit: LIMITS.dialogue,
+              })
+            );
+          } else {
+            const isShort = (f.value || "").length <= 28 && !(f.value || "").includes("\n");
+            secBox.appendChild(
+              createTextField({
+                file: fileEntry.file,
+                section: sec.section,
+                prop: f.prop,
+                label: f.prop,
+                original: f.value,
+                multiline: !isShort,
+                limit: isShort ? LIMITS.short : LIMITS.dialogue,
+              })
+            );
+          }
+        }
+        body.appendChild(secBox);
+      }
+
+      frag.appendChild(
+        el("div", { class: "card" }, [
+          el("div", { class: "card-header" }, [
+            el("div", { class: "card-title-row" }, [
+              el("span", { class: "badge badge-accent", text: "자동 감지" }),
+              el("span", { class: "card-title", text: shortFile }),
+            ]),
+            el("span", { class: "card-subtitle", text: `${fileFieldCount}개 필드` }),
+          ]),
+          body,
+        ])
+      );
+    }
+
+    if (renderedCount === 0) {
+      frag.appendChild(el("div", { class: "empty-state", text: "검색 조건에 맞는 기타·신규 텍스트가 없습니다." }));
+    }
+    return frag;
+  }
+
+  // -------------------------------------------------------------------------
   // Navigation & Counts
   // -------------------------------------------------------------------------
   function updateSidebarCounts() {
@@ -3197,6 +3311,14 @@
     $("#count-court").textContent = String(state.data.court.stages.length + state.data.court.endings.length);
     const prCount = state.photoRegionsDraft.reduce((acc, p) => acc + p.regions.length, 0);
     $("#count-photo_regions").textContent = String(prCount);
+    const extraEl = $("#count-extra_texts");
+    if (extraEl) {
+      const extraCount = (state.data.extra_texts || []).reduce(
+        (acc, f) => acc + (f.sections || []).reduce((sAcc, s) => sAcc + (s.fields || []).length, 0),
+        0
+      );
+      extraEl.textContent = String(extraCount);
+    }
   }
 
   function switchTab(tab) {
@@ -3238,7 +3360,8 @@
         state.data.clues.length === 0 &&
         state.data.opening.steps.length === 0 &&
         state.data.field.floors.length === 0 &&
-        state.data.interviews.sessions.length === 0
+        state.data.interviews.sessions.length === 0 &&
+        (!state.data.extra_texts || state.data.extra_texts.length === 0)
       ) {
         ws.appendChild(
           el("div", { class: "empty-state" }, [
@@ -3268,6 +3391,9 @@
           break;
         case "photo_regions":
           content = renderPhotoRegionsTab();
+          break;
+        case "extra_texts":
+          content = renderExtraTextsTab();
           break;
         default:
           content = document.createDocumentFragment();

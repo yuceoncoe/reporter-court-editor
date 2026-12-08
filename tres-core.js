@@ -812,6 +812,135 @@ window.TresCore = (() => {
       }
     }
 
+    // Auto-discover any text/string-array fields across all assets/data/*.tres not already covered by dedicated tabs
+    const covered = new Set();
+    const mark = (file, section, prop) => covered.add(`${file}|${section}|${prop}`);
+    for (const c of clues) {
+      for (const p of ["display_name", "description", "photo_caption", "person_note", "transcript_line", "memo_text"]) {
+        mark(c.file, "__resource__", p);
+      }
+    }
+    mark(opening.file, "__resource__", "reporter_speaker");
+    for (const s of opening.steps) {
+      for (const p of ["speaker", "text", "note"]) mark(opening.file, s.sub_id, p);
+    }
+    for (const fl of floors) {
+      for (const p of fl.people) {
+        for (const k of ["display_name", "greeting_lines", "leave_lines", "resume_line", "farewell_lines", "repeat_line"]) {
+          mark(fl.file, p.sub_id, k);
+        }
+        for (const q of p.questions) {
+          for (const k of ["label", "lines", "variant_lines", "post_clue_lines"]) mark(fl.file, q.sub_id, k);
+        }
+      }
+      for (const o of fl.objects) {
+        for (const k of ["display_name", "lines", "repeat_line"]) mark(fl.file, o.sub_id, k);
+        for (const st of o.phase_states) {
+          for (const k of ["line", "result_lines"]) mark(fl.file, st.sub_id, k);
+        }
+      }
+    }
+    for (const ph of timeline.phases) {
+      for (const k of ["time_label", "transition_lines", "card_line"]) mark(timeline.file, ph.sub_id, k);
+    }
+    for (const cs of timeline.cutscenes) {
+      for (const k of ["speaker", "lines", "photo_card_caption"]) mark(timeline.file, cs.sub_id, k);
+    }
+    for (const sess of sessions) {
+      for (const k of ["detective_name", "wrong_reaction_line", "already_resolved_line", "closing_line"]) {
+        mark(sess.file, "__resource__", k);
+      }
+      for (const st of sess.statements) {
+        for (const k of ["line", "blocks_advance_line"]) mark(sess.file, st.sub_id, k);
+        for (const ch of st.challenges) {
+          for (const k of ["reaction_line", "level_lines", "reveal_info"]) mark(sess.file, ch.sub_id, k);
+          if (ch.follow_up) {
+            const fu = ch.follow_up;
+            for (const k of ["prompt_line", "witness_option_text", "present_option_text", "witness_prompt", "same_clue_line"]) {
+              mark(sess.file, fu.sub_id, k);
+            }
+            for (const w of fu.witnesses || []) {
+              for (const k of ["text", "detective_line", "reporter_lines"]) mark(sess.file, w.sub_id, k);
+            }
+          }
+        }
+      }
+      for (const ch of sess.choices) {
+        for (const k of ["question", "answer_line"]) mark(sess.file, ch.sub_id, k);
+      }
+    }
+    mark(attitude.file, "__resource__", "accusation_line");
+    for (const st of court.stages) {
+      for (const k of ["witness_name", "testimony_text", "prosecutor_line_broken", "missing_lines", "prosecutor_line_standing", "correct_line", "wrong_line"]) {
+        mark(court.file, st.sub_id, k);
+      }
+    }
+    for (const ed of court.endings) {
+      for (const k of ["title", "text"]) mark(court.file, ed.sub_id, k);
+    }
+    if (court.investigation) {
+      for (const k of ["announce_line_culprit", "announce_line_wrong", "wrong_game_over_message"]) {
+        mark(court.file, court.investigation.sub_id, k);
+      }
+    }
+    for (const k of ["reask_line", "original_photo_hint_line", "exit_confirm_line", "exit_evidence_line"]) {
+      mark(photo_regions.file, "__resource__", k);
+    }
+    for (const ph of photo_regions.photos) {
+      for (const reg of ph.regions) {
+        for (const k of ["crop_name", "memo_text"]) mark(photo_regions.file, reg.sub_id, k);
+      }
+    }
+
+    const IGNORED_KEYS = new Set([
+      "id", "script", "path", "uid", "resource_name", "floor_id", "region_id", "clue_id",
+      "evidence_id", "required_clue", "source_clue_id", "target_floor_id", "person_id",
+      "reveal_statement_id", "available_after_statement_id", "variant_until_clue",
+      "return_clue", "appear_clue", "culprit_clue_id", "wrong_suspect_clue_id",
+    ]);
+
+    const extra_texts = [];
+    const allTresPaths = Array.from(fileMap.keys())
+      .filter((p) => p.startsWith("assets/data/") && p.endsWith(".tres"))
+      .sort();
+
+    for (const rel of allTresPaths) {
+      const doc = getDoc(rel);
+      if (!doc) continue;
+      const sectionsOut = [];
+      for (const sec of doc.sections) {
+        const secId = sec.kind === "resource" ? "__resource__" : sec.id;
+        const fields = [];
+        for (const line of sec.lines) {
+          const m = RE_PROP.exec(line);
+          if (!m) continue;
+          const prop = m[1];
+          const rawVal = m[2].trim();
+          if (IGNORED_KEYS.has(prop) || prop.endsWith("_id") || prop.endsWith("_ids") || prop.endsWith("_path")) continue;
+          if (covered.has(`${rel}|${secId}|${prop}`)) continue;
+
+          if (rawVal.startsWith('"') && rawVal.endsWith('"')) {
+            const val = parseGdString(rawVal);
+            if (!val.trim()) continue;
+            fields.push({ prop, kind: "string", value: val });
+          } else if (
+            (rawVal.startsWith("PackedStringArray(") && rawVal.endsWith(")")) ||
+            (rawVal.startsWith("Array[String]([") && rawVal.endsWith("])"))
+          ) {
+            const [items, array_kind] = parseGdStringArray(rawVal);
+            if (items.length === 0) continue;
+            fields.push({ prop, kind: "string_array", array_kind, value: items });
+          }
+        }
+        if (fields.length > 0) {
+          sectionsOut.push({ section: secId, fields });
+        }
+      }
+      if (sectionsOut.length > 0) {
+        extra_texts.push({ file: rel, sections: sectionsOut });
+      }
+    }
+
     return {
       clues,
       opening,
@@ -819,6 +948,7 @@ window.TresCore = (() => {
       interviews: { sessions, attitude_tuning: attitude },
       court,
       photo_regions,
+      extra_texts,
       meta: {
         clue_kind_labels: CLUE_KIND_LABELS,
         photo_subject_names: PHOTO_SUBJECT_NAMES,
@@ -1429,6 +1559,21 @@ window.TresCore = (() => {
       for (const reg of ph.regions) {
         add("사진메모", pr.file, reg.sub_id, "crop_name", "", `사진영역(${ph.clue_id}/${reg.region_id}) 크롭이름`, reg.crop_name);
         add("사진메모", pr.file, reg.sub_id, "memo_text", "", `사진영역(${ph.clue_id}/${reg.region_id}) 메모문구`, reg.memo_text);
+      }
+    }
+    for (const fileEntry of data.extra_texts || []) {
+      const shortFile = fileEntry.file.replace(/^assets\/data\//, "");
+      for (const sec of fileEntry.sections || []) {
+        for (const f of sec.fields || []) {
+          const baseLabel = `기타(${shortFile}/${sec.section}) ${f.prop}`;
+          if (f.kind === "string_array") {
+            (f.value || []).forEach((line, idx) => {
+              add("기타신규", fileEntry.file, sec.section, f.prop, String(idx), `${baseLabel}[${idx + 1}]`, line, "string_array", f.array_kind || "PackedStringArray");
+            });
+          } else {
+            add("기타신규", fileEntry.file, sec.section, f.prop, "", baseLabel, f.value || "");
+          }
+        }
       }
     }
     return rows;
