@@ -1835,6 +1835,28 @@
         ]);
       }
 
+      const invData = state.data.court && state.data.court.investigation;
+      const isMainInterview = !sess.filename.includes("recess");
+      let secretCheckboxWrap = null;
+      if (invData && isMainInterview) {
+        const origSecrets = Array.isArray(invData.secret_statement_ids) ? invData.secret_statement_ids : [];
+        const curSecrets = getFieldValue(state.data.court.file, invData.sub_id, "secret_statement_ids", origSecrets);
+        const isSecret = curSecrets.includes(st.id);
+        const secCb = el("input", { type: "checkbox", checked: isSecret });
+        secCb.addEventListener("change", () => {
+          const latest = [...getFieldValue(state.data.court.file, invData.sub_id, "secret_statement_ids", origSecrets)];
+          const next = secCb.checked
+            ? (latest.includes(st.id) ? latest : [...latest, st.id])
+            : latest.filter((x) => x !== st.id);
+          setFieldValue(state.data.court.file, invData.sub_id, "secret_statement_ids", next, origSecrets, "string_name_array");
+          renderWorkspace();
+        });
+        secretCheckboxWrap = el("label", { class: "checkbox-row", style: "font-size:12px; color:var(--ink-soft);" }, [
+          secCb,
+          el("span", { text: "⭐ 비밀 엔딩 조건 진술 (secret_statement_ids)" }),
+        ]);
+      }
+
       const body = el("div", { class: "card-body" }, [
         el("div", { style: "display:flex; flex-wrap:wrap; gap:14px; align-items:center;" }, [
           el("label", { class: "checkbox-row", style: "font-size:12px; color:var(--ink-soft);" }, [
@@ -1845,6 +1867,7 @@
             blocksCheckbox,
             el("span", { text: "🔒 해결 전 다음 진행 불가 (blocks_advance_until_resolved)" }),
           ]),
+          secretCheckboxWrap,
         ]),
         unlockSourceRow,
         createTextField({
@@ -2966,12 +2989,19 @@
         const curRound = Number(getFieldValue(court.file, st.sub_id, "round_number", st.round_number));
         const curWitness = getFieldValue(court.file, st.sub_id, "witness_name", st.witness_name);
         const curClues = getFieldValue(court.file, st.sub_id, "correct_clue_ids", st.correct_clue_ids);
+        const curKeyWitness = Boolean(getFieldValue(court.file, st.sub_id, "is_key_witness", Boolean(st.is_key_witness)));
+        const kwCb = el("input", { type: "checkbox", checked: curKeyWitness });
+        kwCb.addEventListener("change", () => {
+          setFieldValue(court.file, st.sub_id, "is_key_witness", kwCb.checked, Boolean(st.is_key_witness), "bool");
+          renderWorkspace();
+        });
 
         frag.appendChild(
           el("div", { class: "card" }, [
             el("div", { class: "card-header" }, [
               el("div", { class: "card-title-group" }, [
                 el("span", { class: "tag tag-ev", text: `${curRound}라운드` }),
+                curKeyWitness ? el("span", { class: "tag tag-warn", text: "⭐ 핵심 증인" }) : null,
                 el("h3", { class: "card-title", text: `증인: ${curWitness || "(이름 없음)"}` }),
                 el("span", { class: "tag tag-id", text: curClues.join(", ") || "증거 미지정" }),
               ]),
@@ -2988,6 +3018,10 @@
               }),
             ]),
             el("div", { class: "card-body" }, [
+              el("label", { class: "checkbox-row", style: "font-size:12px; color:var(--ink-soft);" }, [
+                kwCb,
+                el("span", { text: "⭐ 핵심 증인으로 지정 (엔딩 분기 '핵심 증인 붕괴 필수' 조건과 연동)" }),
+              ]),
               createSelectField({
                 file: court.file,
                 section: st.sub_id,
@@ -3064,6 +3098,33 @@
         );
       }
     } else if (state.courtSubTab === "endings") {
+      const inv = court.investigation;
+      const mainSess = (state.data.interviews && state.data.interviews.sessions || []).find((s) => !s.filename.includes("recess")) || null;
+      const mainStmtMap = new Map((mainSess ? mainSess.statements : []).map((s) => [s.id, s]));
+      const keyWitnessNames = court.stages
+        .filter((s) => Boolean(getFieldValue(court.file, s.sub_id, "is_key_witness", Boolean(s.is_key_witness))))
+        .map((s) => getFieldValue(court.file, s.sub_id, "witness_name", s.witness_name) || s.sub_id);
+      const curSecrets = inv
+        ? getFieldValue(court.file, inv.sub_id, "secret_statement_ids", inv.secret_statement_ids || [])
+        : [];
+      const secretSummary = curSecrets.length
+        ? curSecrets.map((id) => {
+            const st = mainStmtMap.get(id);
+            const txt = st ? (getFieldValue(mainSess.file, st.sub_id, "line", st.line) || "").slice(0, 18) : "";
+            return txt ? `${id}("${txt}...")` : id;
+          }).join(", ")
+        : "없음";
+
+      frag.appendChild(
+        el("div", { class: "card", style: "background:#faf6ee;" }, [
+          el("div", { class: "card-body", style: "font-size:13px; color:var(--ink-soft);" }, [
+            el("div", { text: "📌 엔딩 판정 규칙: 위에서부터 조건을 모두 만족하는 첫 번째 엔딩이 선택됩니다. ▲/▼ 버튼으로 우선순위를 바꿀 수 있습니다." }),
+            el("div", { text: `⭐ 현재 핵심 증인: ${keyWitnessNames.length ? keyWitnessNames.join(", ") : "미지정 (법정 공방 탭에서 체크)"}` }),
+            el("div", { text: `🔑 비밀 엔딩 조건 대사 블럭: ${secretSummary} (면담 탭 또는 수사본부 발표 탭에서 편집)` }),
+          ]),
+        ])
+      );
+
       frag.appendChild(
         el("div", { style: "display:flex; gap:8px; margin-bottom:14px;" }, [
           el("button", {
@@ -3072,7 +3133,17 @@
             onClick: () => {
               const subId = nextUniqueSubId("Ending", court.endings.map((e) => e.sub_id));
               const edId = `ending_${court.endings.length + 1}`;
-              const newEd = { sub_id: subId, id: edId, title: "새 엔딩", text: "" };
+              const newEd = {
+                sub_id: subId,
+                id: edId,
+                title: "새 엔딩",
+                text: "",
+                min_solved: 0,
+                requires_key_broken: false,
+                requires_secret: false,
+                allows_interview_return: false,
+                is_unlisted: false,
+              };
               court.endings.push(newEd);
               pushStructuralOp({
                 op: "add_court_ending",
@@ -3089,28 +3160,123 @@
         ])
       );
 
+      const normalEndings = court.endings.filter((e) => !e.is_unlisted);
       for (const ed of court.endings) {
         if (!matchesSearch(ed.id, ed.title, ed.text)) continue;
+        const normIdx = normalEndings.indexOf(ed);
+        const curMinSolved = Number(getFieldValue(court.file, ed.sub_id, "min_solved", ed.min_solved || 0));
+        const curReqKey = Boolean(getFieldValue(court.file, ed.sub_id, "requires_key_broken", Boolean(ed.requires_key_broken)));
+        const curReqSec = Boolean(getFieldValue(court.file, ed.sub_id, "requires_secret", Boolean(ed.requires_secret)));
+        const curAllowRet = Boolean(getFieldValue(court.file, ed.sub_id, "allows_interview_return", Boolean(ed.allows_interview_return)));
+
+        const minInput = el("input", {
+          class: "field-input",
+          type: "number",
+          min: 0,
+          max: 20,
+          value: String(curMinSolved),
+          style: "max-width:110px;",
+        });
+        minInput.addEventListener("change", () => {
+          const val = Math.max(0, parseInt(minInput.value, 10) || 0);
+          setFieldValue(court.file, ed.sub_id, "min_solved", val, ed.min_solved || 0, "int");
+          renderWorkspace();
+        });
+
+        const makeBoolCb = (prop, origVal, curVal, text) => {
+          const cb = el("input", { type: "checkbox", checked: curVal });
+          cb.addEventListener("change", () => {
+            setFieldValue(court.file, ed.sub_id, prop, cb.checked, Boolean(origVal), "bool");
+            renderWorkspace();
+          });
+          return el("label", { class: "checkbox-row", style: "font-size:12px; color:var(--ink-soft);" }, [
+            cb,
+            el("span", { text }),
+          ]);
+        };
+
+        const condSummary = ed.is_unlisted
+          ? "진범 지목 실패 시 표시 (unlisted_ending)"
+          : [
+              `증인 ${curMinSolved}명 이상 붕괴`,
+              curReqKey ? "핵심 증인 붕괴 필수" : null,
+              curReqSec ? "비밀 진술 확보 필수" : null,
+            ].filter(Boolean).join(" · ");
+
         frag.appendChild(
           el("div", { class: "card" }, [
             el("div", { class: "card-header" }, [
               el("div", { class: "card-title-group" }, [
-                el("span", { class: "tag tag-warn", text: ed.id }),
+                ed.is_unlisted
+                  ? el("span", { class: "tag tag-person", text: "진범 미지목 엔딩" })
+                  : el("span", { class: "tag tag-warn", text: `#${normIdx + 1} ${ed.id}` }),
                 el("h3", { class: "card-title", text: ed.title }),
+                el("span", { class: "tag tag-id", text: condSummary }),
               ]),
-              el("button", {
-                class: "btn btn-danger-ghost btn-sm",
-                text: "엔딩 삭제",
-                onClick: () => {
-                  if (!confirm(`엔딩 "${ed.title}" (${ed.sub_id})를 삭제할까요?`)) return;
-                  const idx = court.endings.indexOf(ed);
-                  if (idx >= 0) court.endings.splice(idx, 1);
-                  pushStructuralOp({ op: "remove_court_ending", file: court.file, sub_id: ed.sub_id });
-                  renderWorkspace();
-                },
-              }),
+              el("div", { style: "display:flex; gap:4px; align-items:center;" }, [
+                !ed.is_unlisted && normIdx > 0
+                  ? el("button", {
+                      class: "btn btn-ghost btn-sm",
+                      text: "▲",
+                      title: "우선순위 위로",
+                      onClick: () => {
+                        const i = court.endings.indexOf(ed);
+                        const prev = normalEndings[normIdx - 1];
+                        const pi = court.endings.indexOf(prev);
+                        court.endings[i] = prev;
+                        court.endings[pi] = ed;
+                        pushStructuralOp({ op: "move_court_ending", file: court.file, sub_id: ed.sub_id, direction: -1 });
+                        renderWorkspace();
+                      },
+                    })
+                  : null,
+                !ed.is_unlisted && normIdx >= 0 && normIdx < normalEndings.length - 1
+                  ? el("button", {
+                      class: "btn btn-ghost btn-sm",
+                      text: "▼",
+                      title: "우선순위 아래로",
+                      onClick: () => {
+                        const i = court.endings.indexOf(ed);
+                        const next = normalEndings[normIdx + 1];
+                        const ni = court.endings.indexOf(next);
+                        court.endings[i] = next;
+                        court.endings[ni] = ed;
+                        pushStructuralOp({ op: "move_court_ending", file: court.file, sub_id: ed.sub_id, direction: 1 });
+                        renderWorkspace();
+                      },
+                    })
+                  : null,
+                !ed.is_unlisted
+                  ? el("button", {
+                      class: "btn btn-danger-ghost btn-sm",
+                      text: "엔딩 삭제",
+                      onClick: () => {
+                        if (!confirm(`엔딩 "${ed.title}" (${ed.sub_id})를 삭제할까요?`)) return;
+                        const idx = court.endings.indexOf(ed);
+                        if (idx >= 0) court.endings.splice(idx, 1);
+                        pushStructuralOp({ op: "remove_court_ending", file: court.file, sub_id: ed.sub_id });
+                        renderWorkspace();
+                      },
+                    })
+                  : null,
+              ]),
             ]),
             el("div", { class: "card-body" }, [
+              !ed.is_unlisted
+                ? el("div", { class: "sub-block", style: "background:#f6f1e7;" }, [
+                    el("div", { class: "field-row" }, [
+                      el("span", { class: "field-label", text: "최소 붕괴 증인 수 (min_solved)" }),
+                      minInput,
+                    ]),
+                    el("div", { style: "display:flex; flex-wrap:wrap; gap:14px; margin-top:6px;" }, [
+                      makeBoolCb("requires_key_broken", ed.requires_key_broken, curReqKey, "⭐ 핵심 증인 붕괴 필수 (requires_key_broken)"),
+                      makeBoolCb("requires_secret", ed.requires_secret, curReqSec, "🔑 비밀 진술 확보 필수 (requires_secret)"),
+                      makeBoolCb("allows_interview_return", ed.allows_interview_return, curAllowRet, "↺ 면담으로 돌아가기 버튼 표시 (allows_interview_return)"),
+                    ]),
+                  ])
+                : el("div", { class: "sub-block", style: "background:#f6f1e7;" }, [
+                    makeBoolCb("allows_interview_return", ed.allows_interview_return, curAllowRet, "↺ 면담으로 돌아가기 버튼 표시 (allows_interview_return)"),
+                  ]),
               createTextField({
                 file: court.file,
                 section: ed.sub_id,
@@ -3135,12 +3301,110 @@
       }
     } else if (court.investigation) {
       const inv = court.investigation;
+      const mainSess = (state.data.interviews && state.data.interviews.sessions || []).find((s) => !s.filename.includes("recess")) || null;
+      const mainStmts = mainSess ? mainSess.statements : [];
+      const curMinCulprit = Number(getFieldValue(court.file, inv.sub_id, "min_culprit_evidence", inv.min_culprit_evidence || 1));
+      const minCulpritInput = el("input", {
+        class: "field-input",
+        type: "number",
+        min: 1,
+        max: 20,
+        value: String(curMinCulprit),
+        style: "max-width:110px;",
+      });
+      minCulpritInput.addEventListener("change", () => {
+        const val = Math.max(1, parseInt(minCulpritInput.value, 10) || 1);
+        setFieldValue(court.file, inv.sub_id, "min_culprit_evidence", val, inv.min_culprit_evidence || 1, "int");
+        renderWorkspace();
+      });
+
+      // Secret statement multi-picker (synced bidirectionally with interview tab)
+      const origSecrets = Array.isArray(inv.secret_statement_ids) ? inv.secret_statement_ids : [];
+      const secretBox = el("div", { class: "sub-block", style: "background:#fdf6e9; border-left:4px solid var(--accent);" });
+      const renderSecretPicker = () => {
+        secretBox.innerHTML = "";
+        const curSec = [...getFieldValue(court.file, inv.sub_id, "secret_statement_ids", origSecrets)];
+        secretBox.appendChild(
+          el("div", { class: "field-label-bar" }, [
+            el("span", { class: "field-label", text: `🔑 비밀 엔딩 조건 면담 대사 블럭 (${curSec.length}개 · 면담 탭과 양방향 연동)` }),
+            el("button", {
+              class: "btn btn-ghost btn-sm",
+              text: "+ 대사 블럭 추가",
+              type: "button",
+              onClick: () => {
+                const candidate = mainStmts.find((s) => !curSec.includes(s.id));
+                const next = [...curSec, candidate ? candidate.id : ""];
+                setFieldValue(court.file, inv.sub_id, "secret_statement_ids", next, origSecrets, "string_name_array");
+                renderSecretPicker();
+              },
+            }),
+          ])
+        );
+        if (curSec.length === 0) {
+          secretBox.appendChild(el("div", { style: "font-size:12px; color:var(--ink-muted);", text: "지정된 비밀 진술 대사 블럭이 없습니다." }));
+          return;
+        }
+        const listEl = el("div", { class: "line-list" });
+        curSec.forEach((sid, idx) => {
+          const opts = mainStmts.map((s) => {
+            const lineTxt = (getFieldValue(mainSess.file, s.sub_id, "line", s.line) || "").slice(0, 32);
+            return { value: s.id, label: `진술 ${s.id}${s.is_hidden ? " [숨김]" : ""}: ${lineTxt}` };
+          });
+          if (sid && !opts.some((o) => o.value === sid)) opts.unshift({ value: sid, label: `[직접지정] ${sid}` });
+          opts.unshift({ value: "", label: "(면담 진술 선택)" });
+          const sel = el(
+            "select",
+            { class: "field-input" },
+            opts.map((o) => el("option", { value: o.value, text: o.label, selected: o.value === sid }))
+          );
+          sel.addEventListener("change", () => {
+            const next = [...getFieldValue(court.file, inv.sub_id, "secret_statement_ids", origSecrets)];
+            next[idx] = sel.value;
+            setFieldValue(court.file, inv.sub_id, "secret_statement_ids", next, origSecrets, "string_name_array");
+            renderSecretPicker();
+          });
+          const delBtn = el("button", {
+            class: "line-del-btn",
+            text: "×",
+            type: "button",
+            title: "제거",
+            onClick: () => {
+              const next = [...getFieldValue(court.file, inv.sub_id, "secret_statement_ids", origSecrets)];
+              next.splice(idx, 1);
+              setFieldValue(court.file, inv.sub_id, "secret_statement_ids", next, origSecrets, "string_name_array");
+              renderSecretPicker();
+            },
+          });
+          listEl.appendChild(
+            el("div", { class: "line-item" }, [
+              el("span", { class: "line-idx", text: `#${idx + 1}` }),
+              el("div", { class: "line-item-body" }, [sel]),
+              delBtn,
+            ])
+          );
+        });
+        secretBox.appendChild(listEl);
+      };
+      renderSecretPicker();
+
       frag.appendChild(
         el("div", { class: "card" }, [
           el("div", { class: "card-header" }, [
-            el("h3", { class: "card-title", text: "수사본부 발표 및 게임오버 문구" }),
+            el("h3", { class: "card-title", text: "수사본부 발표 · 진범 지목 및 비밀 엔딩 조건" }),
           ]),
           el("div", { class: "card-body" }, [
+            createEvidenceListField({
+              file: court.file,
+              section: inv.sub_id,
+              prop: "culprit_evidence_clue_ids",
+              label: "진범 지목에 인정되는 증거 목록 (culprit_evidence_clue_ids)",
+              original: inv.culprit_evidence_clue_ids || [],
+            }),
+            el("div", { class: "field-row" }, [
+              el("span", { class: "field-label", text: "진범 지목 최소 필요 증거 수 (min_culprit_evidence)" }),
+              minCulpritInput,
+            ]),
+            secretBox,
             createTextField({
               file: court.file,
               section: inv.sub_id,
@@ -4105,6 +4369,11 @@
     try {
       showToast(state.backend.mode === "github" ? "GitHub에 커밋하는 중..." : "저장하는 중...", "ok");
       const json = await state.backend.saveEdits(buildSavePayload(), commitMsg);
+      state.pendingEdits.clear();
+      state.structuralOps = [];
+      state.newClues = [];
+      state.photoRegionsOriginalJson = JSON.stringify(state.photoRegionsDraft);
+      updateDirtyUI();
       closeModal("modal-diff");
       const extra = json.backup_id ? ` (${json.backup_id})` : "";
       showToast(`저장 완료! ${json.saved_files.length}개 파일 반영${extra}`, "ok");

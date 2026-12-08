@@ -739,6 +739,7 @@ window.TresCore = (() => {
         court.stages.push({
           sub_id: sid,
           round_number: sec.getInt("round_number", 1),
+          is_key_witness: sec.getBool("is_key_witness", false),
           witness_name: sec.getString("witness_name"),
           testimony_text: sec.getString("testimony_text"),
           prosecutor_line_broken: sec.getString("prosecutor_line_broken"),
@@ -751,12 +752,24 @@ window.TresCore = (() => {
         });
       });
 
+      const parseEnding = (eid, sec, is_unlisted) => ({
+        sub_id: eid,
+        id: sec.getStringName("id", eid),
+        title: sec.getString("title"),
+        text: sec.getString("text"),
+        min_solved: sec.getInt("min_solved", 0),
+        requires_key_broken: sec.getBool("requires_key_broken", false),
+        requires_secret: sec.getBool("requires_secret", false),
+        allows_interview_return: sec.getBool("allows_interview_return", false),
+        is_unlisted,
+      });
+
       const seenEndings = new Set();
       parseGdSubRefs(res.getRaw("endings")).forEach((eid) => {
         const sec = cDoc.getSubResource(eid);
         if (!sec) return;
         seenEndings.add(eid);
-        court.endings.push({ sub_id: eid, id: sec.getStringName("id", eid), title: sec.getString("title"), text: sec.getString("text") });
+        court.endings.push(parseEnding(eid, sec, false));
       });
 
       const invRefs = parseGdSubRefs(res.getRaw("investigation"));
@@ -765,6 +778,9 @@ window.TresCore = (() => {
         if (isec) {
           court.investigation = {
             sub_id: invRefs[0],
+            culprit_evidence_clue_ids: scanQuotedStrings(isec.getRaw("culprit_evidence_clue_ids") || ""),
+            min_culprit_evidence: isec.getInt("min_culprit_evidence", 1),
+            secret_statement_ids: scanQuotedStrings(isec.getRaw("secret_statement_ids") || ""),
             announce_line_culprit: isec.getString("announce_line_culprit"),
             announce_line_wrong: isec.getString("announce_line_wrong"),
             wrong_game_over_message: isec.getString("wrong_game_over_message"),
@@ -774,7 +790,7 @@ window.TresCore = (() => {
             const usec = cDoc.getSubResource(ueid);
             if (usec) {
               seenEndings.add(ueid);
-              court.endings.push({ sub_id: ueid, id: usec.getStringName("id", ueid), title: usec.getString("title"), text: usec.getString("text") });
+              court.endings.push(parseEnding(ueid, usec, true));
             }
           });
         }
@@ -1387,6 +1403,18 @@ window.TresCore = (() => {
         doc.removeSubResource(op.sub_id);
         const ids = parseGdSubRefs(res.getRaw("endings")).filter((id) => id !== op.sub_id);
         res.setRaw("endings", formatSubRefArray(edExt, ids));
+        break;
+      }
+      case "move_court_ending": {
+        const edExt = findScriptExtId(doc, "court_ending.gd", "res://src/court/court_ending.gd", "3_ending");
+        const ids = parseGdSubRefs(res.getRaw("endings"));
+        const idx = ids.indexOf(op.sub_id);
+        const nextIdx = idx + Number(op.direction || 0);
+        if (idx >= 0 && nextIdx >= 0 && nextIdx < ids.length) {
+          const [moved] = ids.splice(idx, 1);
+          ids.splice(nextIdx, 0, moved);
+          res.setRaw("endings", formatSubRefArray(edExt, ids));
+        }
         break;
       }
       case "add_witness_option": {
