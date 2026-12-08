@@ -702,8 +702,16 @@ async function ghApi(c, path, opt = {}) {
   if (!owner || !repo) throw new Error('저장소는 "주인/이름" 모양으로 적어 주세요.');
   let res;
   try {
-    res = await fetch(`https://api.github.com/repos/${owner}/${repo}${path}`, { ...opt, headers: { Accept: 'application/vnd.github+json', ...(c.token ? { Authorization: `Bearer ${c.token}` } : {}), ...(opt.body ? { 'Content-Type': 'application/json' } : {}) } });
-  } catch (_) { throw new Error('GitHub에 연결하지 못했어요. claude.ai 안에서 연 페이지는 외부 연결이 막혀 있어요. 저장소의 tools/map-editor/index.html을 브라우저로 열거나 GitHub Pages 주소(…/map-editor/)를 써 주세요.'); }
+    res = await fetch(`https://api.github.com/repos/${owner}/${repo}${path}`, {
+      cache: 'no-store',
+      ...opt,
+      headers: {
+        Accept: 'application/vnd.github+json',
+        ...(c.token ? { Authorization: `Bearer ${c.token}` } : {}),
+        ...(opt.body ? { 'Content-Type': 'application/json' } : {}),
+      },
+    });
+  } catch (_) { throw new Error('GitHub에 연결하지 못했어요. 외부 연결이 막힌 환경이라면 브라우저에서 직접 열어 주세요.'); }
   if (!res.ok) {
     let m = ''; try { m = (await res.json()).message || ''; } catch (_) { }
     if (res.status === 401) throw new Error('토큰이 맞지 않아요 (401). 토큰을 다시 확인해 주세요.');
@@ -720,23 +728,30 @@ function commitFiles(withProject) {
   return exportFiles().filter(f => !f.name.startsWith('editor/')).concat(withProject ? [{ name: projPath(), data: JSON.stringify({ P }) }] : []);
 }
 async function ghCommit(c, files, message, onStep) {
-  const ref = await ghApi(c, `/git/ref/heads/${encodeURIComponent(c.branch)}`);
-  const parent = ref.object.sha, base = (await ghApi(c, `/git/commits/${parent}`)).tree.sha;
   const tree = [];
   for (let i = 0; i < files.length; i++) {
     const f = files[i]; onStep && onStep(`파일 올리는 중 ${i + 1}/${files.length}`);
     const b = await ghApi(c, '/git/blobs', { method: 'POST', body: JSON.stringify({ content: typeof f.data === 'string' ? textToB64(f.data) : u8ToB64(f.data), encoding: 'base64' }) });
     tree.push({ path: f.name, mode: '100644', type: 'blob', sha: b.sha });
   }
-  onStep && onStep('커밋 만드는 중');
-  const nt = await ghApi(c, '/git/trees', { method: 'POST', body: JSON.stringify({ base_tree: base, tree }) });
-  if (nt.sha === base) return { sha: null };
-  const cm = await ghApi(c, '/git/commits', { method: 'POST', body: JSON.stringify({ message, tree: nt.sha, parents: [parent] }) });
-  await ghApi(c, `/git/refs/heads/${encodeURIComponent(c.branch)}`, { method: 'PATCH', body: JSON.stringify({ sha: cm.sha }) });
-  return { sha: cm.sha, url: `https://github.com/${c.repo.trim()}/commit/${cm.sha}` };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    onStep && onStep(attempt ? '최신 브랜치에 다시 맞추는 중' : '커밋 만드는 중');
+    const ref = await ghApi(c, `/git/ref/heads/${encodeURIComponent(c.branch)}?t=${Date.now()}`);
+    const parent = ref.object.sha, base = (await ghApi(c, `/git/commits/${parent}`)).tree.sha;
+    const nt = await ghApi(c, '/git/trees', { method: 'POST', body: JSON.stringify({ base_tree: base, tree }) });
+    if (nt.sha === base) return { sha: null };
+    const cm = await ghApi(c, '/git/commits', { method: 'POST', body: JSON.stringify({ message, tree: nt.sha, parents: [parent] }) });
+    try {
+      await ghApi(c, `/git/refs/heads/${encodeURIComponent(c.branch)}`, { method: 'PATCH', body: JSON.stringify({ sha: cm.sha }) });
+      return { sha: cm.sha, url: `https://github.com/${c.repo.trim()}/commit/${cm.sha}` };
+    } catch (err) {
+      if (attempt === 0 && String(err.message || '').includes('422')) continue;
+      throw err;
+    }
+  }
 }
 async function ghLoadProject(c) {
-  const ref = await ghApi(c, `/git/ref/heads/${encodeURIComponent(c.branch)}`);
+  const ref = await ghApi(c, `/git/ref/heads/${encodeURIComponent(c.branch)}?t=${Date.now()}`);
   const t = await ghApi(c, `/git/trees/${(await ghApi(c, `/git/commits/${ref.object.sha}`)).tree.sha}?recursive=1`);
   const item = (t.tree || []).find(x => x.path === projPath());
   if (!item) throw new Error(`${c.branch} 브랜치에 ${projPath()}이 없어요. 먼저 커밋할 때 "프로젝트 파일도 함께"를 켜 주세요.`);
@@ -859,7 +874,7 @@ $('exportBtn').onclick = () => {
     <details><summary class="note">들어가는 파일 ${files.length}개</summary><ul class="files">${files.map(f => `<li>${esc(f.name)}</li>`).join('')}</ul></details>
     <div class="h">씬 텍스트만 복사</div>
     <div class="btns">${P.floors.map((f, i) => `<button data-m="copyScene" data-f="${i}">${esc(f.name)} .tscn</button>`).join('')}<button data-m="copyTs">TileSet .tres</button></div>
-    <p class="note">아직 게임 필드 코드가 이 씬을 읽지 않아요. 내보낸 README에 연결할 때 할 일을 적어 뒀어요.</p>`);
+    <p class="note">커밋하면 게임의 1~3층 바닥·벽 타일·벽 충돌·사물/인물 그림과 위치가 바로 반영돼요.</p>`);
 };
 
 // ================= boot =================
@@ -871,7 +886,26 @@ $('exportBtn').onclick = () => {
   await measureAll();
   setMode('select'); setLayer('ground'); tab = 'prop';
   renderTabs(); renderSide(); fit(); loop();
-  if (loaded) toast('지난번 작업을 불러왔어요');
+  const cfg = ghCfg();
+  if (cfg.repo && cfg.token) {
+    toast('GitHub에서 최신 게임 맵을 불러오는 중…');
+    try {
+      const remote = await ghLoadProject(cfg);
+      if (remote && remote.P && remote.P.floors && remote.P.floors.length) {
+        P = remote.P;
+        await measureAll();
+        cur = Math.min(cur, P.floors.length - 1);
+        sel = null;
+        for (const k in brush) brush[k] = assetsOf(k)[0]?.id || null;
+        renderTabs(); renderSide(); fit(); save();
+        toast('GitHub에서 최신 게임 맵을 불러왔어요');
+      }
+    } catch (_) {
+      if (loaded) toast('지난번 브라우저 작업을 불러왔어요');
+    }
+  } else if (loaded) {
+    toast('지난번 작업을 불러왔어요');
+  }
   window.__ed = { get P() { return P; }, exportFiles, sceneText, tilesetText, cellCenter, setMode, setLayer, placeItem: (k, x, y) => placeItem(k, { x, y }), F, selectItem: uid => { sel = { type: 'item', uid }; renderSide(); dirty = true; } };
 })();
 }
