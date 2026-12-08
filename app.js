@@ -1612,7 +1612,17 @@
     function statementOrDescendantMatches(st, seen = new Set()) {
       if (!st || seen.has(st.id)) return false;
       seen.add(st.id);
-      const chTexts = st.challenges.flatMap((c) => [c.clue_id, c.reaction_line, c.reveal_info, ...c.level_lines]);
+      const chTexts = st.challenges.flatMap((c) => {
+        const base = [c.clue_id, c.reaction_line, c.reveal_info, ...c.level_lines];
+        if (c.follow_up) {
+          const fu = c.follow_up;
+          base.push(fu.prompt_line, fu.witness_option_text, fu.present_option_text, fu.witness_prompt, fu.same_clue_line);
+          for (const w of fu.witnesses || []) {
+            base.push(w.id, w.text, w.detective_line, ...(w.reporter_lines || []));
+          }
+        }
+        return base;
+      });
       if (matchesSearch(st.id, st.line, st.blocks_advance_line, chTexts)) return true;
       for (const c of st.challenges) {
         const revId = getFieldValue(sess.file, c.sub_id, "reveal_statement_id", c.reveal_statement_id || "");
@@ -1796,6 +1806,152 @@
               ])
             : null,
         ]);
+
+        if (ch.follow_up) {
+          const fu = ch.follow_up;
+          const fuBox = el("div", { class: "sub-block", style: "background:#f6f1e7; border-left:4px solid #6b7f5e;" }, [
+            el("div", { class: "sub-block-title", style: "justify-content:space-between;" }, [
+              el("span", { class: "tag tag-person", text: `추가 추궁 · 증인 선택 (${fu.sub_id})` }),
+              el("button", {
+                class: "btn btn-ghost btn-sm",
+                text: "+ 증인 선택지 추가",
+                onClick: () => {
+                  const subId = nextUniqueSubId("Witness", fu.witnesses.map((x) => x.sub_id));
+                  const wId = `witness_${fu.witnesses.length + 1}`;
+                  const newW = {
+                    sub_id: subId,
+                    id: wId,
+                    text: "새 증인",
+                    is_correct: false,
+                    detective_line: "",
+                    reporter_lines: [],
+                  };
+                  fu.witnesses.push(newW);
+                  pushStructuralOp({
+                    op: "add_witness_option",
+                    file: sess.file,
+                    followup_sub_id: fu.sub_id,
+                    sub_id: subId,
+                    w_id: wId,
+                    text: newW.text,
+                    is_correct: false,
+                    detective_line: "",
+                  });
+                  renderWorkspace();
+                  showToast("새 증인 선택지가 추가되었습니다.", "ok");
+                },
+              }),
+            ]),
+            createTextField({
+              file: sess.file,
+              section: fu.sub_id,
+              prop: "prompt_line",
+              label: "형사 추가 추궁 대사 (prompt_line)",
+              original: fu.prompt_line,
+            }),
+            createTextField({
+              file: sess.file,
+              section: fu.sub_id,
+              prop: "witness_option_text",
+              label: "선택지 1 — 증인 지목 버튼 (witness_option_text)",
+              original: fu.witness_option_text,
+              multiline: false,
+              limit: LIMITS.question,
+            }),
+            createTextField({
+              file: sess.file,
+              section: fu.sub_id,
+              prop: "present_option_text",
+              label: "선택지 2 — 증거 제시 버튼 (present_option_text)",
+              original: fu.present_option_text,
+              multiline: false,
+              limit: LIMITS.question,
+            }),
+            createTextField({
+              file: sess.file,
+              section: fu.sub_id,
+              prop: "witness_prompt",
+              label: "증인 지목 질문 문구 (witness_prompt)",
+              original: fu.witness_prompt,
+              multiline: false,
+            }),
+            createTextField({
+              file: sess.file,
+              section: fu.sub_id,
+              prop: "same_clue_line",
+              label: "같은 증거 재제시 시 반응 (same_clue_line)",
+              original: fu.same_clue_line,
+              multiline: false,
+            }),
+          ]);
+
+          for (const w of fu.witnesses) {
+            const curCorrect = Boolean(getFieldValue(sess.file, w.sub_id, "is_correct", w.is_correct));
+            const corrCb = el("input", { type: "checkbox", checked: curCorrect });
+            corrCb.addEventListener("change", () => {
+              setFieldValue(sess.file, w.sub_id, "is_correct", corrCb.checked, w.is_correct, "bool");
+              renderWorkspace();
+            });
+
+            fuBox.appendChild(
+              el("div", { class: "sub-block", style: curCorrect ? "border-left:4px solid var(--ok); background:#f5fbf7;" : "background:#fff;" }, [
+                el("div", { class: "sub-block-title", style: "justify-content:space-between;" }, [
+                  el("div", { style: "display:flex; align-items:center; gap:8px; flex-wrap:wrap;" }, [
+                    el("span", { class: `tag ${curCorrect ? "tag-person" : ""}`, text: curCorrect ? "정답 증인" : "오답 증인" }),
+                    el("span", { text: w.text || w.id }),
+                    el("span", { class: "tag tag-id", text: w.sub_id }),
+                  ]),
+                  el("button", {
+                    class: "btn btn-danger-ghost btn-sm",
+                    text: "삭제",
+                    onClick: () => {
+                      if (!confirm(`증인 선택지 "${w.text}" (${w.sub_id})를 삭제할까요?`)) return;
+                      const idx = fu.witnesses.indexOf(w);
+                      if (idx >= 0) fu.witnesses.splice(idx, 1);
+                      pushStructuralOp({
+                        op: "remove_witness_option",
+                        file: sess.file,
+                        followup_sub_id: fu.sub_id,
+                        sub_id: w.sub_id,
+                      });
+                      renderWorkspace();
+                    },
+                  }),
+                ]),
+                el("label", { class: "checkbox-row", style: "font-size:12px; color:var(--ink-soft);" }, [
+                  corrCb,
+                  el("span", { text: "정답 증인으로 지정 (is_correct)" }),
+                ]),
+                createTextField({
+                  file: sess.file,
+                  section: w.sub_id,
+                  prop: "text",
+                  label: "증인 버튼 이름 (text)",
+                  original: w.text,
+                  multiline: false,
+                  limit: LIMITS.short,
+                }),
+                curCorrect
+                  ? createArrayField({
+                      file: sess.file,
+                      section: w.sub_id,
+                      prop: "reporter_lines",
+                      label: "정답 선택 시 기자 설명 대사 (reporter_lines)",
+                      original: w.reporter_lines || [],
+                    })
+                  : createTextField({
+                      file: sess.file,
+                      section: w.sub_id,
+                      prop: "detective_line",
+                      label: "오답 선택 시 형사 반박 대사 (detective_line)",
+                      original: w.detective_line,
+                    }),
+              ])
+            );
+          }
+
+          chBlock.appendChild(fuBox);
+        }
 
         // Render linked hidden statement nested right underneath this challenge!
         if (nestedChild && nestedChildHidden) {

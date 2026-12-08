@@ -606,6 +606,36 @@ window.TresCore = (() => {
             .map((cid) => {
               const csec = doc.getSubResource(cid);
               if (!csec) return null;
+              let follow_up = null;
+              const fuRefs = parseGdSubRefs(csec.getRaw("follow_up"));
+              if (fuRefs.length > 0) {
+                const fsec = doc.getSubResource(fuRefs[0]);
+                if (fsec) {
+                  const witnesses = parseGdSubRefs(fsec.getRaw("witnesses"))
+                    .map((wid) => {
+                      const wsec = doc.getSubResource(wid);
+                      if (!wsec) return null;
+                      return {
+                        sub_id: wid,
+                        id: wsec.getStringName("id", wid),
+                        text: wsec.getString("text"),
+                        is_correct: wsec.getBool("is_correct", false),
+                        detective_line: wsec.getString("detective_line"),
+                        reporter_lines: wsec.getStringArray("reporter_lines")[0],
+                      };
+                    })
+                    .filter(Boolean);
+                  follow_up = {
+                    sub_id: fuRefs[0],
+                    prompt_line: fsec.getString("prompt_line"),
+                    witness_option_text: fsec.getString("witness_option_text"),
+                    present_option_text: fsec.getString("present_option_text"),
+                    witness_prompt: fsec.getString("witness_prompt"),
+                    same_clue_line: fsec.getString("same_clue_line"),
+                    witnesses,
+                  };
+                }
+              }
               return {
                 sub_id: cid,
                 clue_id: csec.getStringName("clue_id"),
@@ -614,6 +644,7 @@ window.TresCore = (() => {
                 has_level_lines: csec.getRaw("level_lines") !== null,
                 reveal_statement_id: csec.getStringName("reveal_statement_id"),
                 reveal_info: csec.getString("reveal_info"),
+                follow_up,
               };
             })
             .filter(Boolean);
@@ -1097,6 +1128,33 @@ window.TresCore = (() => {
         doc.removeSubResource(op.sub_id);
         const ids = parseGdSubRefs(res.getRaw("endings")).filter((id) => id !== op.sub_id);
         res.setRaw("endings", formatSubRefArray(edExt, ids));
+        break;
+      }
+      case "add_witness_option": {
+        const wExt = findScriptExtId(doc, "interview_witness_option.gd", "res://src/interview/interview_witness_option.gd", "6_witness");
+        const fsec = doc.getSubResource(op.followup_sub_id);
+        if (!fsec) break;
+        const lines = [
+          `script = ExtResource("${wExt}")`,
+          `id = ${formatGdStringName(op.w_id || op.sub_id)}`,
+          `text = ${formatGdString(op.text || "")}`,
+          `is_correct = ${op.is_correct ? "true" : "false"}`,
+          `detective_line = ${formatGdString(op.detective_line || "")}`,
+        ];
+        doc.addSubResource(op.sub_id, lines, op.followup_sub_id);
+        const ids = parseGdSubRefs(fsec.getRaw("witnesses"));
+        if (!ids.includes(op.sub_id)) ids.push(op.sub_id);
+        fsec.setRaw("witnesses", formatSubRefArray(wExt, ids));
+        break;
+      }
+      case "remove_witness_option": {
+        const wExt = findScriptExtId(doc, "interview_witness_option.gd", "res://src/interview/interview_witness_option.gd", "6_witness");
+        const fsec = doc.getSubResource(op.followup_sub_id);
+        doc.removeSubResource(op.sub_id);
+        if (fsec) {
+          const ids = parseGdSubRefs(fsec.getRaw("witnesses")).filter((id) => id !== op.sub_id);
+          fsec.setRaw("witnesses", formatSubRefArray(wExt, ids));
+        }
         break;
       }
     }
