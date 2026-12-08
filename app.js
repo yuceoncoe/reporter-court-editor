@@ -188,18 +188,27 @@
   }
 
   function createNodeCanvas(scrollKey, children) {
-    const canvas = el("div", { class: "node-canvas" }, children);
+    const canvas = el("div", { class: "node-canvas", dataset: { scrollKey } }, children);
+    let isRestoring = true;
 
-    // Restore saved scroll position across re-renders
-    const saved = state.nodeCanvasScroll.get(scrollKey);
-    if (saved) {
-      requestAnimationFrame(() => {
+    canvas._restoreScroll = () => {
+      const saved = state.nodeCanvasScroll.get(scrollKey);
+      if (saved) {
+        isRestoring = true;
         canvas.scrollLeft = saved.left;
         canvas.scrollTop = saved.top;
-      });
-    }
+        requestAnimationFrame(() => {
+          canvas.scrollLeft = saved.left;
+          canvas.scrollTop = saved.top;
+          isRestoring = false;
+        });
+      } else {
+        isRestoring = false;
+      }
+    };
 
     canvas.addEventListener("scroll", () => {
+      if (isRestoring) return;
       state.nodeCanvasScroll.set(scrollKey, { left: canvas.scrollLeft, top: canvas.scrollTop });
     });
 
@@ -207,6 +216,7 @@
     let suppressNextClick = false;
     canvas.addEventListener("mousedown", (e) => {
       if (e.button !== 0) return;
+      isRestoring = false;
       const startX = e.clientX;
       const startY = e.clientY;
       const startLeft = canvas.scrollLeft;
@@ -224,6 +234,7 @@
           ev.preventDefault();
           canvas.scrollLeft = startLeft - dx;
           canvas.scrollTop = startTop - dy;
+          state.nodeCanvasScroll.set(scrollKey, { left: canvas.scrollLeft, top: canvas.scrollTop });
         }
       };
 
@@ -5406,6 +5417,10 @@
     if (!state.data) return;
     updateSidebarCounts();
     const ws = $("#workspace");
+    const prevWsScrollTop = ws.scrollTop;
+    $$(".node-canvas[data-scroll-key]", ws).forEach((c) => {
+      state.nodeCanvasScroll.set(c.dataset.scrollKey, { left: c.scrollLeft, top: c.scrollTop });
+    });
     ws.innerHTML = "";
     try {
       if (state.search.trim()) {
@@ -5471,6 +5486,10 @@
           content = document.createDocumentFragment();
       }
       ws.appendChild(content);
+      $$(".node-canvas[data-scroll-key]", ws).forEach((c) => {
+        if (typeof c._restoreScroll === "function") c._restoreScroll();
+      });
+      ws.scrollTop = prevWsScrollTop;
       if (ws.children.length === 0) {
         ws.innerHTML = `<div class="empty-state">표시할 항목이 없습니다. (탭: ${state.activeTab})</div>`;
       }
