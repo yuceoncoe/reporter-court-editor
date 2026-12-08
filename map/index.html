@@ -105,6 +105,8 @@ ul.files{font-size:13px;color:var(--muted);padding-left:18px}
     <div class="seg" id="layerSeg">
       <button data-layer="ground">바닥층</button>
       <button data-layer="walls">벽층</button>
+      <button data-layer="prop">물건</button>
+      <button data-layer="person">인물</button>
     </div>
     <span class="sep"></span>
     <button id="undoBtn" title="되돌리기">↶</button>
@@ -130,15 +132,17 @@ ul.files{font-size:13px;color:var(--muted);padding-left:18px}
 <script>
 {
 // ================= constants =================
-const KIND_KO = { tile: '바닥 타일', wall: '벽 타일', prop: '사물', person: '인물' };
+const KIND_KO = { tile: '바닥 타일', wall: '벽 타일', prop: '물건', person: '인물' };
 const KIND_DIR = { tile: 'tiles', wall: 'tiles', prop: 'props', person: 'chars' };
-const LAYER_KIND = { ground: 'tile', walls: 'wall' };
+const LAYER_KIND = { ground: 'tile', walls: 'wall', prop: 'prop', person: 'person' };
+const KIND_LAYER = { tile: 'ground', wall: 'walls', prop: 'prop', person: 'person' };
+const isTileLayer = l => l === 'ground' || l === 'walls';
 const DB_NAME = 'chamgoin-tile-editor', DB_STORE = 'kv';
 
 // ================= state =================
 let P = null;               // project
 let cur = 0;                // floor index
-let mode = 'select', layer = 'ground', tab = 'tile';
+let mode = 'select', layer = 'prop', tab = 'prop';
 let brush = { tile: null, wall: null, prop: null, person: null };  // asset id per kind
 let sel = null;             // {type:'item', uid} | {type:'cell', layer, key} | {type:'asset', id}
 let showGrid = true;
@@ -328,7 +332,7 @@ function draw() {
   // rect preview
   if (gest && gest.mode === 'rect' && gest.c1) { forRect(gest.c0, gest.c1, c => outlineCell(c, 'rgba(255,219,64,.9)', 2 * px)); }
   // hover cell (tile modes)
-  if (hover && mode !== 'select' && inBounds(f, hover)) outlineCell(hover, mode === 'erase' ? '#ff6a5a' : '#ffdb40', 2.5 * px);
+  if (hover && isTileLayer(layer) && mode !== 'select' && inBounds(f, hover)) outlineCell(hover, mode === 'erase' ? '#ff6a5a' : '#ffdb40', 2.5 * px);
   // selection
   if (sel && sel.type === 'cell' && sel.floor === cur) outlineCell(unkey(sel.key), '#ffdb40', 3 * px);
   if (sel && sel.type === 'item') { const it = f.items.find(i => i.uid === sel.uid); if (it) { const r = itemRect(it); ctx.strokeStyle = '#ffdb40'; ctx.lineWidth = 2.5 * px; ctx.strokeRect(r.x - 3 * px, r.y - 3 * px, r.w + 6 * px, r.h + 6 * px); ctx.fillStyle = '#ffdb40'; ctx.beginPath(); ctx.arc(it.x, it.y, 5 * px, 0, 7); ctx.fill(); } }
@@ -354,15 +358,20 @@ function loop() { if (dirty) draw(); requestAnimationFrame(loop); }
 
 // ================= editing =================
 function setCell(c, erase) {
+  if (!isTileLayer(layer)) return false;
   const f = F(); if (!inBounds(f, c)) return false;
   const L = f[layer], k = key(c);
   if (erase) { if (!(k in L)) return false; delete L[k]; return true; }
   const id = brush[LAYER_KIND[layer]]; if (!id || L[k] === id) return false;
   L[k] = id; return true;
 }
-function hitItem(m) {
+function hitItem(m, onlyKind = null) {
   const f = F(); const list = [...f.items].sort((a, b) => b.y - a.y);
-  for (const it of list) { const r = itemRect(it), pad = 4 / view.s; if (m.x >= r.x - pad && m.x <= r.x + r.w + pad && m.y >= r.y - pad && m.y <= r.y + r.h + pad) return it; }
+  for (const it of list) {
+    if (onlyKind && asset(it.asset)?.kind !== onlyKind) continue;
+    const r = itemRect(it), pad = 4 / view.s;
+    if (m.x >= r.x - pad && m.x <= r.x + r.w + pad && m.y >= r.y - pad && m.y <= r.y + r.h + pad) return it;
+  }
   return null;
 }
 function placeItem(kind, m) {
@@ -386,15 +395,22 @@ cv.addEventListener('pointerdown', e => {
   if (ptrs.size > 2) return;
   const m = toWorld(e.offsetX, e.offsetY), c = cellAt(m.x, m.y);
   if (e.button === 1 || e.button === 2 || panKey) { gest = { mode: 'pan', sx: e.offsetX, sy: e.offsetY, ox: view.ox, oy: view.oy, moved: true }; return; }
-  if (mode === 'paint' || mode === 'erase') {
+  if (mode === 'erase' && !isTileLayer(layer)) {
+    const it = hitItem(m, layer);
+    if (it) { pushUndo(); F().items = F().items.filter(i => i.uid !== it.uid); if (sel && sel.uid === it.uid) sel = null; changed(); toast(KIND_KO[layer] + '을 지웠어요'); }
+    return;
+  }
+  if ((mode === 'paint' || mode === 'erase') && isTileLayer(layer)) {
     const s = snap(); gest = { mode: 'stroke', stroke: s, changedAny: false, last: key(c) };
     if (setCell(c, mode === 'erase')) { pushUndoFrom(s); gest.changedAny = true; dirty = true; }
     return;
   }
-  if (mode === 'rect') { gest = { mode: 'rect', c0: c, c1: c }; dirty = true; return; }
-  // select mode
-  const it = hitItem(m);
-  if (it) { const already = sel && sel.type === 'item' && sel.uid === it.uid; if (!already) { sel = { type: 'item', uid: it.uid }; renderSide(); dirty = true; } gest = { mode: 'drag', it, m0: m, x0: it.x, y0: it.y, moved: false, sx: e.offsetX, sy: e.offsetY }; return; }
+  if (mode === 'rect' && isTileLayer(layer)) { gest = { mode: 'rect', c0: c, c1: c }; dirty = true; return; }
+  // select mode — strictly scoped to current layer
+  if (!isTileLayer(layer)) {
+    const it = hitItem(m, layer);
+    if (it) { const already = sel && sel.type === 'item' && sel.uid === it.uid; if (!already) { sel = { type: 'item', uid: it.uid }; renderSide(); dirty = true; } gest = { mode: 'drag', it, m0: m, x0: it.x, y0: it.y, moved: false, sx: e.offsetX, sy: e.offsetY }; return; }
+  }
   gest = { mode: 'pan', sx: e.offsetX, sy: e.offsetY, ox: view.ox, oy: view.oy, moved: false, m, c };
 });
 function pushUndoFrom(s) { if (undoStack[undoStack.length - 1] !== s) { undoStack.push(s); if (undoStack.length > 150) undoStack.shift(); redoStack = []; } }
@@ -444,21 +460,32 @@ cv.addEventListener('contextmenu', e => e.preventDefault());
 cv.addEventListener('wheel', e => { e.preventDefault(); if (e.ctrlKey || !e.deltaX && Math.abs(e.deltaY) >= 40 || e.deltaMode) zoomAt(e.offsetX, e.offsetY, Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015))); else { view.ox -= e.deltaX; view.oy -= e.deltaY; dirty = true; } }, { passive: false });
 let snapItems = false;
 function tapSelect(m, c) {
-  // select mode: with the 사물/인물 tab open, a tap on empty ground places the chosen image (a first tap only closes a selection)
-  if (tab === 'prop' || tab === 'person') { if (sel) { sel = null; renderSide(); dirty = true; return; } return placeItem(tab, m); }
+  // select mode: strictly scoped to active layer
+  if (layer === 'prop' || layer === 'person') {
+    if (sel) { sel = null; renderSide(); dirty = true; return; }
+    return placeItem(layer, m);
+  }
   const f = F();
-  const walls = Object.keys(f.walls).map(k => { const cc = unkey(k), p = cellCenter(cc.x, cc.y), d = dims(f.walls[k]); return { k, p, d }; }).sort((a, b) => b.p.y - a.p.y);
-  const w = walls.find(o => m.x >= o.p.x - o.d.w / 2 && m.x <= o.p.x + o.d.w / 2 && m.y >= o.p.y + TH() / 2 - o.d.h && m.y <= o.p.y + TH() / 2);
-  if (w) sel = { type: 'cell', layer: 'walls', key: w.k, floor: cur };
-  else if (inBounds(f, c) && f.ground[key(c)]) sel = { type: 'cell', layer: 'ground', key: key(c), floor: cur };
-  else sel = null;
+  if (layer === 'walls') {
+    const walls = Object.keys(f.walls).map(k => { const cc = unkey(k), p = cellCenter(cc.x, cc.y), d = dims(f.walls[k]); return { k, p, d }; }).sort((a, b) => b.p.y - a.p.y);
+    const w = walls.find(o => m.x >= o.p.x - o.d.w / 2 && m.x <= o.p.x + o.d.w / 2 && m.y >= o.p.y + TH() / 2 - o.d.h && m.y <= o.p.y + TH() / 2);
+    sel = w ? { type: 'cell', layer: 'walls', key: w.k, floor: cur } : null;
+  } else if (layer === 'ground') {
+    sel = inBounds(f, c) && f.ground[key(c)] ? { type: 'cell', layer: 'ground', key: key(c), floor: cur } : null;
+  }
   renderSide(); dirty = true;
   if (sel && innerWidth <= 900) openSide();
 }
 function setHint(m, c) {
   const inb = inBounds(F(), c);
-  const msg = { select: (tab === 'prop' || tab === 'person') ? '빈 곳을 누르면 고른 ' + KIND_KO[tab] + '을 놓아요. 놓인 것은 끌어 옮겨요.' : '사물·인물을 끌어 옮기고, 칸을 눌러 이미지를 바꿔요.', paint: '누르거나 문질러 ' + (layer === 'ground' ? '바닥' : '벽') + '을 칠해요.', rect: '끌어서 사각형으로 채워요.', erase: '누르거나 문질러 ' + (layer === 'ground' ? '바닥' : '벽') + '을 지워요.' }[mode];
-  $('hint').textContent = (inb ? `칸 ${c.x},${c.y} · ` : '') + msg + ' 두 손가락으로 확대·이동.';
+  const layerLabel = { ground: '바닥층', walls: '벽층', prop: '물건', person: '인물' }[layer];
+  const msg = {
+    select: !isTileLayer(layer) ? `[${layerLabel}] 빈 곳을 눌러 놓고, 놓인 ${layerLabel}을 끌어 옮겨요.` : `[${layerLabel}] 칸을 눌러 이미지를 바꿔요.`,
+    paint: `[${layerLabel}] 누르거나 문질러 칠해요.`,
+    rect: `[${layerLabel}] 끌어서 사각형으로 채워요.`,
+    erase: !isTileLayer(layer) ? `[${layerLabel}] 지울 ${layerLabel}을 눌러요.` : `[${layerLabel}] 누르거나 문질러 지워요.`,
+  }[mode];
+  $('hint').textContent = (inb ? `칸 ${c.x},${c.y} · ` : '') + msg;
 }
 
 // ================= side panel =================
@@ -484,15 +511,17 @@ function renderSide() {
   if (sel && sel.type === 'cell') return renderCell();
   if (sel && sel.type === 'asset') return renderAsset();
   $('sideTitle').textContent = '이미지 팔레트';
-  const tabs = [['tile', '바닥'], ['wall', '벽'], ['prop', '사물'], ['person', '인물']];
+  const tabs = [['tile', '바닥층'], ['wall', '벽층'], ['prop', '물건'], ['person', '인물']];
   let h = `<div class="tabs">${tabs.map(([k, l]) => `<button data-tab="${k}" class="${tab === k ? 'on' : ''}">${l}</button>`).join('')}</div>`;
-  const tip = { tile: '고른 타일로 칠하기·사각 채우기를 해요 (바닥층).', wall: '고른 벽 타일로 벽층을 칠해요. 벽은 사물·인물과 앞뒤가 정렬돼요.', prop: '고른 뒤 "선택·놓기" 모드에서 맵 빈 곳을 누르면 놓여요.', person: '고른 뒤 "선택·놓기" 모드에서 맵 빈 곳을 누르면 놓여요.' }[tab];
+  const tip = { tile: '바닥층: 고른 타일로 칠하기·사각 채우기를 해요.', wall: '벽층: 고른 벽 타일로 칠해요. 게임에서 벽 충돌로 반영돼요.', prop: '물건: 빈 곳을 눌러 놓고, 놓인 물건만 선택·이동할 수 있어요.', person: '인물: 빈 곳을 눌러 놓고, 놓인 인물만 선택·이동할 수 있어요.' }[tab];
   h += `<p class="note">${tip} 이름을 고치거나 새 PNG로 바꾸려면 아래 ✎를 눌러요.</p>`;
   h += paletteHTML(tab, 'pick');
   const a = asset(brush[tab]);
   if (a) h += `<div class="btns"><button data-act="editAsset" data-id="${a.id}">✎ "${esc(a.label)}" 이미지 바꾸기·이름</button></div>`;
   h += `<div class="h">이 층 (${esc(F().name)})</div><div class="row"><span>층 이름</span><input type="text" data-floor="name" value="${esc(F().name)}"></div><div class="row"><span>칸 수</span><div class="pair"><input type="number" data-floor="cols" value="${F().cols}" min="4" max="200"><input type="number" data-floor="rows" value="${F().rows}" min="4" max="200"></div></div>`;
-  h += `<p class="note">바닥 ${Object.keys(F().ground).length}칸 · 벽 ${Object.keys(F().walls).length}칸 · 사물·인물 ${F().items.length}개</p>`;
+  const propCount = F().items.filter(i => asset(i.asset)?.kind === 'prop').length;
+  const personCount = F().items.filter(i => asset(i.asset)?.kind === 'person').length;
+  h += `<p class="note">바닥 ${Object.keys(F().ground).length}칸 · 벽 ${Object.keys(F().walls).length}칸 · 물건 ${propCount}개 · 인물 ${personCount}명</p>`;
   sBody.innerHTML = h;
 }
 function renderItem() {
@@ -533,8 +562,8 @@ function renderAsset() {
 let uploadTarget = null;   // {kind} new asset | {replace:id}
 sBody.addEventListener('click', e => {
   const t = e.target.closest('[data-tab],[data-pick],[data-swap],[data-cellswap],[data-up],[data-act]'); if (!t) return;
-  if (t.dataset.tab) { tab = t.dataset.tab; if (tab === 'tile') setLayer('ground'); if (tab === 'wall') setLayer('walls'); renderSide(); return; }
-  if (t.dataset.pick) { brush[tab] = t.dataset.pick; if ((tab === 'tile' || tab === 'wall') && mode === 'select') setMode('paint'); if ((tab === 'prop' || tab === 'person') && mode !== 'select') setMode('select'); renderSide(); save(); return; }
+  if (t.dataset.tab) { setLayer(KIND_LAYER[t.dataset.tab] || 'ground'); renderSide(); return; }
+  if (t.dataset.pick) { brush[tab] = t.dataset.pick; if (isTileLayer(layer) && mode === 'select') setMode('paint'); if (!isTileLayer(layer) && mode !== 'select') setMode('select'); renderSide(); save(); return; }
   if (t.dataset.up) { uploadTarget = { kind: t.dataset.up }; $('upIn').multiple = true; $('upIn').click(); return; }
   if (t.dataset.swap) { const it = F().items.find(i => i.uid === sel.uid); if (it.asset !== t.dataset.swap) { pushUndo(); it.asset = t.dataset.swap; changed(); } return; }
   if (t.dataset.cellswap) { const L = F()[sel.layer]; if (L[sel.key] !== t.dataset.cellswap) { pushUndo(); L[sel.key] = t.dataset.cellswap; changed(); } return; }
@@ -595,10 +624,41 @@ $('upIn').onchange = async e => {
 function renderTabs() { $('floorTabs').innerHTML = P.floors.map((f, i) => `<button data-fi="${i}" class="${i === cur ? 'on' : ''}">${esc(f.name)}</button>`).join(''); }
 $('floorTabs').onclick = e => { const b = e.target.closest('[data-fi]'); if (!b) return; cur = +b.dataset.fi; sel = null; renderTabs(); renderSide(); fit(); save(); };
 $('addFloorBtn').onclick = () => { pushUndo(); let n = P.floors.length + 1; while (P.floors.some(f => f.key === 'floor' + n)) n++; P.floors.push({ key: 'floor' + n, name: n + '층', cols: 30, rows: 30, ground: {}, walls: {}, items: [] }); cur = P.floors.length - 1; sel = null; changed(); renderTabs(); fit(); toast('빈 층을 만들었어요. 칠하기로 바닥을 깔아요'); };
-function setMode(m) { mode = m; document.querySelectorAll('#modeSeg button').forEach(b => b.classList.toggle('on', b.dataset.mode === m)); if (m !== 'select' && (tab === 'prop' || tab === 'person')) { tab = layer === 'walls' ? 'wall' : 'tile'; } if (m !== 'select' && sel && sel.type === 'item') sel = null; renderSide(); dirty = true; }
-function setLayer(l) { layer = l; document.querySelectorAll('#layerSeg button').forEach(b => b.classList.toggle('on', b.dataset.layer === l)); if (mode !== 'select') tab = LAYER_KIND[l]; dirty = true; }
-$('modeSeg').onclick = e => { const b = e.target.closest('[data-mode]'); if (b) setMode(b.dataset.mode); };
-$('layerSeg').onclick = e => { const b = e.target.closest('[data-layer]'); if (b) { setLayer(b.dataset.layer); if (mode === 'select') setMode('paint'); renderSide(); } };
+function updateModeButtons() {
+  const tileOnly = isTileLayer(layer);
+  document.querySelectorAll('#modeSeg button').forEach(b => {
+    const m = b.dataset.mode;
+    const dis = !tileOnly && (m === 'paint' || m === 'rect');
+    b.disabled = dis;
+    b.style.opacity = dis ? '0.4' : '';
+    b.classList.toggle('on', m === mode);
+  });
+}
+function setMode(m) {
+  if (!isTileLayer(layer) && (m === 'paint' || m === 'rect')) m = 'select';
+  mode = m;
+  if (m !== 'select' && sel && sel.type === 'item') sel = null;
+  updateModeButtons(); renderSide(); dirty = true;
+}
+function setLayer(l) {
+  layer = l;
+  tab = LAYER_KIND[l];
+  if (sel) {
+    if (sel.type === 'cell' && sel.layer !== l) sel = null;
+    else if (sel.type === 'item' && asset(F().items.find(i => i.uid === sel.uid)?.asset)?.kind !== l) sel = null;
+  }
+  document.querySelectorAll('#layerSeg button').forEach(b => b.classList.toggle('on', b.dataset.layer === l));
+  if (!isTileLayer(l) && (mode === 'paint' || mode === 'rect')) mode = 'select';
+  updateModeButtons(); dirty = true;
+}
+$('modeSeg').onclick = e => { const b = e.target.closest('[data-mode]'); if (b && !b.disabled) setMode(b.dataset.mode); };
+$('layerSeg').onclick = e => {
+  const b = e.target.closest('[data-layer]'); if (!b) return;
+  const next = b.dataset.layer;
+  setLayer(next);
+  if (isTileLayer(next) && mode === 'select') setMode('paint');
+  else renderSide();
+};
 $('undoBtn').onclick = undo; $('redoBtn').onclick = redo;
 $('gridBtn').onclick = () => { showGrid = !showGrid; $('gridBtn').classList.toggle('on', showGrid); dirty = true; };
 $('zin').onclick = () => zoomAt(W / 2, H / 2, 1.3); $('zout').onclick = () => zoomAt(W / 2, H / 2, 1 / 1.3); $('zfit').onclick = fit;
@@ -884,7 +944,7 @@ $('exportBtn').onclick = () => {
   if (loaded && loaded.P) { P = loaded.P; brush = loaded.brush || brush; cur = Math.min(loaded.cur || 0, P.floors.length - 1); }
   else seedProject();
   await measureAll();
-  setMode('select'); setLayer('ground'); tab = 'prop';
+  setLayer('prop'); setMode('select');
   renderTabs(); renderSide(); fit(); loop();
   const cfg = ghCfg();
   if (cfg.repo && cfg.token) {
