@@ -18,6 +18,7 @@
     selectedOpeningSubId: null,
     selectedInterviewNode: null, // { sessionIdx, type: "common"|"statement"|"choice", subId }
     selectedCourtStageSubId: null,
+    nodeCanvasScroll: new Map(), // key -> { left, top }
     pendingEdits: new Map(), // key -> { file, section, prop, kind, array_kind, value, original, delete_if_empty }
     structuralOps: [],
     newClues: [],
@@ -184,6 +185,77 @@
       ]),
       el("div", { class: "bottom-inspector-body" }, [content]),
     ]);
+  }
+
+  function createNodeCanvas(scrollKey, children) {
+    const canvas = el("div", { class: "node-canvas" }, children);
+
+    // Restore saved scroll position across re-renders
+    const saved = state.nodeCanvasScroll.get(scrollKey);
+    if (saved) {
+      requestAnimationFrame(() => {
+        canvas.scrollLeft = saved.left;
+        canvas.scrollTop = saved.top;
+      });
+    }
+
+    canvas.addEventListener("scroll", () => {
+      state.nodeCanvasScroll.set(scrollKey, { left: canvas.scrollLeft, top: canvas.scrollTop });
+    });
+
+    // Free 2D click-and-drag panning (preserves short clicks on nodes)
+    let suppressNextClick = false;
+    canvas.addEventListener("mousedown", (e) => {
+      if (e.button !== 0) return;
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const startLeft = canvas.scrollLeft;
+      const startTop = canvas.scrollTop;
+      let dragged = false;
+
+      const onMove = (ev) => {
+        const dx = ev.clientX - startX;
+        const dy = ev.clientY - startY;
+        if (!dragged && Math.hypot(dx, dy) >= 6) {
+          dragged = true;
+          canvas.classList.add("is-dragging");
+        }
+        if (dragged) {
+          ev.preventDefault();
+          canvas.scrollLeft = startLeft - dx;
+          canvas.scrollTop = startTop - dy;
+        }
+      };
+
+      const onUp = () => {
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+        if (dragged) {
+          canvas.classList.remove("is-dragging");
+          suppressNextClick = true;
+          setTimeout(() => {
+            suppressNextClick = false;
+          }, 80);
+        }
+      };
+
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+    });
+
+    canvas.addEventListener(
+      "click",
+      (e) => {
+        if (suppressNextClick) {
+          e.preventDefault();
+          e.stopPropagation();
+          suppressNextClick = false;
+        }
+      },
+      true
+    );
+
+    return canvas;
   }
 
   function setFieldValue(file, section, prop, value, original, kind = "string", arrayKind = "PackedStringArray", extra = {}) {
@@ -1217,8 +1289,8 @@
 
     frag.appendChild(
       el("div", { class: "node-workspace" }, [
-        el("div", { class: "node-canvas" }, [
-          el("div", { class: "node-section-label", text: `🎬 오프닝 흐름 (${steps.length}개 블럭 — 좌→우 순서, 클릭해 하단에서 편집)` }),
+        createNodeCanvas("opening", [
+          el("div", { class: "node-section-label", text: `🎬 오프닝 흐름 (${steps.length}개 블럭 — 드래그로 자유 이동, 클릭해 하단에서 편집)` }),
           flow,
         ]),
         inspector,
@@ -3516,7 +3588,7 @@
 
     frag.appendChild(
       el("div", { class: "node-workspace" }, [
-        el("div", { class: "node-canvas" }, canvasChildren),
+        createNodeCanvas(`interview:${state.interviewSubTab}`, canvasChildren),
         inspector,
       ])
     );
@@ -3921,8 +3993,8 @@
 
         frag.appendChild(
           el("div", { class: "node-workspace" }, [
-            el("div", { class: "node-canvas" }, [
-              el("div", { class: "node-section-label", text: `⚖️ 법정 공방 흐름 (${visibleStages.length}개 증인 — 클릭해 하단에서 편집)` }),
+            createNodeCanvas("court:stages", [
+              el("div", { class: "node-section-label", text: `⚖️ 법정 공방 흐름 (${visibleStages.length}개 증인 — 드래그로 자유 이동, 클릭해 하단에서 편집)` }),
               visibleStages.length > 0
                 ? roundFlow
                 : el("div", { class: "empty-state", style: "padding:24px;", text: "표시할 법정 공방이 없습니다." }),
