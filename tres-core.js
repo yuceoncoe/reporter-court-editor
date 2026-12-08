@@ -1366,6 +1366,9 @@ window.TresCore = (() => {
           `question = ${formatGdString(op.question || "")}`,
           `answer_line = ${formatGdString(op.answer_line || "")}`,
         ];
+        if (op.available_after_statement_id) {
+          lines.push(`available_after_statement_id = ${formatGdStringName(op.available_after_statement_id)}`);
+        }
         doc.addSubResource(op.sub_id, lines);
         const ids = parseGdSubRefs(res.getRaw("choices"));
         if (!ids.includes(op.sub_id)) ids.push(op.sub_id);

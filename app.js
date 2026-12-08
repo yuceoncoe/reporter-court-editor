@@ -1801,14 +1801,39 @@
       { value: "", label: "해금 없음" },
       ...sess.statements.map((s) => ({ value: s.id, label: `${s.id} — ${(s.line || "").slice(0, 26)}` })),
     ];
+    const afterStmtOptions = [
+      { value: "", label: "(독립 선택지 — 특정 진술에 미연결)" },
+      ...sess.statements.map((s) => ({ value: s.id, label: `진술 ${s.id} — ${(s.line || "").slice(0, 26)}` })),
+    ];
 
     const stmtById = new Map(sess.statements.map((s) => [s.id, s]));
 
-    // Find which hidden statements are already linked as children of a challenge
+    // Group reporter choices under their parent statement (available_after_statement_id)
+    const choicesByStmtId = new Map();
+    const unattachedChoices = [];
+    for (const ch of sess.choices || []) {
+      const afterId = getFieldValue(sess.file, ch.sub_id, "available_after_statement_id", ch.available_after_statement_id || "");
+      if (afterId && stmtById.has(afterId)) {
+        if (!choicesByStmtId.has(afterId)) choicesByStmtId.set(afterId, []);
+        choicesByStmtId.get(afterId).push(ch);
+      } else {
+        unattachedChoices.push(ch);
+      }
+    }
+
+    // Find which hidden statements are already linked as children of a challenge or attached choice
     const linkedHiddenIds = new Set();
     for (const s of sess.statements) {
       for (const c of s.challenges) {
         const revId = getFieldValue(sess.file, c.sub_id, "reveal_statement_id", c.reveal_statement_id || "");
+        if (revId && stmtById.has(revId)) {
+          const target = stmtById.get(revId);
+          const targetHidden = Boolean(getFieldValue(sess.file, target.sub_id, "is_hidden", target.is_hidden));
+          if (targetHidden) linkedHiddenIds.add(revId);
+        }
+      }
+      for (const ch of choicesByStmtId.get(s.id) || []) {
+        const revId = getFieldValue(sess.file, ch.sub_id, "reveal_statement_id", ch.reveal_statement_id || "");
         if (revId && stmtById.has(revId)) {
           const target = stmtById.get(revId);
           const targetHidden = Boolean(getFieldValue(sess.file, target.sub_id, "is_hidden", target.is_hidden));
@@ -1831,9 +1856,17 @@
         }
         return base;
       });
-      if (matchesSearch(st.id, st.line, st.blocks_advance_line, chTexts)) return true;
+      const attachedChoices = choicesByStmtId.get(st.id) || [];
+      const choiceTexts = attachedChoices.flatMap((c) => [c.id, c.question, c.answer_line]);
+      if (matchesSearch(st.id, st.line, st.blocks_advance_line, chTexts, choiceTexts)) return true;
       for (const c of st.challenges) {
         const revId = getFieldValue(sess.file, c.sub_id, "reveal_statement_id", c.reveal_statement_id || "");
+        if (revId && stmtById.has(revId) && statementOrDescendantMatches(stmtById.get(revId), seen)) {
+          return true;
+        }
+      }
+      for (const ch of attachedChoices) {
+        const revId = getFieldValue(sess.file, ch.sub_id, "reveal_statement_id", ch.reveal_statement_id || "");
         if (revId && stmtById.has(revId) && statementOrDescendantMatches(stmtById.get(revId), seen)) {
           return true;
         }
@@ -2820,6 +2853,130 @@
         }
       }
 
+      // ⑤ Attached reporter question/answer choices belonging to this statement
+      const attachedChoices = choicesByStmtId.get(st.id) || [];
+      const choicesSection = el("div", { class: "sub-block", style: "background:#f6f1e7;" }, [
+        el("div", { style: "display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;" }, [
+          el("div", { class: "sub-block-title", style: "margin:0;", text: `💬 이 진술의 기자 질문 · 답변 (${attachedChoices.length}개)` }),
+          el("button", {
+            type: "button",
+            class: "btn btn-ghost btn-sm",
+            text: "+ 기자 질문 추가",
+            onClick: () => {
+              const subId = nextUniqueSubId("Choice_c", sess.choices.map((x) => x.sub_id));
+              const chId = `c${sess.choices.length + 1}`;
+              const newChoice = {
+                sub_id: subId,
+                id: chId,
+                question: "",
+                answer_line: "",
+                available_after_statement_id: st.id,
+                reveal_statement_id: "",
+              };
+              sess.choices.push(newChoice);
+              pushStructuralOp({
+                op: "add_interview_choice",
+                file: sess.file,
+                sub_id: subId,
+                ch_id: chId,
+                question: "",
+                answer_line: "",
+                available_after_statement_id: st.id,
+              });
+              renderWorkspace();
+              showToast(`진술 ${st.id}에 기자 질문(${chId})이 추가되었습니다.`, "ok");
+            },
+          }),
+        ]),
+      ]);
+
+      if (attachedChoices.length === 0) {
+        choicesSection.appendChild(
+          el("div", { style: "font-size:12px; color:var(--ink-muted);", text: "이 진술에서 이어지는 기자 질문이 없습니다." })
+        );
+      } else {
+        for (const ch of attachedChoices) {
+          choicesSection.appendChild(
+            el("div", { class: "sub-block", style: "background:#fffdf9; border:1px solid var(--border-strong);" }, [
+              el("div", { style: "display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap;" }, [
+                el("div", { style: "display:flex; align-items:center; gap:6px;" }, [
+                  el("span", { class: "tag tag-person", text: `질문 ${ch.id}` }),
+                  el("span", { class: "tag tag-id", text: ch.sub_id }),
+                ]),
+                el("button", {
+                  type: "button",
+                  class: "btn btn-danger-ghost btn-sm",
+                  text: "질문 삭제",
+                  onClick: () => {
+                    if (!confirm(`질문 ${ch.id}를 삭제할까요?`)) return;
+                    const idx = sess.choices.indexOf(ch);
+                    if (idx >= 0) sess.choices.splice(idx, 1);
+                    pushStructuralOp({ op: "remove_interview_choice", file: sess.file, sub_id: ch.sub_id });
+                    renderWorkspace();
+                  },
+                }),
+              ]),
+              createTextField({
+                file: sess.file,
+                section: ch.sub_id,
+                prop: "question",
+                label: "기자 질문 버튼 (question)",
+                original: ch.question,
+                multiline: false,
+                limit: LIMITS.question,
+              }),
+              createTextField({
+                file: sess.file,
+                section: ch.sub_id,
+                prop: "answer_line",
+                label: "형사 답변 (answer_line)",
+                original: ch.answer_line,
+              }),
+              createSelectField({
+                file: sess.file,
+                section: ch.sub_id,
+                prop: "available_after_statement_id",
+                label: "소속 진술 블럭 (available_after_statement_id)",
+                original: ch.available_after_statement_id || "",
+                options: afterStmtOptions,
+                kind: "string_name",
+                onAfterChange: () => renderWorkspace(),
+              }),
+              createSelectField({
+                file: sess.file,
+                section: ch.sub_id,
+                prop: "reveal_statement_id",
+                label: "질문 시 해금할 숨김 진술 (reveal_statement_id)",
+                original: ch.reveal_statement_id || "",
+                options: stmtOptions,
+                kind: "string_name",
+                onAfterChange: (val) => {
+                  if (val) {
+                    clearUnlockLinksTo(val, ch.sub_id);
+                    const target = stmtById.get(val);
+                    if (target && !Boolean(getFieldValue(sess.file, target.sub_id, "is_hidden", target.is_hidden))) {
+                      setFieldValue(sess.file, target.sub_id, "is_hidden", true, target.is_hidden, "bool");
+                    }
+                  }
+                  renderWorkspace();
+                },
+              }),
+            ])
+          );
+
+          if (includeNestedChildren) {
+            const cRevId = getFieldValue(sess.file, ch.sub_id, "reveal_statement_id", ch.reveal_statement_id || "");
+            const cChild = cRevId && stmtById.has(cRevId) && !renderedIds.has(cRevId) ? stmtById.get(cRevId) : null;
+            const cChildHidden = cChild ? Boolean(getFieldValue(sess.file, cChild.sub_id, "is_hidden", cChild.is_hidden)) : false;
+            if (cChild && cChildHidden) {
+              const nestedCard = renderStatementCard(cChild, depth + 1, { parentId: st.id, clueId: ch.id });
+              if (nestedCard) choicesSection.appendChild(nestedCard);
+            }
+          }
+        }
+      }
+      body.appendChild(choicesSection);
+
       if (depth === 0) {
         body.appendChild(
           el("div", { style: "display:flex; justify-content:flex-end;" }, [
@@ -2849,7 +3006,7 @@
             depth > 0
               ? el("span", {
                   class: "tag tag-warn",
-                  text: `↳ ${parentInfo ? `${parentInfo.parentId} 반박 후 해금` : "종속 숨김 진술"}`,
+                  text: `↳ ${parentInfo ? `${parentInfo.parentId} 반박/질문 후 해금` : "종속 숨김 진술"}`,
                 })
               : el("span", { class: `tag ${curHidden ? "tag-warn" : "tag-ev"}`, text: curHidden ? "숨김 진술" : "진술" }),
             el("h3", { class: "card-title", text: `진술 ${st.id}` }),
@@ -2946,6 +3103,16 @@
           createSelectField({
             file: sess.file,
             section: ch.sub_id,
+            prop: "available_after_statement_id",
+            label: "소속 진술 블럭 (available_after_statement_id)",
+            original: ch.available_after_statement_id || "",
+            options: afterStmtOptions,
+            kind: "string_name",
+            onAfterChange: () => renderWorkspace(),
+          }),
+          createSelectField({
+            file: sess.file,
+            section: ch.sub_id,
             prop: "reveal_statement_id",
             label: "질문 시 해금할 숨김 진술 (reveal_statement_id)",
             original: ch.reveal_statement_id || "",
@@ -2986,10 +3153,10 @@
         if (card) frag.appendChild(card);
       }
 
-      if (sess.choices.length > 0) {
-        const visibleChoices = sess.choices.filter((c) => matchesSearch(c.id, c.question, c.answer_line));
+      if (unattachedChoices.length > 0) {
+        const visibleChoices = unattachedChoices.filter((c) => matchesSearch(c.id, c.question, c.answer_line));
         if (visibleChoices.length > 0) {
-          frag.appendChild(el("h3", { style: "margin: 24px 0 10px;", text: "기자 질문 선택지 (choices)" }));
+          frag.appendChild(el("h3", { style: "margin: 24px 0 10px;", text: "독립 기자 질문 선택지 (특정 진술 미연결)" }));
           for (const ch of visibleChoices) {
             frag.appendChild(renderChoiceCard(ch));
           }
@@ -3061,6 +3228,9 @@
           for (const w of c.follow_up.witnesses || []) secs.push(w.sub_id);
         }
       }
+      for (const ch of choicesByStmtId.get(st.id) || []) {
+        secs.push(ch.sub_id);
+      }
       return secs;
     }
 
@@ -3078,6 +3248,7 @@
       const isSecret = isMainSess && secretSet.has(st.id);
       const dirty = hasSectionDirty(sess.file, collectStmtSections(st));
       const isSelected = curSel && curSel.type === "statement" && curSel.subId === st.sub_id;
+      const attachedChoices = choicesByStmtId.get(st.id) || [];
 
       const entry = {
         type: "statement",
@@ -3114,6 +3285,25 @@
         }
       }
 
+      const embeddedChoiceList =
+        attachedChoices.length > 0
+          ? el(
+              "div",
+              { class: "node-choice-list" },
+              attachedChoices.map((ch) => {
+                const curQ = getFieldValue(sess.file, ch.sub_id, "question", ch.question);
+                const curRev = getFieldValue(sess.file, ch.sub_id, "reveal_statement_id", ch.reveal_statement_id || "");
+                return el("div", { class: "node-choice-item" }, [
+                  el("div", { class: "node-choice-item-head" }, [
+                    el("span", { text: `💬 기자 질문 ${ch.id}` }),
+                    curRev ? el("span", { class: "node-pill pill-warn", style: "padding:0 5px; font-size:10px;", text: `↳ ${curRev}` }) : null,
+                  ]),
+                  el("div", { class: "node-choice-item-q", text: curQ || "(질문 미입력)" }),
+                ]);
+              })
+            )
+          : null;
+
       const blockBtn = el(
         "button",
         {
@@ -3141,10 +3331,11 @@
             text: curLine || "(대사 미입력)",
           }),
           el("div", { class: "node-block-meta" }, metaPills),
+          embeddedChoiceList,
         ]
       );
 
-      // Collect unlocked hidden children to render as visual branches underneath
+      // Collect unlocked hidden children (from challenges AND attached choices) as visual branches underneath
       const branchItems = [];
       for (const ch of challenges) {
         const curRevId = getFieldValue(sess.file, ch.sub_id, "reveal_statement_id", ch.reveal_statement_id || "");
@@ -3160,6 +3351,25 @@
                 el("div", {
                   class: "node-branch-pill",
                   text: `↳ ${isQuiz ? "선택지" : "증거"} 반박 성공 → 해금`,
+                }),
+                childTree,
+              ])
+            );
+          }
+        }
+      }
+      for (const ch of attachedChoices) {
+        const curRevId = getFieldValue(sess.file, ch.sub_id, "reveal_statement_id", ch.reveal_statement_id || "");
+        const child = curRevId && stmtById.has(curRevId) && !nodeVisited.has(curRevId) ? stmtById.get(curRevId) : null;
+        const childHidden = child ? Boolean(getFieldValue(sess.file, child.sub_id, "is_hidden", child.is_hidden)) : false;
+        if (child && childHidden) {
+          const childTree = buildStatementNodeTree(child, depth + 1, { parentId: st.id, clueId: ch.id });
+          if (childTree) {
+            branchItems.push(
+              el("div", { class: "node-branch-item" }, [
+                el("div", {
+                  class: "node-branch-pill",
+                  text: `↳ 기자 질문(${ch.id}) → 해금`,
                 }),
                 childTree,
               ])
@@ -3189,7 +3399,7 @@
     });
 
     canvasChildren.push(
-      el("div", { class: "node-section-label", text: `🎙 진술 흐름 (${sess.statements.length}개 — 블럭 클릭 시 하단 설정창 표시)` }),
+      el("div", { class: "node-section-label", text: `🎙 진술 · 기자 질문 흐름 (${sess.statements.length}개 — 좌→우 순서, 클릭 시 하단 설정창 표시)` }),
       flowNodes.length > 0
         ? flowEl
         : el("div", { class: "empty-state", style: "padding:24px;", text: "표시할 진술이 없습니다." })
@@ -3210,13 +3420,13 @@
       );
     }
 
-    // Reporter choices node grid
-    if (sess.choices.length > 0) {
-      const visibleChoices = sess.choices.filter((c) => matchesSearch(c.id, c.question, c.answer_line));
+    // Only show unattached reporter choices if any exist (attached ones live inside their parent statement block)
+    if (unattachedChoices.length > 0) {
+      const visibleChoices = unattachedChoices.filter((c) => matchesSearch(c.id, c.question, c.answer_line));
       if (visibleChoices.length > 0) {
         const choiceGrid = el("div", { class: "node-grid" });
         for (const ch of visibleChoices) {
-          orderedNodes.push({ type: "choice", subId: ch.sub_id, title: `기자 질문 선택지 ${ch.id}`, ch });
+          orderedNodes.push({ type: "choice", subId: ch.sub_id, title: `독립 기자 질문 ${ch.id}`, ch });
           const isSelected = curSel && curSel.type === "choice" && curSel.subId === ch.sub_id;
           const curQ = getFieldValue(sess.file, ch.sub_id, "question", ch.question);
           const curRev = getFieldValue(sess.file, ch.sub_id, "reveal_statement_id", ch.reveal_statement_id || "");
@@ -3250,7 +3460,7 @@
           );
         }
         canvasChildren.push(
-          el("div", { class: "node-section-label", style: "margin-top:20px;", text: `💬 기자 질문 선택지 (${visibleChoices.length}개)` }),
+          el("div", { class: "node-section-label", style: "margin-top:20px;", text: `💬 독립 기자 질문 선택지 (${visibleChoices.length}개 — 특정 진술 미연결)` }),
           choiceGrid
         );
       }
