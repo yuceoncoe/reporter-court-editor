@@ -1329,46 +1329,56 @@ kbd {
 
 .node-flow {
   display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  max-width: 780px;
+  flex-direction: row;
+  align-items: flex-start;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 4px 4px 12px;
+  gap: 0;
 }
 
 .node-flow-item {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
+  width: 256px;
+}
+
+.node-flow-item .node-flow-item {
+  width: 100%;
 }
 
 .node-arrow {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
   justify-content: center;
+  width: 30px;
   height: 24px;
-  width: 36px;
-  margin-left: 24px;
+  margin-top: 34px;
+  flex-shrink: 0;
   position: relative;
   color: var(--border-strong);
 }
 
 .node-arrow::before {
   content: "";
-  width: 2px;
+  height: 2px;
   flex: 1;
   background: var(--border-strong);
 }
 
 .node-arrow::after {
-  content: "▼";
+  content: "▶";
   font-size: 9px;
   line-height: 1;
   color: var(--ink-muted);
-  margin-top: -2px;
+  margin-left: -2px;
 }
 
 .node-branch-group {
-  margin-left: 26px;
-  padding-left: 20px;
+  margin-left: 16px;
+  padding-left: 14px;
   border-left: 2px dashed var(--accent);
   margin-top: 8px;
   display: flex;
@@ -1383,9 +1393,9 @@ kbd {
 .node-branch-item::before {
   content: "";
   position: absolute;
-  left: -20px;
-  top: 22px;
-  width: 18px;
+  left: -14px;
+  top: 20px;
+  width: 12px;
   height: 2px;
   background: var(--accent);
 }
@@ -1554,10 +1564,18 @@ kbd {
 }
 
 .node-round-group {
-  background: rgba(255, 253, 249, 0.72);
+  background: rgba(255, 253, 249, 0.78);
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 12px;
+  flex-shrink: 0;
+  width: 280px;
+}
+
+.node-round-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .node-round-title {
@@ -1657,14 +1675,22 @@ kbd {
     padding: 12px 10px 18px;
   }
 
+  .node-flow-item {
+    width: 224px;
+  }
+
+  .node-round-group {
+    width: 240px;
+  }
+
   .node-branch-group {
-    margin-left: 14px;
-    padding-left: 12px;
+    margin-left: 12px;
+    padding-left: 10px;
   }
 
   .node-branch-item::before {
-    left: -12px;
-    width: 10px;
+    left: -10px;
+    width: 8px;
   }
 
   .node-grid {

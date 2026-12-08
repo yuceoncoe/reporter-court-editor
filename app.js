@@ -1144,8 +1144,9 @@
     const selectedStep = steps.find((s) => s.sub_id === state.selectedOpeningSubId) || null;
     const selectedIdx = selectedStep ? steps.indexOf(selectedStep) : -1;
 
-    const grid = el("div", { class: "node-grid" });
-    for (const step of steps) {
+    const flow = el("div", { class: "node-flow" });
+    steps.forEach((step, idx) => {
+      if (idx > 0) flow.appendChild(el("div", { class: "node-arrow", "aria-hidden": "true" }));
       const isSelected = selectedStep && selectedStep.sub_id === step.sub_id;
       const curSpeaker = getFieldValue(op.file, step.sub_id, "speaker", step.speaker);
       const curText = getFieldValue(op.file, step.sub_id, "text", step.text);
@@ -1163,28 +1164,30 @@
         }),
       ]);
 
-      grid.appendChild(
-        el(
-          "button",
-          {
-            type: "button",
-            class: `node-block${isSelected ? " selected" : ""}`,
-            onClick: () => {
-              state.selectedOpeningSubId = isSelected ? null : step.sub_id;
-              renderWorkspace();
+      flow.appendChild(
+        el("div", { class: "node-flow-item" }, [
+          el(
+            "button",
+            {
+              type: "button",
+              class: `node-block${isSelected ? " selected" : ""}`,
+              onClick: () => {
+                state.selectedOpeningSubId = isSelected ? null : step.sub_id;
+                renderWorkspace();
+              },
             },
-          },
-          [
-            step.image_url
-              ? el("div", { class: "node-opening-card" }, [
-                  el("img", { class: "node-opening-thumb", src: step.image_url, alt: `Step ${step.index}` }),
-                  inner,
-                ])
-              : inner,
-          ]
-        )
+            [
+              step.image_url
+                ? el("div", { class: "node-opening-card" }, [
+                    el("img", { class: "node-opening-thumb", src: step.image_url, alt: `Step ${step.index}` }),
+                    inner,
+                  ])
+                : inner,
+            ]
+          ),
+        ])
       );
-    }
+    });
 
     const inspector = createBottomInspector({
       title: selectedStep
@@ -1215,8 +1218,8 @@
     frag.appendChild(
       el("div", { class: "node-workspace" }, [
         el("div", { class: "node-canvas" }, [
-          el("div", { class: "node-section-label", text: `🎬 오프닝 흐름 (${steps.length}개 블럭 — 클릭해 하단에서 편집)` }),
-          grid,
+          el("div", { class: "node-section-label", text: `🎬 오프닝 흐름 (${steps.length}개 블럭 — 좌→우 순서, 클릭해 하단에서 편집)` }),
+          flow,
         ]),
         inspector,
       ])
@@ -3626,11 +3629,11 @@
         const selectedStage = orderedStages.find((s) => s.sub_id === state.selectedCourtStageSubId) || null;
         const selectedIdx = selectedStage ? orderedStages.indexOf(selectedStage) : -1;
 
-        const roundFlow = el("div", { class: "node-flow", style: "max-width:960px;" });
+        const roundFlow = el("div", { class: "node-flow" });
         sortedRounds.forEach((roundNum, rIdx) => {
           if (rIdx > 0) roundFlow.appendChild(el("div", { class: "node-arrow", "aria-hidden": "true" }));
           const stList = roundMap.get(roundNum);
-          const grid = el("div", { class: "node-grid" });
+          const grid = el("div", { class: "node-round-stack" });
           for (const st of stList) {
             const isSelected = selectedStage && selectedStage.sub_id === st.sub_id;
             const curWitness = getFieldValue(court.file, st.sub_id, "witness_name", st.witness_name);
