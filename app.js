@@ -2718,7 +2718,7 @@
         renderWorkspace();
       });
 
-      // 설정창 본문: 게임 진행 순서대로 ① 진술 → ② 진행 조건 → ③ 반박 방법 → ④ 꼬리 질문 → ⑤ 반박 성공 시 → ⑥ 기자 질문
+      // 설정창 본문: ① 진술 → ② 진행 조건 → ③ 반박 방법 → ④ 반박 성공 시 → ⑤ 기자 질문 → ⑥ 꼬리 질문(맨 아래)
       const fk = (name) => `iv:${sess.file}:${st.sub_id}:${name}`;
       const curLine = getFieldValue(sess.file, st.sub_id, "line", st.line) || "";
       const curSecret = secretCheckboxWrap ? Boolean(secretCheckboxWrap.querySelector("input").checked) : false;
@@ -2978,13 +2978,14 @@
         })
       );
 
+      let followUpSection = null; // 꼬리 질문은 설정창 맨 아래에 둠
       if (ch) {
-        // ④ 꼬리 질문
+        // ⑥ 꼬리 질문 (아래에서 sections 맨 끝에 붙임)
         if (!ch.follow_up) {
-          sections.push(
+          followUpSection = (
             createFoldSection({
               key: fk("followup"),
-              num: "4",
+              num: "6",
               title: "꼬리 질문",
               summary: "없음 — 반박하면 바로 성공 처리",
               tone: "muted",
@@ -3199,7 +3200,7 @@
                   file: sess.file,
                   section: fu.sub_id,
                   prop: "present_success_line",
-                  label: "증거를 더 낸 뒤 형사 반응 (present_success_line, 비워두면 ⑤의 반응 사용)",
+                  label: "증거를 더 낸 뒤 형사 반응 (present_success_line, 비워두면 ④의 반응 사용)",
                   original: fu.present_success_line || "",
                   placeholder: "예: 그 증거까지 있다면 확실하군.",
                 })
@@ -3232,10 +3233,10 @@
               );
             }
           }
-          sections.push(
+          followUpSection = (
             createFoldSection({
               key: fk("followup"),
-              num: "4",
+              num: "6",
               title: "꼬리 질문",
               summary: fuSummaryParts.join(" · "),
               actions: [
@@ -3284,7 +3285,7 @@
           );
         }
 
-        // ⑤ 반박 성공 시
+        // ④ 반박 성공 시
         const useAttitudeLevels = Boolean(hasLevelLinesInSess || ch.has_level_lines);
         const normalizedLevels = useAttitudeLevels
           ? [0, 1, 2, 3, 4].map((idx) => {
@@ -3298,7 +3299,7 @@
         sections.push(
           createFoldSection({
             key: fk("result"),
-            num: "5",
+            num: "4",
             title: "반박 성공 시",
             summary: resultParts.join(" · "),
             children: [
@@ -3381,7 +3382,7 @@
         );
       }
 
-      // ⑥ 기자 질문
+      // ⑤ 기자 질문
       const choiceRows = [];
       if (attachedChoices.length === 0) {
         choiceRows.push(el("div", { class: "fold-hint", text: "이 진술에서 기자가 던질 수 있는 질문이 없습니다." }));
@@ -3493,7 +3494,7 @@
       sections.push(
         createFoldSection({
           key: fk("choices"),
-          num: "6",
+          num: "5",
           title: "기자 질문",
           summary: attachedChoices.length
             ? attachedChoices.map((cc) => shortText(getFieldValue(sess.file, cc.sub_id, "question", cc.question) || "(미입력)", 14)).join(" / ")
@@ -3530,7 +3531,9 @@
         })
       );
 
-      // 맨 위 흐름 요약 줄: 누르면 해당 섹션을 펼치고 이동
+      if (followUpSection) sections.push(followUpSection);
+
+      // 맨 위 흐름 요약 줄 (게임 진행 순서: 반박 → 꼬리 질문 → 성공 결과): 누르면 해당 섹션을 펼치고 이동
       const flowBar = el("div", { class: "flow-bar" });
       flowChips.forEach((c, i) => {
         if (i > 0) flowBar.appendChild(el("span", { class: "flow-arrow", text: "→" }));
