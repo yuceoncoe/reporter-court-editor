@@ -7,6 +7,61 @@
 window.EditorStorage = (() => {
   "use strict";
 
+  // 기기 안 보관함(IndexedDB). 아이폰이 탭을 비웠다 다시 열 때 GitHub에서 전부 다시 받지 않도록
+  // 내용 주소(sha)로 받은 파일을 보관하고, 저장 전 수정·화면 상태도 여기에 둠. 실패해도 동작은 계속됨.
+  const kv = (() => {
+    const DB = "rc-editor-cache";
+    const STORE = "kv";
+    let dbp = null;
+    const open = () => {
+      if (!dbp) {
+        dbp = new Promise((resolve, reject) => {
+          if (!window.indexedDB) return reject(new Error("no indexedDB"));
+          const req = indexedDB.open(DB, 1);
+          req.onupgradeneeded = () => req.result.createObjectStore(STORE);
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        }).catch((e) => {
+          dbp = null;
+          throw e;
+        });
+      }
+      return dbp;
+    };
+    const run = async (mode, fn) => {
+      try {
+        const db = await open();
+        return await new Promise((resolve) => {
+          const tx = db.transaction(STORE, mode);
+          const req = fn(tx.objectStore(STORE));
+          tx.oncomplete = () => resolve(req ? req.result : undefined);
+          tx.onerror = () => resolve(undefined);
+          tx.onabort = () => resolve(undefined);
+        });
+      } catch {
+        return undefined;
+      }
+    };
+    return {
+      get: (k) => run("readonly", (s) => s.get(k)),
+      set: (k, v) => run("readwrite", (s) => s.put(v, k)),
+      del: (k) => run("readwrite", (s) => s.delete(k)),
+      // 지금 쓰는 것(keep) 말고 prefix로 시작하는 오래된 항목을 지움
+      prune: (prefixes, keep) =>
+        run("readwrite", (s) => {
+          const req = s.openCursor();
+          req.onsuccess = () => {
+            const cur = req.result;
+            if (!cur) return;
+            const k = String(cur.key);
+            if (prefixes.some((p) => k.startsWith(p)) && !keep.has(k)) cur.delete();
+            cur.continue();
+          };
+          return null;
+        }),
+    };
+  })();
+
   function timestampId() {
     const d = new Date();
     const pad = (n) => String(n).padStart(2, "0");
@@ -403,15 +458,31 @@ window.EditorStorage = (() => {
       return this._api(`/git/ref/heads/${encodeURIComponent(this.branch)}?t=${Date.now()}`);
     }
 
-    async _fetchBlobText(sha) {
+    // git 객체는 sha가 같으면 내용도 같으므로 기기에 보관해 두고 다시 쓰면 안전함
+    async _fetchBlobBytes(sha) {
+      const cached = await kv.get(`blob:${sha}`);
+      if (cached instanceof ArrayBuffer) return new Uint8Array(cached);
       const blob = await this._api(`/git/blobs/${sha}`);
       const bytes = base64ToUint8Array(blob.content || "");
+      kv.set(`blob:${sha}`, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+      return bytes;
+    }
+
+    async _cachedApi(cacheKey, path) {
+      const cached = await kv.get(cacheKey);
+      if (cached) return cached;
+      const json = await this._api(path);
+      kv.set(cacheKey, json);
+      return json;
+    }
+
+    async _fetchBlobText(sha) {
+      const bytes = await this._fetchBlobBytes(sha);
       return new TextDecoder("utf-8").decode(bytes);
     }
 
     async _fetchBlobObjectUrl(sha, path) {
-      const blob = await this._api(`/git/blobs/${sha}`);
-      const bytes = base64ToUint8Array(blob.content || "");
+      const bytes = await this._fetchBlobBytes(sha);
       return URL.createObjectURL(new Blob([bytes], { type: guessMime(path) }));
     }
 
@@ -422,10 +493,10 @@ window.EditorStorage = (() => {
 
       const ref = await this._fetchFreshRef();
       this.headCommitSha = ref.object.sha;
-      const commit = await this._api(`/git/commits/${this.headCommitSha}`);
+      const commit = await this._cachedApi(`commit:${this.headCommitSha}`, `/git/commits/${this.headCommitSha}`);
       this.baseTreeSha = commit.tree.sha;
 
-      const treeData = await this._api(`/git/trees/${this.baseTreeSha}?recursive=1`);
+      const treeData = await this._cachedApi(`tree:${this.baseTreeSha}`, `/git/trees/${this.baseTreeSha}?recursive=1`);
       const tresEntries = (treeData.tree || []).filter(
         (item) =>
           item.type === "blob" &&
@@ -460,6 +531,10 @@ window.EditorStorage = (() => {
           // Non-fatal: keep dialogues loaded even if a preview image fails
         }
       });
+
+      const keep = new Set([`commit:${this.headCommitSha}`, `tree:${this.baseTreeSha}`]);
+      for (const item of [...tresEntries, ...artEntries]) keep.add(`blob:${item.sha}`);
+      kv.prune(["blob:", "commit:", "tree:"], keep);
 
       return window.TresCore.buildDomainData(this.fileMap, (rel) => this.assetUrls.get(rel) || "");
     }
@@ -646,5 +721,6 @@ window.EditorStorage = (() => {
     LocalFolderBackend,
     GitHubBackend,
     detectLocalServer,
+    kv,
   };
 })();
