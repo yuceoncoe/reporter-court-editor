@@ -2057,6 +2057,7 @@
           addScores(c.sub_id, c.suspect_scores);
           // 선택지 보기 / 꼬리 질문 보기별 점수
           for (const q of c.quiz_options || []) addScores(q.sub_id, q.suspect_scores);
+          if (c.follow_up) addScores(c.follow_up.sub_id, c.follow_up.suspect_scores);
           for (const w of (c.follow_up && c.follow_up.witnesses) || []) addScores(w.sub_id, w.suspect_scores);
         }
       }
@@ -3131,6 +3132,10 @@
             const pc = getFieldValue(sess.file, fu.sub_id, "present_clue_id", fu.present_clue_id || "");
             fuSummaryParts.push(pc ? `필요한 증거: ${shortText(evName(pc), 22)}` : "필요한 증거: 아무거나");
           }
+          const fuScore = scoreText(getFieldValue(sess.file, fu.sub_id, "suspect_scores", fu.suspect_scores || {}));
+          const fuOptScored = (fu.witnesses || []).filter((w) => scoreText(getFieldValue(sess.file, w.sub_id, "suspect_scores", w.suspect_scores || {}))).length;
+          if (fuScore) fuSummaryParts.push(`🎯 통과 시 ${fuScore}`);
+          if (fuOptScored) fuSummaryParts.push(`🎯 보기 ${fuOptScored}개에 점수`);
           addFlowChip(fk("followup"), `💬 꼬리질문 ${fuMode !== "evidence" ? `(${fuNames[0] ? shortText(fuNames[0], 10) : "정답 없음"})` : ""}`.trim());
 
           const fuChildren = [
@@ -3145,6 +3150,16 @@
               label: "형사가 캐묻는 말 (prompt_line)",
               original: fu.prompt_line,
             }),
+            createSuspectScoreField({
+              file: sess.file,
+              section: fu.sub_id,
+              prop: "suspect_scores",
+              label: "꼬리 질문을 통과하면 의심 점수 (suspect_scores, 정답 보기·추가 증거 어느 쪽이든 한 번)",
+              original: fu.suspect_scores || {},
+            }),
+            fuMode !== "evidence"
+              ? el("div", { class: "fold-hint", text: "보기마다 따로 점수를 주려면 아래 보기를 펼쳐서 넣으세요. 오답 보기도 처음 고를 때 한 번 적용됩니다." })
+              : null,
             fuMode === "both"
               ? createTextField({
                   file: sess.file,
@@ -3889,6 +3904,13 @@
           const chScores = getFieldValue(sess.file, ch.sub_id, "suspect_scores", ch.suspect_scores || {});
           for (const badge of formatScoreBadges(chScores)) {
             metaPills.push(badge);
+          }
+          if (ch.follow_up) {
+            const fuBadges = formatScoreBadges(getFieldValue(sess.file, ch.follow_up.sub_id, "suspect_scores", ch.follow_up.suspect_scores || {}));
+            if (fuBadges.length) {
+              metaPills.push(el("span", { class: "node-pill", text: "꼬리질문 통과" }));
+              for (const badge of fuBadges) metaPills.push(badge);
+            }
           }
           const optScoreSubs = [
             ...(ch.quiz_options || []),

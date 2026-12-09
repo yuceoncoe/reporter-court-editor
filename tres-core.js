@@ -706,6 +706,7 @@ window.TresCore = (() => {
                     present_clue_id: fsec.getStringName("present_clue_id"),
                     present_reporter_lines: fsec.getStringArray("present_reporter_lines")[0],
                     present_success_line: fsec.getString("present_success_line"),
+                    suspect_scores: fsec.getScoreDict("suspect_scores"),
                     witnesses,
                   };
                 }
