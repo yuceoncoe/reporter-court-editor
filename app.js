@@ -1950,14 +1950,20 @@
       for (const [pid, val] of Object.entries(initScores)) {
         ensure(pid).init += val;
       }
+      const addScores = (subId, orig) => {
+        const sc = normalizeScoreDict(getFieldValue(sess.file, subId, "suspect_scores", orig || {}));
+        for (const [pid, val] of Object.entries(sc)) {
+          const row = ensure(pid);
+          if (val > 0) row.plus += val;
+          else row.minus += val;
+        }
+      };
       for (const st of sess.statements || []) {
         for (const c of st.challenges || []) {
-          const sc = normalizeScoreDict(getFieldValue(sess.file, c.sub_id, "suspect_scores", c.suspect_scores || {}));
-          for (const [pid, val] of Object.entries(sc)) {
-            const row = ensure(pid);
-            if (val > 0) row.plus += val;
-            else row.minus += val;
-          }
+          addScores(c.sub_id, c.suspect_scores);
+          // 선택지 보기 / 꼬리 질문 보기별 점수
+          for (const q of c.quiz_options || []) addScores(q.sub_id, q.suspect_scores);
+          for (const w of (c.follow_up && c.follow_up.witnesses) || []) addScores(w.sub_id, w.suspect_scores);
         }
       }
       for (const ch of sess.choices || []) {
@@ -1994,7 +2000,7 @@
 
       return el("div", { class: "score-summary-card" }, [
         el("div", { class: "score-summary-header" }, [
-          el("span", { class: "score-summary-title", text: "📊 용의자별 의심 점수 합계 (초기 + 반박 + 질문 전체 기준)" }),
+          el("span", { class: "score-summary-title", text: "📊 용의자별 의심 점수 합계 (초기 + 반박 + 질문 + 보기 전체 기준)" }),
           el("span", { class: statusTagClass, text: statusBadgeText }),
         ]),
         rows.length === 0
@@ -2665,6 +2671,7 @@
                     is_correct: false,
                     detective_line: "",
                     reporter_lines: [],
+                    suspect_scores: {},
                   };
                   if (!ch.quiz_options) ch.quiz_options = [];
                   ch.quiz_options.push(newOpt);
@@ -2754,6 +2761,14 @@
                       label: "오답 선택 시 형사 반박 대사 (비워두면 기본 오답 대사)",
                       original: opt.detective_line,
                     }),
+                createSuspectScoreField({
+                  file: sess.file,
+                  section: opt.sub_id,
+                  prop: "suspect_scores",
+                  label: "이 보기 선택 시 용의자 의심 점수 증감 (처음 고를 때 한 번만 적용)",
+                  original: opt.suspect_scores || {},
+                  emptyText: "점수 변동 없음",
+                }),
               ])
             );
           }
@@ -3155,6 +3170,14 @@
                         label: "오답 선택 시 형사 반박 대사 (detective_line)",
                         original: w.detective_line,
                       }),
+                  createSuspectScoreField({
+                    file: sess.file,
+                    section: w.sub_id,
+                    prop: "suspect_scores",
+                    label: "이 보기 선택 시 용의자 의심 점수 증감 (처음 고를 때 한 번만 적용)",
+                    original: w.suspect_scores || {},
+                    emptyText: "점수 변동 없음",
+                  }),
                 ])
               );
             }
@@ -3654,6 +3677,17 @@
           const chScores = getFieldValue(sess.file, ch.sub_id, "suspect_scores", ch.suspect_scores || {});
           for (const badge of formatScoreBadges(chScores)) {
             metaPills.push(badge);
+          }
+          const optScoreSubs = [
+            ...(ch.quiz_options || []),
+            ...((ch.follow_up && ch.follow_up.witnesses) || []),
+          ];
+          for (const o of optScoreSubs) {
+            const oScores = getFieldValue(sess.file, o.sub_id, "suspect_scores", o.suspect_scores || {});
+            const badges = formatScoreBadges(oScores);
+            if (badges.length === 0) continue;
+            metaPills.push(el("span", { class: "node-pill", text: `보기 "${String(o.text || o.id).slice(0, 12)}"` }));
+            for (const badge of badges) metaPills.push(badge);
           }
         }
       }
