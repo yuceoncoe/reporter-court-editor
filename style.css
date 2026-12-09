@@ -1755,3 +1755,133 @@ kbd {
   }
 }
 
+/* Suspect scoring editor & summary */
+.score-summary-card {
+  background: #fbf8f1;
+  border: 1px solid #e2d5be;
+  border-radius: 10px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+}
+
+.score-summary-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.score-summary-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.score-summary-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.score-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: #fff;
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.score-chip.is-leader {
+  border-color: var(--accent);
+  background: #fff5e6;
+  font-weight: 700;
+}
+
+.score-chip-net.pos {
+  color: #1f7a4c;
+  font-weight: 700;
+}
+
+.score-chip-net.neg {
+  color: #b83a2d;
+  font-weight: 700;
+}
+
+.score-chip-detail {
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.score-editor-box {
+  background: #faf6ee;
+  border: 1px solid #e4d8c3;
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.score-editor-box.dirty {
+  border-color: var(--accent);
+  background: #fff9ef;
+}
+
+.score-editor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.score-editor-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.score-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.score-row select {
+  flex: 1 1 190px;
+  min-width: 150px;
+}
+
+.score-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.score-num-input {
+  width: 64px;
+  text-align: center;
+  font-weight: 700;
+}
+
+.score-num-input.pos {
+  color: #1f7a4c;
+}
+
+.score-num-input.neg {
+  color: #b83a2d;
+}
+
+.score-empty-note {
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+

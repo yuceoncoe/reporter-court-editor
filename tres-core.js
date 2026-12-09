@@ -161,6 +161,28 @@ window.TresCore = (() => {
     return out;
   }
 
+  function parseGdScoreDict(raw) {
+    const out = {};
+    const s = String(raw || "").trim();
+    if (!s) return out;
+    const re = /&?"((?:[^"\\]|\\.)+)"\s*:\s*([-+]?\d+)/g;
+    let m;
+    while ((m = re.exec(s)) !== null) {
+      const k = parseGdString(`"${m[1]}"`).trim();
+      const v = parseInt(m[2], 10);
+      if (k && !Number.isNaN(v)) out[k] = v;
+    }
+    return out;
+  }
+
+  function formatGdScoreDict(obj) {
+    const entries = Object.entries(obj || {})
+      .map(([k, v]) => [String(k || "").trim(), parseInt(v, 10)])
+      .filter(([k, v]) => k && !Number.isNaN(v) && v !== 0);
+    if (entries.length === 0) return "";
+    return `{ ${entries.map(([k, v]) => `${formatGdStringName(k)}: ${v}`).join(", ")} }`;
+  }
+
   class TresSection {
     constructor(kind, headerLine, resType = "", id = "") {
       this.kind = kind;
@@ -247,6 +269,54 @@ window.TresCore = (() => {
       const raw = this.getRaw(key);
       const kind = raw !== null ? parseGdStringArray(raw)[1] : defaultKind;
       return this.setRaw(key, formatGdStringArray(items, kind));
+    }
+
+    _findBlockSpan(key) {
+      for (let i = 0; i < this.lines.length; i++) {
+        const m = RE_PROP.exec(this.lines[i]);
+        if (m && m[1] === key) {
+          let end = i;
+          const val = m[2].trim();
+          if (val.startsWith("{") && !val.includes("}")) {
+            while (end + 1 < this.lines.length) {
+              end++;
+              if (this.lines[end].includes("}")) break;
+            }
+          }
+          return [i, end, m[2]];
+        }
+      }
+      return null;
+    }
+
+    getScoreDict(key) {
+      const span = this._findBlockSpan(key);
+      if (!span) return {};
+      const [start, end, firstVal] = span;
+      if (start === end) return parseGdScoreDict(firstVal);
+      const combined = [firstVal, ...this.lines.slice(start + 1, end + 1)].join(" ");
+      return parseGdScoreDict(combined);
+    }
+
+    setScoreDict(key, obj) {
+      const formatted = formatGdScoreDict(obj);
+      const span = this._findBlockSpan(key);
+      if (!formatted) {
+        if (!span) return false;
+        this.lines.splice(span[0], span[1] - span[0] + 1);
+        return true;
+      }
+      const newLine = `${key} = ${formatted}`;
+      if (span) {
+        const [start, end] = span;
+        if (start === end && this.lines[start] === newLine) return false;
+        this.lines.splice(start, end - start + 1, newLine);
+        return true;
+      }
+      let insertAt = this.lines.length;
+      while (insertAt > 0 && this.lines[insertAt - 1].trim() === "") insertAt--;
+      this.lines.splice(insertAt, 0, newLine);
+      return true;
     }
   }
 
@@ -661,6 +731,7 @@ window.TresCore = (() => {
                 has_level_lines: csec.getRaw("level_lines") !== null,
                 reveal_statement_id: csec.getStringName("reveal_statement_id"),
                 reveal_info: csec.getString("reveal_info"),
+                suspect_scores: csec.getScoreDict("suspect_scores"),
                 follow_up,
                 quiz_prompt: csec.getString("quiz_prompt"),
                 quiz_options,
@@ -692,6 +763,7 @@ window.TresCore = (() => {
             answer_line: chsec.getString("answer_line"),
             available_after_statement_id: chsec.getStringName("available_after_statement_id"),
             reveal_statement_id: chsec.getStringName("reveal_statement_id"),
+            suspect_scores: chsec.getScoreDict("suspect_scores"),
           };
         })
         .filter(Boolean);
@@ -717,6 +789,7 @@ window.TresCore = (() => {
         wrong_reaction_line: res.getString("wrong_reaction_line"),
         already_resolved_line: res.getString("already_resolved_line"),
         closing_line: res.getString("closing_line"),
+        initial_suspect_scores: res.getScoreDict("initial_suspect_scores"),
         statements,
         choices,
       });
@@ -1575,6 +1648,8 @@ window.TresCore = (() => {
         else sec.setRaw(edit.prop, `SubResource("${sid}")`);
       } else if (edit.kind === "delete_key") {
         sec.deleteKey(edit.prop);
+      } else if (edit.kind === "score_dict") {
+        sec.setScoreDict(edit.prop, edit.value || {});
       } else {
         sec.setString(edit.prop, String(edit.value ?? ""));
       }

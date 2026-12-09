@@ -269,12 +269,24 @@
     return canvas;
   }
 
+  function normalizeScoreDict(obj) {
+    const out = {};
+    for (const k of Object.keys(obj || {}).sort()) {
+      const key = String(k || "").trim();
+      const v = parseInt(obj[k], 10);
+      if (key && !Number.isNaN(v) && v !== 0) out[key] = v;
+    }
+    return out;
+  }
+
   function setFieldValue(file, section, prop, value, original, kind = "string", arrayKind = "PackedStringArray", extra = {}) {
     const key = editKey(file, section, prop);
     const same =
-      kind === "string_array" || kind === "string_name_array"
-        ? JSON.stringify(value) === JSON.stringify(original)
-        : value === original;
+      kind === "score_dict"
+        ? JSON.stringify(normalizeScoreDict(value)) === JSON.stringify(normalizeScoreDict(original))
+        : kind === "string_array" || kind === "string_name_array"
+          ? JSON.stringify(value) === JSON.stringify(original)
+          : value === original;
     if (same) {
       state.pendingEdits.delete(key);
     } else {
@@ -284,7 +296,7 @@
         prop,
         kind,
         array_kind: arrayKind,
-        value,
+        value: kind === "score_dict" ? normalizeScoreDict(value) : value,
         original,
         ...extra,
       });
@@ -398,6 +410,145 @@
       }
     }
     return opts;
+  }
+
+  function getSuspectOptions() {
+    const out = [];
+    for (const c of (state.data && state.data.clues) || []) {
+      const k = Number(getFieldValue(c.file, "__resource__", "kind", c.kind));
+      if (k === 3 || String(c.id || "").startsWith("person_")) {
+        const name = getFieldValue(c.file, "__resource__", "display_name", c.display_name) || c.id;
+        out.push({ id: c.id, name, label: `${name} (${c.id})` });
+      }
+    }
+    out.sort((a, b) => a.name.localeCompare(b.name, "ko"));
+    return out;
+  }
+
+  function createSuspectScoreField({
+    file,
+    section,
+    prop,
+    label,
+    original = {},
+    emptyText = "점수 변동 없음",
+    onAfterChange = null,
+  }) {
+    const suspectOpts = getSuspectOptions();
+    const curObj = normalizeScoreDict(getFieldValue(file, section, prop, original || {}));
+    const origNorm = normalizeScoreDict(original || {});
+    const isDirty = JSON.stringify(curObj) !== JSON.stringify(origNorm);
+
+    const commit = (nextObj) => {
+      setFieldValue(file, section, prop, nextObj, original || {}, "score_dict");
+      if (onAfterChange) onAfterChange(normalizeScoreDict(nextObj));
+      else renderWorkspace();
+    };
+
+    const entries = Object.entries(curObj);
+    const rowsWrap = el("div", { class: "score-editor-rows" });
+
+    if (entries.length === 0) {
+      rowsWrap.appendChild(el("div", { class: "score-empty-note", text: emptyText }));
+    } else {
+      for (const [personId, delta] of entries) {
+        const selOpts = suspectOpts.map((o) => ({ value: o.id, label: o.label }));
+        if (!selOpts.some((o) => o.value === personId)) {
+          selOpts.unshift({ value: personId, label: `[직접지정] ${personId}` });
+        }
+        const personSel = el(
+          "select",
+          { class: "field-input" },
+          selOpts.map((o) => el("option", { value: o.value, text: o.label, selected: o.value === personId }))
+        );
+        personSel.addEventListener("change", () => {
+          const nextId = personSel.value;
+          if (!nextId || nextId === personId) return;
+          const next = { ...curObj };
+          const prevVal = next[personId] || 0;
+          delete next[personId];
+          next[nextId] = (next[nextId] || 0) + prevVal;
+          commit(next);
+        });
+
+        const numInput = el("input", {
+          type: "number",
+          step: "1",
+          class: `field-input score-num-input ${delta > 0 ? "pos" : delta < 0 ? "neg" : ""}`,
+          value: String(delta),
+        });
+        const applyDelta = (val) => {
+          const iv = parseInt(val, 10);
+          const next = { ...curObj };
+          if (Number.isNaN(iv) || iv === 0) {
+            delete next[personId];
+          } else {
+            next[personId] = iv;
+          }
+          commit(next);
+        };
+        numInput.addEventListener("change", () => applyDelta(numInput.value));
+
+        const decBtn = el("button", {
+          type: "button",
+          class: "btn btn-ghost btn-sm",
+          text: "-1",
+          onClick: () => applyDelta(delta - 1),
+        });
+        const incBtn = el("button", {
+          type: "button",
+          class: "btn btn-ghost btn-sm",
+          text: "+1",
+          onClick: () => applyDelta(delta + 1),
+        });
+        const delBtn = el("button", {
+          type: "button",
+          class: "btn btn-danger-ghost btn-sm",
+          text: "✕",
+          title: "행 삭제",
+          onClick: () => {
+            const next = { ...curObj };
+            delete next[personId];
+            commit(next);
+          },
+        });
+
+        rowsWrap.appendChild(
+          el("div", { class: "score-row" }, [
+            personSel,
+            el("div", { class: "score-stepper" }, [decBtn, numInput, incBtn]),
+            delBtn,
+          ])
+        );
+      }
+    }
+
+    const addBtn = el("button", {
+      type: "button",
+      class: "btn btn-ghost btn-sm",
+      text: "+ 인물 점수 추가",
+      onClick: () => {
+        const nextPerson =
+          suspectOpts.find((o) => !(o.id in curObj)) ||
+          suspectOpts[0] ||
+          { id: "person_seo_yeonhee" };
+        const next = { ...curObj };
+        if (!(nextPerson.id in next)) {
+          next[nextPerson.id] = 1;
+        } else {
+          next[nextPerson.id] = (next[nextPerson.id] || 0) + 1;
+        }
+        commit(next);
+      },
+    });
+
+    return el("div", { class: `score-editor-box${isDirty ? " dirty" : ""}` }, [
+      el("div", { class: "score-editor-head" }, [
+        el("span", { class: "field-label", text: label }),
+        addBtn,
+      ]),
+      rowsWrap,
+    ]);
   }
 
   function createSelectField({
@@ -1786,6 +1937,89 @@
     const allEvOpts = getAllEvidenceOptions();
     const hasLevelLinesInSess = sess.statements.some((s) => s.challenges.some((c) => c.has_level_lines));
 
+    function renderSuspectScoreSummary() {
+      const suspectMap = new Map(getSuspectOptions().map((o) => [o.id, o.name]));
+      const totals = new Map();
+      const ensure = (pid) => {
+        if (!totals.has(pid)) totals.set(pid, { id: pid, init: 0, plus: 0, minus: 0 });
+        return totals.get(pid);
+      };
+      const initScores = normalizeScoreDict(
+        getFieldValue(sess.file, "__resource__", "initial_suspect_scores", sess.initial_suspect_scores || {})
+      );
+      for (const [pid, val] of Object.entries(initScores)) {
+        ensure(pid).init += val;
+      }
+      for (const st of sess.statements || []) {
+        for (const c of st.challenges || []) {
+          const sc = normalizeScoreDict(getFieldValue(sess.file, c.sub_id, "suspect_scores", c.suspect_scores || {}));
+          for (const [pid, val] of Object.entries(sc)) {
+            const row = ensure(pid);
+            if (val > 0) row.plus += val;
+            else row.minus += val;
+          }
+        }
+      }
+      for (const ch of sess.choices || []) {
+        const sc = normalizeScoreDict(getFieldValue(sess.file, ch.sub_id, "suspect_scores", ch.suspect_scores || {}));
+        for (const [pid, val] of Object.entries(sc)) {
+          const row = ensure(pid);
+          if (val > 0) row.plus += val;
+          else row.minus += val;
+        }
+      }
+
+      const rows = Array.from(totals.values())
+        .map((r) => ({ ...r, net: r.init + r.plus + r.minus, name: suspectMap.get(r.id) || r.id }))
+        .sort((a, b) => b.net - a.net || b.plus - a.plus || a.name.localeCompare(b.name, "ko"));
+
+      let leaderId = "";
+      let statusBadgeText = "미설정 (레거시 증거 개수 규칙 적용)";
+      let statusTagClass = "tag";
+      if (rows.length > 0) {
+        const top = rows[0];
+        const tied = rows.filter((r) => r.net === top.net).length > 1;
+        if (top.net <= 0) {
+          statusBadgeText = "최고점 0 이하 → 오리무중 폴백";
+          statusTagClass = "tag tag-warn";
+        } else if (tied) {
+          statusBadgeText = `최고점 동점(${top.net}점) → 오리무중 폴백`;
+          statusTagClass = "tag tag-warn";
+        } else {
+          leaderId = top.id;
+          statusBadgeText = `전 항목 달성 시 1위: ${top.name} (+${top.net}점)`;
+          statusTagClass = "tag tag-person";
+        }
+      }
+
+      return el("div", { class: "score-summary-card" }, [
+        el("div", { class: "score-summary-header" }, [
+          el("span", { class: "score-summary-title", text: "📊 용의자별 의심 점수 합계 (초기 + 반박 + 질문 전체 기준)" }),
+          el("span", { class: statusTagClass, text: statusBadgeText }),
+        ]),
+        rows.length === 0
+          ? el("div", { class: "score-empty-note", text: "아직 점수가 설정된 항목이 없습니다. 각 진술 반박이나 기자 질문에서 용의자 점수를 추가하면 점수 기반 지목이 활성화됩니다." })
+          : el(
+              "div",
+              { class: "score-summary-chips" },
+              rows.map((r) => {
+                const parts = [];
+                if (r.init !== 0) parts.push(`초기 ${r.init > 0 ? `+${r.init}` : r.init}`);
+                if (r.plus > 0) parts.push(`+${r.plus}`);
+                if (r.minus < 0) parts.push(`${r.minus}`);
+                const netStr = r.net > 0 ? `+${r.net}` : String(r.net);
+                return el("div", { class: `score-chip${r.id === leaderId ? " is-leader" : ""}` }, [
+                  el("span", { text: r.name }),
+                  el("span", { class: `score-chip-net ${r.net > 0 ? "pos" : r.net < 0 ? "neg" : ""}`, text: `${netStr}점` }),
+                  parts.length > 0 ? el("span", { class: "score-chip-detail", text: `(${parts.join(" / ")})` }) : null,
+                ]);
+              })
+            ),
+      ]);
+    }
+
+    frag.appendChild(renderSuspectScoreSummary());
+
     frag.appendChild(
       el("div", { style: "display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:14px;" }, [
         el("button", {
@@ -1830,6 +2064,7 @@
               answer_line: "",
               available_after_statement_id: "",
               reveal_statement_id: "",
+              suspect_scores: {},
             };
             sess.choices.push(newChoice);
             pushStructuralOp({
@@ -1852,7 +2087,7 @@
     function renderCommonLinesCard() {
       return el("div", { class: "card" }, [
         el("div", { class: "card-header" }, [
-          el("h3", { class: "card-title", text: `${sess.title} — 공통 대사` }),
+          el("h3", { class: "card-title", text: `${sess.title} — 공통 대사 · 초기 점수` }),
         ]),
         el("div", { class: "card-body" }, [
           createTextField({
@@ -1875,6 +2110,14 @@
             prop: "closing_line",
             label: "면담 마무리 (closing_line)",
             original: sess.closing_line,
+          }),
+          createSuspectScoreField({
+            file: sess.file,
+            section: "__resource__",
+            prop: "initial_suspect_scores",
+            label: "면담 시작 초기 용의자 점수 (initial_suspect_scores, 비우면 전원 0점 시작)",
+            original: sess.initial_suspect_scores || {},
+            emptyText: "초기 점수 없음 (모든 용의자 0점에서 시작)",
           }),
         ]),
       ]);
@@ -2215,6 +2458,7 @@
               has_level_lines: hasLevelLinesInSess,
               reveal_statement_id: "",
               reveal_info: "",
+              suspect_scores: {},
               follow_up: null,
               quiz_prompt: "",
               quiz_options: [],
@@ -2249,6 +2493,7 @@
               has_level_lines: hasLevelLinesInSess,
               reveal_statement_id: "",
               reveal_info: "",
+              suspect_scores: {},
               follow_up: null,
               quiz_prompt: "",
               quiz_options: starterOpts,
@@ -2559,6 +2804,17 @@
               }
               renderWorkspace();
             },
+          })
+        );
+
+        body.appendChild(
+          createSuspectScoreField({
+            file: sess.file,
+            section: ch.sub_id,
+            prop: "suspect_scores",
+            label: "반박 성공 시 용의자 의심 점수 증감 (suspect_scores)",
+            original: ch.suspect_scores || {},
+            emptyText: "점수 변동 없음 (이 반박은 용의자 점수에 영향을 주지 않음)",
           })
         );
 
@@ -2955,6 +3211,7 @@
                 answer_line: "",
                 available_after_statement_id: st.id,
                 reveal_statement_id: "",
+                suspect_scores: {},
               };
               sess.choices.push(newChoice);
               pushStructuralOp({
@@ -3043,6 +3300,14 @@
                   }
                   renderWorkspace();
                 },
+              }),
+              createSuspectScoreField({
+                file: sess.file,
+                section: ch.sub_id,
+                prop: "suspect_scores",
+                label: "질문 선택 시 용의자 의심 점수 증감 (suspect_scores)",
+                original: ch.suspect_scores || {},
+                emptyText: "점수 변동 없음 (이 질문은 용의자 점수에 영향을 주지 않음)",
               }),
             ])
           );
@@ -3211,6 +3476,14 @@
               }
               renderWorkspace();
             },
+          }),
+          createSuspectScoreField({
+            file: sess.file,
+            section: ch.sub_id,
+            prop: "suspect_scores",
+            label: "질문 선택 시 용의자 의심 점수 증감 (suspect_scores)",
+            original: ch.suspect_scores || {},
+            emptyText: "점수 변동 없음 (이 질문은 용의자 점수에 영향을 주지 않음)",
           }),
         ]),
       ]);
