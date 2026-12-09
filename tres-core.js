@@ -691,6 +691,7 @@ window.TresCore = (() => {
                         text: wsec.getString("text"),
                         is_correct: wsec.getBool("is_correct", false),
                         suspect_scores: wsec.getScoreDict("suspect_scores"),
+                        success_line: wsec.getString("success_line"),
                         detective_line: wsec.getString("detective_line"),
                         reporter_lines: wsec.getStringArray("reporter_lines")[0],
                       };
@@ -721,6 +722,7 @@ window.TresCore = (() => {
                     text: qsec.getString("text"),
                     is_correct: qsec.getBool("is_correct", false),
                     suspect_scores: qsec.getScoreDict("suspect_scores"),
+                    success_line: qsec.getString("success_line"),
                     detective_line: qsec.getString("detective_line"),
                     reporter_lines: qsec.getStringArray("reporter_lines")[0],
                   };

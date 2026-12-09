@@ -379,6 +379,7 @@
   }
 
   function updateDirtyUI() {
+    scheduleSnapshot();
     const count = getDirtyCount();
     $("#dirty-count").textContent = String(count);
     $("#btn-diff").disabled = count === 0;
@@ -2743,7 +2744,10 @@
         const curRep = (getFieldValue(sess.file, opt.sub_id, "reporter_lines", opt.reporter_lines || []) || []).filter((t) => String(t || "").trim());
         const curDet = getFieldValue(sess.file, opt.sub_id, "detective_line", opt.detective_line || "");
         const sc = scoreText(getFieldValue(sess.file, opt.sub_id, "suspect_scores", opt.suspect_scores || {}));
-        const preview = curCorrect
+        const curSuccess = getFieldValue(sess.file, opt.sub_id, "success_line", opt.success_line || "");
+        const preview = curCorrect && curSuccess
+          ? `형사: “${shortText(curSuccess, 26)}”`
+          : curCorrect
           ? curRep.length
             ? `기자: “${shortText(curRep[0], 26)}”${curRep.length > 1 ? ` 외 ${curRep.length - 1}줄` : ""}`
             : "기자 대사 없음"
@@ -2782,6 +2786,16 @@
                   prop: "reporter_lines",
                   label: "고른 뒤 기자가 덧붙이는 대사 (reporter_lines)",
                   original: opt.reporter_lines || [],
+                })
+              : null,
+            curCorrect
+              ? createTextField({
+                  file: sess.file,
+                  section: opt.sub_id,
+                  prop: "success_line",
+                  label: "고르면 형사 답변 (success_line, 비워두면 ④ 반박 성공 시 형사 반응)",
+                  original: opt.success_line || "",
+                  placeholder: "예: 매점 아주머니라… 확인해 보겠소.",
                 })
               : createTextField({
                   file: sess.file,
@@ -5979,6 +5993,7 @@
 
   function renderWorkspace() {
     if (!state.data) return;
+    scheduleSnapshot();
     updateSidebarCounts();
     const ws = $("#workspace");
     const prevWsScrollTop = ws.scrollTop;
@@ -6333,15 +6348,155 @@
     openModal("modal-connect");
   }
 
-  async function connectBackend(backend) {
+  async function connectBackend(backend, opts = {}) {
     state.backend = backend;
     $("#connection-label").textContent = backend.label;
     $("#workspace").innerHTML = '<div class="loading-state">게임 데이터를 불러오는 중...</div>';
     closeModal("modal-connect");
-    await loadData();
+    await loadData(opts);
   }
 
-  async function loadData() {
+  // ---------------------------------------------------------------------------
+  // 아이폰 등에서 앱을 전환하는 동안 브라우저가 탭을 비우고 다시 열어도 이어서 작업하도록,
+  // 저장 전 수정과 화면 상태를 기기(IndexedDB)에 계속 보관했다가 다시 열 때 되살림.
+  // ---------------------------------------------------------------------------
+  const SNAPSHOT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+  let snapshotTimer = null;
+  let snapshotReady = false; // 첫 로드(복구 포함)가 끝나기 전에는 보관하지 않음
+
+  function snapshotKey() {
+    return state.backend ? `snapshot:${state.backend.label}` : "";
+  }
+
+  function collectUiState() {
+    const ws = $("#workspace");
+    const insp = ws && ws.querySelector(".bottom-inspector-body");
+    return {
+      activeTab: state.activeTab,
+      clueFilter: state.clueFilter,
+      fieldSubTab: state.fieldSubTab,
+      fieldKindFilter: state.fieldKindFilter,
+      interviewSubTab: state.interviewSubTab,
+      courtSubTab: state.courtSubTab,
+      dialogueViewMode: state.dialogueViewMode,
+      selectedOpeningSubId: state.selectedOpeningSubId,
+      selectedInterviewNode: state.selectedInterviewNode,
+      selectedCourtStageSubId: state.selectedCourtStageSubId,
+      selectedPhotoClueId: state.selectedPhotoClueId,
+      selectedRegionIdx: state.selectedRegionIdx,
+      photoBgOpacity: state.photoBgOpacity,
+      nodeCanvasScroll: Array.from(state.nodeCanvasScroll.entries()),
+      uiOpen: Array.from(state.uiOpen.entries()),
+      wsScroll: ws ? ws.scrollTop : 0,
+      winScroll: window.scrollY || 0,
+      inspKey: insp ? insp.dataset.scrollKey : null,
+      inspScroll: insp ? insp.scrollTop : 0,
+    };
+  }
+
+  function applyUiState(ui) {
+    if (!ui) return;
+    const keys = [
+      "activeTab", "clueFilter", "fieldSubTab", "fieldKindFilter", "interviewSubTab", "courtSubTab",
+      "dialogueViewMode", "selectedOpeningSubId", "selectedInterviewNode", "selectedCourtStageSubId",
+      "selectedPhotoClueId", "selectedRegionIdx", "photoBgOpacity",
+    ];
+    for (const k of keys) if (k in ui) state[k] = ui[k];
+    if (Array.isArray(ui.nodeCanvasScroll)) state.nodeCanvasScroll = new Map(ui.nodeCanvasScroll);
+    if (Array.isArray(ui.uiOpen)) state.uiOpen = new Map(ui.uiOpen);
+    $$(".nav-item").forEach((btn) => btn.classList.toggle("active", btn.dataset.tab === state.activeTab));
+  }
+
+  function restoreScrollAfterRender(ui) {
+    if (!ui) return;
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        const ws = $("#workspace");
+        if (ws) ws.scrollTop = ui.wsScroll || 0;
+        if (ui.winScroll) window.scrollTo(0, ui.winScroll);
+        const insp = ws && ws.querySelector(".bottom-inspector-body");
+        if (insp && ui.inspKey !== null && insp.dataset.scrollKey === ui.inspKey) insp.scrollTop = ui.inspScroll || 0;
+      })
+    );
+  }
+
+  // 사진 미리보기 주소(blob:)는 다시 열면 바뀌므로 파일 경로 표시로 바꿔 보관
+  function assetUrlEntries() {
+    const m = state.backend && state.backend.assetUrls;
+    return m instanceof Map ? Array.from(m.entries()).filter(([, url]) => String(url).startsWith("blob:")) : [];
+  }
+
+  async function saveSnapshotNow() {
+    const kv = window.EditorStorage.kv;
+    if (!snapshotReady || !state.backend || !state.data || !kv) return;
+    const rec = {
+      v: 1,
+      savedAt: Date.now(),
+      base: state.backend.headCommitSha || null,
+      ui: collectUiState(),
+      dirty: null,
+    };
+    if (getDirtyCount() > 0) {
+      let dataJson = JSON.stringify(state.data);
+      for (const [rel, url] of assetUrlEntries()) dataJson = dataJson.split(url).join(`__RC_ASSET__${rel}__`);
+      rec.dirty = {
+        data: dataJson,
+        pendingEdits: Array.from(state.pendingEdits.entries()),
+        structuralOps: state.structuralOps,
+        newClues: state.newClues,
+        photoRegionsDraft: state.photoRegionsDraft,
+        photoRegionsOriginalJson: state.photoRegionsOriginalJson,
+      };
+    }
+    await kv.set(snapshotKey(), rec);
+  }
+
+  function scheduleSnapshot() {
+    if (!snapshotReady) return;
+    clearTimeout(snapshotTimer);
+    snapshotTimer = setTimeout(() => saveSnapshotNow(), 1200);
+  }
+
+  async function restoreSnapshot(freshJson) {
+    const kv = window.EditorStorage.kv;
+    if (!kv || !state.backend) return null;
+    const rec = await kv.get(snapshotKey());
+    if (!rec || rec.v !== 1 || Date.now() - rec.savedAt > SNAPSHOT_MAX_AGE_MS) return null;
+    let restoredCount = 0;
+    if (rec.dirty) {
+      try {
+        let dataJson = rec.dirty.data;
+        const urls = state.backend.assetUrls instanceof Map ? state.backend.assetUrls : new Map();
+        dataJson = dataJson.replace(/__RC_ASSET__(.+?)__/g, (m, rel) => urls.get(rel) || "");
+        const data = JSON.parse(dataJson);
+        // 새로 받은 데이터의 부가 정보(사진 이름 등)는 최신 것을 씀
+        if (freshJson && freshJson.meta) data.meta = freshJson.meta;
+        state.data = data;
+        state.pendingEdits = new Map(rec.dirty.pendingEdits || []);
+        state.structuralOps = rec.dirty.structuralOps || [];
+        state.newClues = rec.dirty.newClues || [];
+        state.photoRegionsDraft = rec.dirty.photoRegionsDraft || state.photoRegionsDraft;
+        state.photoRegionsOriginalJson = rec.dirty.photoRegionsOriginalJson || state.photoRegionsOriginalJson;
+        restoredCount = getDirtyCount();
+      } catch (e) {
+        restoredCount = 0;
+      }
+    }
+    applyUiState(rec.ui);
+    return { ui: rec.ui, restoredCount, baseMoved: Boolean(rec.dirty && rec.base && state.backend.headCommitSha && rec.base !== state.backend.headCommitSha) };
+  }
+
+  function bindSnapshotEvents() {
+    // 앱 전환·탭 닫기 직전에 바로 보관 (아이폰은 이때 'hidden'이 옴)
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") saveSnapshotNow();
+    });
+    window.addEventListener("pagehide", () => saveSnapshotNow());
+    const ws = $("#workspace");
+    if (ws) ws.addEventListener("scroll", () => scheduleSnapshot(), { passive: true, capture: true });
+  }
+
+  async function loadData(opts = {}) {
     if (!state.backend) return;
     const json = await state.backend.loadAll();
     proceduralCanvasCache.clear();
@@ -6365,8 +6520,21 @@
     state.newClues = [];
     state.photoRegionsDraft = JSON.parse(JSON.stringify(json.photo_regions.photos || []));
     state.photoRegionsOriginalJson = JSON.stringify(state.photoRegionsDraft);
+    const restored = opts.restore ? await restoreSnapshot(json) : null;
+    snapshotReady = true;
     updateDirtyUI();
     renderWorkspace();
+    if (restored) {
+      restoreScrollAfterRender(restored.ui);
+      if (restored.restoredCount > 0) {
+        showToast(
+          `페이지가 다시 열려서 저장 전 수정 ${restored.restoredCount}건을 되살렸어요.` +
+            (restored.baseMoved ? " 그사이 GitHub에 새 커밋이 있으니 저장 전에 '변경 내용 확인'을 눌러 보세요." : ""),
+          "ok"
+        );
+      }
+    }
+    scheduleSnapshot();
   }
 
   function bindEvents() {
@@ -6503,9 +6671,10 @@
   async function boot() {
     bindEvents();
     bindAppSwitch();
+    bindSnapshotEvents();
     const hasLocalServer = await window.EditorStorage.detectLocalServer();
     if (hasLocalServer) {
-      await connectBackend(new window.EditorStorage.LocalServerBackend());
+      await connectBackend(new window.EditorStorage.LocalServerBackend(), { restore: true });
       return;
     }
     try {
@@ -6520,7 +6689,8 @@
               repo: parts[1],
               branch: cfg.branch || "main",
               token: cfg.token,
-            })
+            }),
+            { restore: true }
           );
           return;
         }
