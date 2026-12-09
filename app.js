@@ -531,7 +531,7 @@
         const nextPerson =
           suspectOpts.find((o) => !(o.id in curObj)) ||
           suspectOpts[0] ||
-          { id: "person_seo_yeonhee" };
+          { id: "person_suspect" };
         const next = { ...curObj };
         if (!(nextPerson.id in next)) {
           next[nextPerson.id] = 1;
@@ -3532,6 +3532,16 @@
         : []
     );
     const evLabelMap = new Map(allEvOpts.map((o) => [o.id, o.label]));
+    const suspectNameMap = new Map(getSuspectOptions().map((o) => [o.id, o.name]));
+    const formatScoreBadges = (scoreObj) =>
+      Object.entries(normalizeScoreDict(scoreObj || {})).map(([pid, val]) => {
+        const name = suspectNameMap.get(pid) || pid;
+        return el("span", {
+          class: `node-pill ${val > 0 ? "pill-warn" : "pill-ok"}`,
+          text: `🎯 ${name} ${val > 0 ? `+${val}` : val}`,
+        });
+      });
+
     const curSel =
       state.selectedInterviewNode && state.selectedInterviewNode.sessionIdx === state.interviewSubTab
         ? state.selectedInterviewNode
@@ -3542,11 +3552,13 @@
 
     // Common lines node
     if (commonMatches) {
-      const commonNodeEntry = { type: "common", subId: "__resource__", title: `${sess.title} — 공통 대사` };
+      const commonNodeEntry = { type: "common", subId: "__resource__", title: `${sess.title} — 공통 대사 · 초기 점수` };
       orderedNodes.push(commonNodeEntry);
       const isSelected = curSel && curSel.type === "common";
       const commonDirty = hasSectionDirty(sess.file, "__resource__");
       const curClosing = getFieldValue(sess.file, "__resource__", "closing_line", sess.closing_line);
+      const curInitScores = getFieldValue(sess.file, "__resource__", "initial_suspect_scores", sess.initial_suspect_scores || {});
+      const initScoreBadges = formatScoreBadges(curInitScores);
       canvasChildren.push(
         el(
           "button",
@@ -3562,7 +3574,7 @@
           },
           [
             el("div", { class: "node-block-head" }, [
-              el("span", { class: "tag", text: "⚙️ 공통 대사" }),
+              el("span", { class: "tag", text: "⚙️ 공통 대사 · 초기 점수" }),
               el("span", { class: "node-block-title", text: `${sess.title} (오답 · 재제시 · 마무리)` }),
               commonDirty ? el("span", { class: "node-dirty-dot", title: "수정됨" }) : null,
             ]),
@@ -3570,6 +3582,7 @@
               class: `node-block-preview${curClosing ? "" : " empty"}`,
               text: curClosing ? `마무리: ${curClosing}` : "(마무리 대사 미입력)",
             }),
+            initScoreBadges.length > 0 ? el("div", { class: "node-block-meta" }, initScoreBadges) : null,
           ]
         )
       );
@@ -3638,6 +3651,10 @@
           if (revId) {
             metaPills.push(el("span", { class: "node-pill pill-warn", text: `↳ 해금: ${revId}` }));
           }
+          const chScores = getFieldValue(sess.file, ch.sub_id, "suspect_scores", ch.suspect_scores || {});
+          for (const badge of formatScoreBadges(chScores)) {
+            metaPills.push(badge);
+          }
         }
       }
 
@@ -3649,12 +3666,17 @@
               attachedChoices.map((ch) => {
                 const curQ = getFieldValue(sess.file, ch.sub_id, "question", ch.question);
                 const curRev = getFieldValue(sess.file, ch.sub_id, "reveal_statement_id", ch.reveal_statement_id || "");
+                const curChoiceScores = getFieldValue(sess.file, ch.sub_id, "suspect_scores", ch.suspect_scores || {});
+                const choiceScoreBadges = formatScoreBadges(curChoiceScores);
                 return el("div", { class: "node-choice-item" }, [
                   el("div", { class: "node-choice-item-head" }, [
                     el("span", { text: `💬 기자 질문 ${ch.id}` }),
                     curRev ? el("span", { class: "node-pill pill-warn", style: "padding:0 5px; font-size:10px;", text: `↳ ${curRev}` }) : null,
                   ]),
                   el("div", { class: "node-choice-item-q", text: curQ || "(질문 미입력)" }),
+                  choiceScoreBadges.length > 0
+                    ? el("div", { class: "node-block-meta", style: "margin-top:4px;" }, choiceScoreBadges)
+                    : null,
                 ]);
               })
             )
