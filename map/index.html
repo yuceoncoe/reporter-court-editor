@@ -86,7 +86,7 @@ ul.files{font-size:13px;color:var(--muted);padding-left:18px}
 <body>
 <div id="app">
   <header>
-    <a href="../" style="text-decoration:none;flex:none"><button type="button" title="대사·증거 편집기로 이동">📝 대사</button></a>
+    <a href="../" id="toDialogueLink" style="text-decoration:none;flex:none"><button type="button" title="대사·증거 편집기로 이동">📝 대사</button></a>
     <div class="brand">맵 에디터</div>
     <div id="floorTabs" class="seg"></div>
     <button id="addFloorBtn" title="층 추가">＋층</button>
@@ -130,6 +130,21 @@ ul.files{font-size:13px;color:var(--muted);padding-left:18px}
 <input type="file" id="upIn" accept="image/png,image/webp,image/jpeg" multiple hidden>
 <input type="file" id="projIn" accept=".json,application/json" hidden>
 <script>
+// 대사 편집기 안에 떠 있으면(iframe) 새로고침 없이 대사 편집기로 돌아감
+(() => {
+  let embedded = false;
+  try { embedded = window.parent !== window && window.parent.location.origin === location.origin; } catch (_) { }
+  if (!embedded) return;
+  document.addEventListener('DOMContentLoaded', () => {
+    const a = document.getElementById('toDialogueLink');
+    if (!a) return;
+    a.addEventListener('click', (e) => {
+      if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+      e.preventDefault();
+      window.parent.postMessage({ type: 'rc-editor:show-dialogue' }, location.origin);
+    });
+  });
+})();
 {
 // ================= constants =================
 const KIND_KO = { tile: '바닥 타일', wall: '벽 타일', prop: '물건', person: '인물' };

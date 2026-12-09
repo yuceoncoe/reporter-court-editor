@@ -6459,8 +6459,50 @@
     });
   }
 
+  // 맵 편집기를 이 페이지 안(iframe)에 띄워서 새로고침 없이 오가게 함.
+  // 두 편집기 모두 살아 있으므로 불러온 데이터·저장 안 한 수정·화면 상태가 그대로 남음.
+  function bindAppSwitch() {
+    const link = document.getElementById("btn-open-map");
+    let frame = null;
+    const showMap = (pushHistory) => {
+      if (!frame) {
+        frame = document.createElement("iframe");
+        frame.id = "map-frame";
+        frame.src = "./map/?embedded=1";
+        frame.title = "맵 편집기";
+        document.body.appendChild(frame);
+      }
+      document.body.classList.add("map-open");
+      if (pushHistory && location.hash !== "#map") history.pushState(null, "", "#map");
+      try {
+        frame.focus();
+      } catch (e) {}
+    };
+    const showDialogue = (pushHistory) => {
+      document.body.classList.remove("map-open");
+      if (pushHistory && location.hash === "#map") history.pushState(null, "", location.pathname + location.search);
+    };
+    if (link) {
+      link.addEventListener("click", (e) => {
+        if (e.ctrlKey || e.metaKey || e.shiftKey || e.button === 1) return; // 새 탭으로 열기는 그대로
+        e.preventDefault();
+        showMap(true);
+      });
+    }
+    window.addEventListener("message", (e) => {
+      if (e.origin !== location.origin) return;
+      if (e.data && e.data.type === "rc-editor:show-dialogue") showDialogue(true);
+    });
+    window.addEventListener("popstate", () => {
+      if (location.hash === "#map") showMap(false);
+      else showDialogue(false);
+    });
+    if (location.hash === "#map") showMap(false);
+  }
+
   async function boot() {
     bindEvents();
+    bindAppSwitch();
     const hasLocalServer = await window.EditorStorage.detectLocalServer();
     if (hasLocalServer) {
       await connectBackend(new window.EditorStorage.LocalServerBackend());
