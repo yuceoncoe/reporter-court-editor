@@ -1213,90 +1213,6 @@
     return wrapper;
   }
 
-  // 현장 질문의 녹음 설정: 증거용 녹음 체크(evidence_id) / 제시용 녹음 id(record_id)
-  function createRecordingBox({ floor, person, q }) {
-    const box = el("div", { class: "sub-block rec-box" });
-    const render = () => {
-      box.innerHTML = "";
-      const evId = getFieldValue(floor.file, q.sub_id, "evidence_id", q.evidence_id || "");
-      const recId = getFieldValue(floor.file, q.sub_id, "record_id", q.record_id || "");
-      const dirty = isFieldDirty(floor.file, q.sub_id, "evidence_id") || isFieldDirty(floor.file, q.sub_id, "record_id");
-      box.classList.toggle("field-dirty", dirty);
-      const setEv = (v) =>
-        setFieldValue(floor.file, q.sub_id, "evidence_id", v, q.evidence_id || "", "string_name", "PackedStringArray", { delete_if_empty: true });
-      const setRec = (v) =>
-        setFieldValue(floor.file, q.sub_id, "record_id", v, q.record_id || "", "string_name", "PackedStringArray", { delete_if_empty: true });
-      const autoId = () => {
-        const base = `rec_${String(person.id).replace(/^person_/, "")}_${q.id}`.replace(/[^A-Za-z0-9_]/g, "_");
-        const taken = new Set(getEvidenceCatalog({ includeCrops: true, includeQuiz: true }).map((it) => it.id));
-        let id = base;
-        for (let i = 2; taken.has(id); i++) id = `${base}_${i}`;
-        return id;
-      };
-
-      const cb = el("input", { type: "checkbox", checked: Boolean(evId) });
-      cb.addEventListener("change", () => {
-        if (cb.checked) {
-          // 제시용 id가 있으면 그대로 증거용으로 올림 (면담 연결이 끊기지 않게)
-          setEv(recId || autoId());
-          if (recId) setRec("");
-        } else {
-          setEv("");
-        }
-        render();
-      });
-      box.appendChild(
-        el("label", { class: "check-line" }, [
-          cb,
-          el("span", {}, [
-            el("span", { class: "check-line-text", text: "🎙 증거용 녹음으로 남기기" }),
-            el("span", {
-              class: "check-line-hint",
-              text: "체크하면 이 대화가 증거가 되고 핵심 질문이 돼요. 이 인물의 취재가 끝나려면 이 질문을 꼭 물어야 하고, 현장 시간대 진행 조건에도 쓰여요.",
-            }),
-          ]),
-        ])
-      );
-      if (evId) {
-        const input = el("input", { type: "text", class: "field-input rec-id-input", value: evId });
-        input.addEventListener("change", () => {
-          const clean = input.value.trim().replace(/[^A-Za-z0-9_]/g, "_");
-          setEv(clean);
-          render();
-        });
-        box.appendChild(el("div", { class: "rec-id-row" }, [el("span", { class: "rec-id-label", text: "증거 id" }), input]));
-      } else if (recId) {
-        box.appendChild(
-          el("div", { class: "rec-id-row" }, [
-            el("span", { class: "rec-id-label", text: "제시용 녹음 id" }),
-            el("code", { class: "rec-id-code", text: recId }),
-            el("span", { class: "rec-id-hint", text: "면담·법정 정답으로 쓰는 중 · 현장 진행 영향 없음" }),
-            el("button", {
-              type: "button",
-              class: "btn btn-danger-ghost btn-sm",
-              text: "id 떼기",
-              title: "이 id를 정답으로 쓰는 면담·법정 칸은 연결이 끊겨요",
-              onClick: () => {
-                if (!confirm(`제시용 녹음 id "${recId}"를 뗄까요? 이 id를 정답으로 쓰는 면담·법정 칸은 연결이 끊겨요.`)) return;
-                setRec("");
-                render();
-              },
-            }),
-          ])
-        );
-      } else {
-        box.appendChild(
-          el("div", {
-            class: "rec-id-hint",
-            text: "증거로 체크하지 않아도 면담·법정의 증거 고르기 → 🎙 녹음 탭에서 이 대화를 고를 수 있어요.",
-          })
-        );
-      }
-    };
-    render();
-    return box;
-  }
-
   function promptNewClue() {
     const rawId = prompt("새 증거 ID를 입력하세요 (영문/숫자/밑줄, 예: ev14_receipt):");
     if (!rawId || !rawId.trim()) return;
@@ -1731,7 +1647,7 @@
           el("div", { class: "card-body" }, [
             el("div", {
               class: "fold-hint",
-              text: "현장에서 인물에게 질문하면 모든 대화가 녹음기에 남아요. 증거용 녹음은 현장 탭 질문의 '🎙 증거용 녹음으로 남기기'로 정하고, 나머지 대화도 면담·법정 증거 고르기에서 고르면 제시용 녹음 id가 붙어요.",
+              text: "현장에서 인물에게 질문하면 모든 대화가 녹음기에 남아요. 면담·법정의 증거 고르기 → 🎙 녹음 탭에서 아무 대화나 고르면 제시용 녹음 id가 붙어 정답으로 쓸 수 있어요(현장 진행에는 영향 없음).",
             }),
             ...recorderOnly
               .filter((it) => matchesSearch(it.id, it.name, it.desc))
@@ -2323,13 +2239,12 @@
               label: "답변 대사 (lines)",
               original: q.lines,
             }),
-            createRecordingBox({ floor, person: p, q }),
             createClueEvidencePicker({
               file: floor.file,
               section: q.sub_id,
               cluePathOriginal: q.clue_path || "",
               evidenceIdOriginal: q.evidence_id || "",
-              allowRecorder: false,
+              allowRecorder: true,
             }),
             q.has_variant
               ? createArrayField({

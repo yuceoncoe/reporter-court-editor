@@ -2234,11 +2234,8 @@ body.map-open { overflow: hidden; }
 .ev-group > .ev-card.is-crop { width: calc(100% - 16px); }
 
 /* 녹음 */
-.rec-box { background: #f3f0fa; border-left: 4px solid #8a76c4; }
-.rec-box.field-dirty { border-left-color: var(--warn); }
 .rec-id-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 2px 0 4px 24px; font-size: 12px; }
 .rec-id-label { color: var(--ink-soft); font-weight: 600; }
-.rec-id-input { max-width: 280px; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
 .rec-id-code { font-size: 12px; background: #fff; padding: 2px 6px; border-radius: 4px; border: 1px solid var(--border); }
 .rec-id-hint { font-size: 12px; color: var(--ink-muted); }
 .ev-picker-subhead { grid-column: 1 / -1; font-size: 13px; font-weight: 700; color: var(--ink-soft); margin: 6px 0 0; }
