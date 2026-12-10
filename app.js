@@ -431,18 +431,46 @@
     };
   }
 
-  function getAllEvidenceOptions() {
+  // 사진의 핵심 영역 → 게임에서 확대 증거 id ("crop_" + region_id)
+  function getCropEvidenceByPhoto() {
+    const map = new Map();
+    for (const ph of state.photoRegionsDraft || []) {
+      const list = [];
+      for (const reg of ph.regions || []) {
+        const rid = String(reg.region_id || "").trim();
+        if (!rid) continue;
+        list.push({ id: `crop_${rid}`, regionId: rid, name: String(reg.crop_name || "").trim() || rid });
+      }
+      if (list.length) map.set(ph.clue_id, list);
+    }
+    return map;
+  }
+
+  function getAllEvidenceOptions({ includeCrops = false } = {}) {
     const labels = getClueKindLabels();
     const opts = [];
+    const crops = includeCrops ? getCropEvidenceByPhoto() : new Map();
     for (const c of state.data.clues) {
       const k = Number(getFieldValue(c.file, "__resource__", "kind", c.kind));
       const name = getFieldValue(c.file, "__resource__", "display_name", c.display_name) || c.id;
+      const cropList = crops.get(c.id) || [];
       opts.push({
         id: c.id,
         resPath: `res://${c.file}`,
-        label: `[${labels[k] || "물증"}] ${name} (${c.id})`,
+        label: `[${labels[k] || "물증"}] ${name}${cropList.length ? " — 사진 전체(확대 증거도 통과)" : ""} (${c.id})`,
         clue: c,
       });
+      for (const cr of cropList) {
+        opts.push({
+          id: cr.id,
+          resPath: "",
+          label: `   ↳ [핵심 영역] ${name} — ${
+            (cr.name.startsWith(name) ? cr.name.slice(name.length).replace(/^[\s—\-:·]+/, "") : cr.name) || cr.name
+          } (${cr.id})`,
+          clue: null,
+          cropOf: c.id,
+        });
+      }
     }
     const knownIds = new Set(opts.map((o) => o.id));
     for (const sess of (state.data.interviews && state.data.interviews.sessions) || []) {
@@ -2029,7 +2057,7 @@
     const sess = iv.sessions[state.interviewSubTab] || iv.sessions[0];
     if (!sess) return frag;
 
-    const allEvOpts = getAllEvidenceOptions();
+    const allEvOpts = getAllEvidenceOptions({ includeCrops: true });
     const hasLevelLinesInSess = sess.statements.some((s) => s.challenges.some((c) => c.has_level_lines));
 
     function renderSuspectScoreSummary() {
@@ -2884,7 +2912,12 @@
       evOpts.unshift({ value: "", label: "(정답 증거 선택)" });
       const evName = (id) => {
         const o = allEvOpts.find((x) => x.id === id);
-        return o ? o.label.replace(/\s*\([^)]*\)\s*$/, "") : id;
+        return o
+          ? o.label
+              .replace(/\s*\([^)]*\)\s*$/, "")
+              .replace(" — 사진 전체(확대 증거도 통과)", "")
+              .replace(/^\s*↳\s*/, "")
+          : id;
       };
       const correctNames = (list) =>
         list
@@ -2907,6 +2940,18 @@
       ];
       const resolveActions = [];
       if (ch && !isQuiz) {
+        const cropOpt = allEvOpts.find((o) => o.id === curClueId && o.cropOf);
+        const photoHasCrops = allEvOpts.some((o) => o.cropOf && o.cropOf === curClueId);
+        if (cropOpt || photoHasCrops) {
+          resolveChildren.push(
+            el("div", {
+              class: "fold-hint",
+              text: cropOpt
+                ? "핵심 영역을 정답으로 지정했어요. 플레이어가 사진에서 이 영역을 표시해 만든 확대 증거를 내야 통과하고, 사진 전체를 내면 통과하지 않아요."
+                : "사진 전체를 정답으로 지정했어요. 사진이나 그 사진의 어떤 핵심 영역 확대 증거를 내도 통과해요. 특정 영역만 통과시키려면 목록에서 ↳ [핵심 영역]을 고르세요.",
+            })
+          );
+        }
         resolveChildren.push(
           createSelectField({
             file: sess.file,
