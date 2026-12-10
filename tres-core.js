@@ -564,6 +564,7 @@ window.TresCore = (() => {
                 has_variant: qsec.getRaw("variant_lines") !== null,
                 has_post_clue: qsec.getRaw("post_clue_lines") !== null,
                 evidence_id: qsec.getStringName("evidence_id"),
+                record_id: qsec.getStringName("record_id"),
                 clue_path: doc.resolveExtPath(qsec.getRaw("clue")),
                 first_phase: qsec.getInt("first_phase", 0),
                 required_clue: qsec.getStringName("required_clue"),
@@ -936,6 +937,7 @@ window.TresCore = (() => {
       for (const p of fl.people) {
         for (const q of p.questions) {
           if (q.evidence_id && !clueIdSet.has(q.evidence_id)) recorderEvidenceSet.add(q.evidence_id);
+          if (q.record_id && !clueIdSet.has(q.record_id)) recorderEvidenceSet.add(q.record_id);
         }
       }
     }
@@ -1038,7 +1040,7 @@ window.TresCore = (() => {
 
     const IGNORED_KEYS = new Set([
       "id", "script", "path", "uid", "resource_name", "floor_id", "region_id", "clue_id",
-      "evidence_id", "required_clue", "source_clue_id", "target_floor_id", "person_id",
+      "evidence_id", "record_id", "required_clue", "source_clue_id", "target_floor_id", "person_id",
       "reveal_statement_id", "available_after_statement_id", "variant_until_clue",
       "return_clue", "appear_clue", "culprit_clue_id", "wrong_suspect_clue_id",
     ]);

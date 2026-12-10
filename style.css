@@ -2109,3 +2109,140 @@ kbd {
 }
 body.map-open #map-frame { display: block; }
 body.map-open { overflow: hidden; }
+
+/* ---------------------------------------------------------------------------
+   증거 고르기: 선택 버튼 + 사진/인물/녹음/메모 탭 모달
+--------------------------------------------------------------------------- */
+.ev-pick-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  color: var(--ink);
+}
+.ev-pick-btn:hover { border-color: var(--accent); }
+.ev-pick-btn.is-empty { border-style: dashed; color: var(--ink-muted); }
+.ev-pick-btn.is-unknown { border-color: #e2b45c; background: var(--warn-soft); }
+.ev-pick-icon { font-size: 18px; flex-shrink: 0; width: 24px; text-align: center; }
+.ev-pick-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.ev-pick-name { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ev-pick-sub { font-size: 11px; color: var(--ink-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ev-pick-change { font-size: 12px; color: var(--accent); flex-shrink: 0; }
+
+.ev-picker-backdrop { z-index: 2100; }
+.ev-picker { max-width: 820px; height: min(82vh, 760px); }
+.ev-picker-top {
+  padding: 10px 18px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.ev-picker-tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+.ev-picker-tab {
+  font: inherit;
+  font-size: 13px;
+  padding: 7px 14px;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 8px 8px 0 0;
+  background: none;
+  cursor: pointer;
+  color: var(--ink-soft);
+}
+.ev-picker-tab.active {
+  background: var(--surface-alt);
+  border-color: var(--border);
+  color: var(--ink);
+  font-weight: 700;
+}
+.ev-picker-tab.empty { color: var(--ink-muted); }
+.ev-picker-body { flex: 1; overflow-y: auto; background: var(--surface-alt); }
+.ev-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 8px;
+}
+.ev-picker-empty { grid-column: 1 / -1; padding: 30px 10px; text-align: center; color: var(--ink-muted); font-size: 13px; }
+.ev-card {
+  position: relative;
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  color: var(--ink);
+}
+.ev-card:hover { border-color: var(--accent); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06); }
+.ev-card.selected { border: 2px solid var(--accent); padding: 9px; background: #fff8f1; }
+.ev-card.is-crop { margin-left: 18px; background: #fbfaf6; border-style: dashed; }
+.ev-card-thumb { width: 46px; height: 46px; object-fit: cover; border-radius: 4px; flex-shrink: 0; }
+.ev-card-icon { font-size: 22px; width: 32px; text-align: center; flex-shrink: 0; }
+.ev-card-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ev-card-name { font-size: 13px; font-weight: 700; }
+.ev-card-desc {
+  font-size: 12px;
+  color: var(--ink-soft);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.ev-card-id { font-size: 11px; color: var(--ink-muted); font-family: ui-monospace, Menlo, monospace; overflow-wrap: anywhere; }
+.ev-card-check {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+/* 증거 탭: 녹음기 녹취 목록 */
+.rec-row {
+  display: grid;
+  grid-template-columns: 220px 1fr auto;
+  gap: 10px;
+  align-items: center;
+  padding: 6px 0;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+}
+.rec-name { font-weight: 600; }
+.rec-desc { color: var(--ink-soft); }
+
+@media (max-width: 640px) {
+  .ev-picker { height: 92vh; }
+  .ev-picker-grid { grid-template-columns: 1fr; }
+  .rec-row { grid-template-columns: 1fr; gap: 2px; }
+}
+.ev-picker-grid { align-items: start; }
+.ev-group > .ev-card { align-self: stretch; }
+.ev-group > .ev-card { width: 100%; box-sizing: border-box; }
+.ev-group > .ev-card.is-crop { width: calc(100% - 16px); }
+
+/* 녹음 */
+.rec-box { background: #f3f0fa; border-left: 4px solid #8a76c4; }
+.rec-box.field-dirty { border-left-color: var(--warn); }
+.rec-id-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 2px 0 4px 24px; font-size: 12px; }
+.rec-id-label { color: var(--ink-soft); font-weight: 600; }
+.rec-id-input { max-width: 280px; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+.rec-id-code { font-size: 12px; background: #fff; padding: 2px 6px; border-radius: 4px; border: 1px solid var(--border); }
+.rec-id-hint { font-size: 12px; color: var(--ink-muted); }
+.ev-picker-subhead { grid-column: 1 / -1; font-size: 13px; font-weight: 700; color: var(--ink-soft); margin: 6px 0 0; }
+.ev-picker-note { grid-column: 1 / -1; font-size: 12px; color: var(--ink-soft); background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+.ev-card-note { font-size: 11px; font-weight: 700; color: #6b55b0; }
+.ev-card-note.muted { color: var(--ink-muted); font-weight: 500; }
+.ev-card.is-unassigned { border-style: dashed; }

@@ -9,7 +9,7 @@
     data: null,
     activeTab: "clues",
     search: "",
-    clueFilter: "all", // all | ev | person | photo
+    clueFilter: "photo", // photo | person | recording | memo | other
     fieldSubTab: "floor1", // floor1 | floor2 | floor3 | timeline
     fieldKindFilter: "all", // all | people | objects
     interviewSubTab: 0, // session index or "attitude"
@@ -502,6 +502,388 @@
     return opts;
   }
 
+  // ---------------------------------------------------------------------------
+  // 증거 분류 (사진 · 인물 · 녹음 · 메모) 와 증거 고르기 모달
+  // ---------------------------------------------------------------------------
+  const EV_CATS = [
+    { id: "photo", label: "사진", icon: "📷" },
+    { id: "person", label: "인물", icon: "👤" },
+    { id: "recording", label: "녹음", icon: "🎙" },
+    { id: "memo", label: "메모", icon: "📝" },
+    { id: "quiz", label: "객관식", icon: "☑️" },
+    { id: "other", label: "기타", icon: "📦" },
+  ];
+  const evCatById = new Map(EV_CATS.map((c) => [c.id, c]));
+
+  // Clue.Kind: 0 물증 · 1 증언 · 2 사진 · 3 인물 · 4 녹취(카세트) · 5 목격 메모
+  function clueCategoryOf(clue) {
+    const k = Number(getFieldValue(clue.file, "__resource__", "kind", clue.kind));
+    if (k === 2) return "photo";
+    if (k === 3) return "person";
+    if (k === 4) return "recording";
+    if (k === 5) return "memo";
+    return "other";
+  }
+
+  // 현장 인물 질문 = 녹음기에 남는 대화. 질문마다 면담에서 내밀 때의 id:
+  //   evidence_id(증거용 녹음: 핵심 질문이 됨) → record_id(제시용 녹음: 진행 영향 없음) → 없음
+  function getFieldRecordings() {
+    const out = [];
+    for (const fl of (state.data.field && state.data.field.floors) || []) {
+      for (const p of fl.people || []) {
+        const pName = getFieldValue(fl.file, p.sub_id, "display_name", p.display_name) || p.id;
+        for (const q of p.questions || []) {
+          const evId = getFieldValue(fl.file, q.sub_id, "evidence_id", q.evidence_id || "");
+          const recId = getFieldValue(fl.file, q.sub_id, "record_id", q.record_id || "");
+          const lines = getFieldValue(fl.file, q.sub_id, "lines", q.lines || []) || [];
+          const firstAnswer = lines.find((t) => !String(t).startsWith("나:")) || lines[0] || "";
+          out.push({
+            floor: fl,
+            person: p,
+            personName: pName,
+            q,
+            label: getFieldValue(fl.file, q.sub_id, "label", q.label) || q.id,
+            firstAnswer,
+            evId,
+            recId,
+            presentId: evId || recId || "",
+          });
+        }
+      }
+    }
+    return out;
+  }
+
+  // 아직 id가 없는 질문에 제시용 녹음 id(record_id)를 붙임. 현장 진행에는 영향 없음.
+  function assignRecordId(rec) {
+    if (rec.presentId) return rec.presentId;
+    const taken = new Set(getEvidenceCatalog({ includeCrops: true, includeQuiz: true }).map((it) => it.id));
+    const base = `rec_${String(rec.person.id).replace(/^person_/, "")}_${rec.q.id}`.replace(/[^A-Za-z0-9_]/g, "_");
+    let id = base;
+    for (let i = 2; taken.has(id); i++) id = `${base}_${i}`;
+    setFieldValue(rec.floor.file, rec.q.sub_id, "record_id", id, rec.q.record_id || "", "string_name", "PackedStringArray", { delete_if_empty: true });
+    return id;
+  }
+
+  // 고를 수 있는 모든 증거 목록. includeCrops: 사진 핵심 영역, includeQuiz: 객관식 반박 id
+  function getEvidenceCatalog({ includeCrops = false, includeQuiz = false } = {}) {
+    const items = [];
+    const known = new Set();
+    const crops = includeCrops ? getCropEvidenceByPhoto() : new Map();
+    for (const c of state.data.clues) {
+      const name = getFieldValue(c.file, "__resource__", "display_name", c.display_name) || c.id;
+      const cat = clueCategoryOf(c);
+      const desc =
+        cat === "memo"
+          ? getFieldValue(c.file, "__resource__", "memo_text", c.memo_text) || getFieldValue(c.file, "__resource__", "description", c.description)
+          : cat === "recording"
+          ? getFieldValue(c.file, "__resource__", "transcript_line", c.transcript_line) || getFieldValue(c.file, "__resource__", "description", c.description)
+          : getFieldValue(c.file, "__resource__", "description", c.description);
+      items.push({ id: c.id, cat, name, desc: desc || "", img: c.photo_url || "" });
+      known.add(c.id);
+      for (const cr of crops.get(c.id) || []) {
+        const short = (cr.name.startsWith(name) ? cr.name.slice(name.length).replace(/^[\s—\-:·]+/, "") : cr.name) || cr.name;
+        items.push({ id: cr.id, cat: "photo", name: short, desc: `${name}의 핵심 영역 — 이 영역 확대 증거로만 통과`, cropOf: c.id, cropOfName: name });
+        known.add(cr.id);
+      }
+    }
+    // 녹음: 현장 대화 전부 (증거용 / 제시용 / 아직 id 없음)
+    for (const rec of getFieldRecordings()) {
+      const kindNote = rec.evId ? "증거용 녹음" : rec.recId ? "제시용 녹음" : "";
+      if (rec.presentId) {
+        if (known.has(rec.presentId)) continue; // 같은 id를 쓰는 질문이 여럿이면 첫 질문만
+        items.push({ id: rec.presentId, cat: "recording", name: `${rec.personName} · ${rec.label}`, desc: rec.firstAnswer, recNote: kindNote, person: rec.personName });
+        known.add(rec.presentId);
+      } else {
+        items.push({
+          id: "",
+          cat: "recording",
+          name: `${rec.personName} · ${rec.label}`,
+          desc: rec.firstAnswer,
+          recNote: "고르면 제시용 녹음 id가 붙어요",
+          person: rec.personName,
+          assign: () => assignRecordId(rec),
+          key: `assign:${rec.q.sub_id}`,
+        });
+      }
+    }
+    for (const rid of (state.data.meta && state.data.meta.recorder_evidence_ids) || []) {
+      if (known.has(rid) || rid.startsWith("mc_") || rid.startsWith("crop_")) continue;
+      items.push({ id: rid, cat: "recording", name: rid, desc: "현장 질문에서 찾지 못한 녹음 id", recNote: "연결 없음" });
+      known.add(rid);
+    }
+    if (includeQuiz) {
+      for (const sess of (state.data.interviews && state.data.interviews.sessions) || []) {
+        for (const st of sess.statements || []) {
+          for (const ch of st.challenges || []) {
+            if (!ch.is_quiz) continue;
+            const qid = ch.clue_id || `mc_${st.id}`;
+            if (known.has(qid)) continue;
+            const prompt = getFieldValue(sess.file, ch.sub_id, "quiz_prompt", ch.quiz_prompt || "") || getFieldValue(sess.file, st.sub_id, "line", st.line) || "";
+            items.push({ id: qid, cat: "quiz", name: `${sess.title || "면담"} · 진술 ${st.id}`, desc: prompt });
+            known.add(qid);
+          }
+        }
+      }
+    }
+    return items;
+  }
+
+  function describeEvidenceId(id, catalog) {
+    if (!id) return null;
+    const it = (catalog || getEvidenceCatalog({ includeCrops: true, includeQuiz: true })).find((x) => x.id === id);
+    return it || { id, cat: "other", name: id, desc: "목록에 없는 id (직접 지정)", unknown: true };
+  }
+
+  // 사진/인물/녹음/메모 탭으로 나눠 보여 주고 하나를 고르는 모달
+  function openEvidencePicker({ title = "증거 고르기", current = "", includeCrops = false, includeQuiz = false, onlyCats = null, allowEmpty = false, emptyLabel = "선택 안 함", onPick }) {
+    const catalog = getEvidenceCatalog({ includeCrops, includeQuiz }).filter((it) => !onlyCats || onlyCats.includes(it.cat));
+    const cats = EV_CATS.filter((c) => (c.id !== "quiz" || includeQuiz) && (!onlyCats || onlyCats.includes(c.id)))
+      .filter((c) => ["photo", "person", "recording", "memo"].includes(c.id) || catalog.some((it) => it.cat === c.id));
+    const curItem = catalog.find((it) => it.id === current);
+    let activeCat = curItem ? curItem.cat : (cats.find((c) => catalog.some((it) => it.cat === c.id)) || cats[0] || { id: "photo" }).id;
+    let query = "";
+
+    const backdrop = el("div", { class: "modal-backdrop ev-picker-backdrop" });
+    const close = () => {
+      document.removeEventListener("keydown", onKey, true);
+      backdrop.remove();
+    };
+    const pick = (id) => {
+      close();
+      if (onPick) onPick(id);
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        close();
+      }
+    };
+    document.addEventListener("keydown", onKey, true);
+    backdrop.addEventListener("mousedown", (e) => {
+      if (e.target === backdrop) close();
+    });
+
+    const searchInput = el("input", { type: "search", class: "field-input ev-picker-search", placeholder: "이름·설명·id 검색" });
+    const tabBar = el("div", { class: "ev-picker-tabs" });
+    const grid = el("div", { class: "ev-picker-grid" });
+
+    const matches = (it) => {
+      if (!query) return true;
+      const q = query.toLowerCase();
+      return [it.name, it.desc, it.id, it.cropOfName, it.person].some((v) => String(v || "").toLowerCase().includes(q));
+    };
+
+    const renderTabs = () => {
+      tabBar.innerHTML = "";
+      if (cats.length <= 1) return;
+      for (const c of cats) {
+        const n = catalog.filter((it) => it.cat === c.id && matches(it)).length;
+        tabBar.appendChild(
+          el("button", {
+            type: "button",
+            class: `ev-picker-tab${c.id === activeCat ? " active" : ""}${n === 0 ? " empty" : ""}`,
+            text: `${c.icon} ${c.label} ${n}`,
+            onClick: () => {
+              activeCat = c.id;
+              renderTabs();
+              renderGrid();
+            },
+          })
+        );
+      }
+    };
+
+    const renderGrid = () => {
+      grid.innerHTML = "";
+      const list = catalog.filter((it) => it.cat === activeCat && matches(it));
+      if (activeCat === "recording" && list.length) {
+        grid.appendChild(
+          el("div", {
+            class: "ev-picker-note",
+            text: "현장에서 나눈 대화가 모두 녹음으로 떠요. '증거용 녹음'은 현장 핵심 질문이고, 나머지 대화를 고르면 '제시용 녹음' id가 붙어 면담 정답으로 쓸 수 있어요(현장 진행에는 영향 없음).",
+          })
+        );
+      }
+      if (list.length === 0) {
+        const cat = evCatById.get(activeCat);
+        grid.appendChild(
+          el("div", {
+            class: "ev-picker-empty",
+            text: query
+              ? `"${query}"에 맞는 ${cat ? cat.label : ""} 증거가 없어요.`
+              : activeCat === "recording"
+              ? "현장 인물 질문이 없어요. 현장 탭에서 인물에게 질문을 만들면 그 대화가 여기 녹음으로 나타나요."
+              : `${cat ? cat.label : ""} 증거가 없어요.`,
+          })
+        );
+        return;
+      }
+      const makeCard = (it) => {
+        const cat = evCatById.get(it.cat) || evCatById.get("other");
+        return el(
+          "button",
+          {
+            type: "button",
+            class: `ev-card${it.id && it.id === current ? " selected" : ""}${it.cropOf ? " is-crop" : ""}${it.assign ? " is-unassigned" : ""}`,
+            title: it.id || "아직 녹음 id 없음",
+            onClick: () => pick(it.assign ? it.assign() : it.id),
+          },
+          [
+            it.img
+              ? el("img", { class: "ev-card-thumb", src: it.img, alt: "" })
+              : el("span", { class: "ev-card-icon", text: it.cropOf ? "🔍" : cat.icon }),
+            el("span", { class: "ev-card-text" }, [
+              el("span", {
+                class: "ev-card-name",
+                text: it.cropOf
+                  ? `↳ 핵심 영역 · ${it.name}`
+                  : it.person && it.name.startsWith(`${it.person} · `)
+                  ? `“${it.name.slice(it.person.length + 3)}”`
+                  : it.name,
+              }),
+              it.desc ? el("span", { class: "ev-card-desc", text: it.cropOf ? "이 영역 확대 증거로만 통과" : it.desc }) : null,
+              it.recNote ? el("span", { class: `ev-card-note${it.assign ? " muted" : ""}`, text: it.recNote }) : null,
+              it.id ? el("span", { class: "ev-card-id", text: it.id }) : null,
+            ]),
+            it.id && it.id === current ? el("span", { class: "ev-card-check", text: "✓ 선택됨" }) : null,
+          ]
+        );
+      };
+      // 사진은 핵심 영역과 한 칸에 묶어서 보여 줌
+      const used = new Set();
+      let lastPerson = null;
+      for (const it of list) {
+        const key = it.key || it.id;
+        if (used.has(key)) continue;
+        used.add(key);
+        // 녹음은 인물별로 묶어서 보여 줌
+        if (activeCat === "recording" && it.person && it.person !== lastPerson) {
+          lastPerson = it.person;
+          grid.appendChild(el("div", { class: "ev-picker-subhead", text: `🎙 ${it.person}` }));
+        }
+        if (it.cropOf) {
+          grid.appendChild(el("div", { class: "ev-group" }, [makeCard(it)]));
+          continue;
+        }
+        const crops = list.filter((x) => x.cropOf === it.id);
+        crops.forEach((x) => used.add(x.id));
+        grid.appendChild(crops.length ? el("div", { class: "ev-group" }, [makeCard(it), ...crops.map(makeCard)]) : makeCard(it));
+      }
+    };
+
+    searchInput.addEventListener("input", () => {
+      query = searchInput.value.trim();
+      // 지금 탭에 결과가 없으면 결과가 있는 첫 탭으로 이동
+      if (query && !catalog.some((it) => it.cat === activeCat && matches(it))) {
+        const firstHit = cats.find((c) => catalog.some((it) => it.cat === c.id && matches(it)));
+        if (firstHit) activeCat = firstHit.id;
+      }
+      renderTabs();
+      renderGrid();
+    });
+
+    const modal = el("div", { class: "modal modal-wide ev-picker" }, [
+      el("div", { class: "modal-header" }, [
+        el("h2", { text: title }),
+        el("button", { class: "icon-btn", type: "button", text: "✕", onClick: close }),
+      ]),
+      el("div", { class: "ev-picker-top" }, [searchInput, tabBar]),
+      el("div", { class: "modal-body ev-picker-body" }, [grid]),
+      el("div", { class: "modal-footer" }, [
+        allowEmpty ? el("button", { type: "button", class: "btn btn-danger-ghost", text: emptyLabel, onClick: () => pick("") }) : null,
+        el("div", { class: "spacer" }),
+        el("button", { type: "button", class: "btn btn-ghost", text: "닫기", onClick: close }),
+      ]),
+    ]);
+    backdrop.appendChild(modal);
+    document.body.appendChild(backdrop);
+    renderTabs();
+    renderGrid();
+    const sel = grid.querySelector(".ev-card.selected");
+    if (sel) sel.scrollIntoView({ block: "nearest" });
+    if (!("ontouchstart" in window)) searchInput.focus();
+  }
+
+  // 지금 고른 증거를 보여 주는 버튼. 누르면 모달이 열림.
+  function createEvidenceButton({ value, placeholder = "증거 고르기", catalogOpts = {}, onClick }) {
+    const it = describeEvidenceId(value, getEvidenceCatalog({ includeCrops: true, includeQuiz: true, ...catalogOpts }));
+    const cat = it ? evCatById.get(it.cat) || evCatById.get("other") : null;
+    return el(
+      "button",
+      { type: "button", class: `ev-pick-btn${it ? "" : " is-empty"}${it && it.unknown ? " is-unknown" : ""}`, onClick },
+      it
+        ? [
+            el("span", { class: "ev-pick-icon", text: it.cropOf ? "🔍" : cat.icon }),
+            el("span", { class: "ev-pick-text" }, [
+              el("span", { class: "ev-pick-name", text: it.cropOf ? `${it.cropOfName} · 핵심 영역: ${it.name}` : it.name }),
+              el("span", { class: "ev-pick-sub", text: `${cat.label} · ${it.id}` }),
+            ]),
+            el("span", { class: "ev-pick-change", text: "바꾸기" }),
+          ]
+        : [el("span", { class: "ev-pick-icon", text: "＋" }), el("span", { class: "ev-pick-name", text: placeholder })]
+    );
+  }
+
+  // createSelectField 대신 쓰는 증거 고르기 칸 (단일 값)
+  function createEvidencePickerField({
+    file,
+    section,
+    prop,
+    label,
+    original,
+    kind = "string_name",
+    deleteIfEmpty = false,
+    includeCrops = false,
+    includeQuiz = false,
+    onlyCats = null,
+    placeholder = "증거 고르기",
+    allowEmpty = true,
+    emptyLabel = "선택 해제",
+    onAfterChange = null,
+  }) {
+    const row = el("div", { class: "field-row" });
+    const render = () => {
+      row.innerHTML = "";
+      const current = getFieldValue(file, section, prop, original) || "";
+      const dirty = isFieldDirty(file, section, prop);
+      row.classList.toggle("field-dirty", dirty);
+      const apply = (val) => {
+        setFieldValue(file, section, prop, val, original, kind, "PackedStringArray", { delete_if_empty: deleteIfEmpty });
+        render();
+        if (onAfterChange) onAfterChange(val);
+      };
+      row.appendChild(
+        el("div", { class: "field-label-bar" }, [
+          fieldLabel(label),
+          el("div", { class: "field-meta" }, [
+            dirty ? el("button", { class: "revert-btn", type: "button", text: "↺ 되돌리기", onClick: () => apply(original || "") }) : null,
+          ]),
+        ])
+      );
+      row.appendChild(
+        createEvidenceButton({
+          value: current,
+          placeholder,
+          catalogOpts: { includeCrops, includeQuiz },
+          onClick: () =>
+            openEvidencePicker({
+              title: splitDevLabel(label).text,
+              current,
+              includeCrops,
+              includeQuiz,
+              onlyCats,
+              allowEmpty,
+              emptyLabel,
+              onPick: (id) => apply(id),
+            }),
+        })
+      );
+    };
+    render();
+    return row;
+  }
+
   function getSuspectOptions() {
     const out = [];
     for (const c of (state.data && state.data.clues) || []) {
@@ -829,6 +1211,90 @@
 
     render();
     return wrapper;
+  }
+
+  // 현장 질문의 녹음 설정: 증거용 녹음 체크(evidence_id) / 제시용 녹음 id(record_id)
+  function createRecordingBox({ floor, person, q }) {
+    const box = el("div", { class: "sub-block rec-box" });
+    const render = () => {
+      box.innerHTML = "";
+      const evId = getFieldValue(floor.file, q.sub_id, "evidence_id", q.evidence_id || "");
+      const recId = getFieldValue(floor.file, q.sub_id, "record_id", q.record_id || "");
+      const dirty = isFieldDirty(floor.file, q.sub_id, "evidence_id") || isFieldDirty(floor.file, q.sub_id, "record_id");
+      box.classList.toggle("field-dirty", dirty);
+      const setEv = (v) =>
+        setFieldValue(floor.file, q.sub_id, "evidence_id", v, q.evidence_id || "", "string_name", "PackedStringArray", { delete_if_empty: true });
+      const setRec = (v) =>
+        setFieldValue(floor.file, q.sub_id, "record_id", v, q.record_id || "", "string_name", "PackedStringArray", { delete_if_empty: true });
+      const autoId = () => {
+        const base = `rec_${String(person.id).replace(/^person_/, "")}_${q.id}`.replace(/[^A-Za-z0-9_]/g, "_");
+        const taken = new Set(getEvidenceCatalog({ includeCrops: true, includeQuiz: true }).map((it) => it.id));
+        let id = base;
+        for (let i = 2; taken.has(id); i++) id = `${base}_${i}`;
+        return id;
+      };
+
+      const cb = el("input", { type: "checkbox", checked: Boolean(evId) });
+      cb.addEventListener("change", () => {
+        if (cb.checked) {
+          // 제시용 id가 있으면 그대로 증거용으로 올림 (면담 연결이 끊기지 않게)
+          setEv(recId || autoId());
+          if (recId) setRec("");
+        } else {
+          setEv("");
+        }
+        render();
+      });
+      box.appendChild(
+        el("label", { class: "check-line" }, [
+          cb,
+          el("span", {}, [
+            el("span", { class: "check-line-text", text: "🎙 증거용 녹음으로 남기기" }),
+            el("span", {
+              class: "check-line-hint",
+              text: "체크하면 이 대화가 증거가 되고 핵심 질문이 돼요. 이 인물의 취재가 끝나려면 이 질문을 꼭 물어야 하고, 현장 시간대 진행 조건에도 쓰여요.",
+            }),
+          ]),
+        ])
+      );
+      if (evId) {
+        const input = el("input", { type: "text", class: "field-input rec-id-input", value: evId });
+        input.addEventListener("change", () => {
+          const clean = input.value.trim().replace(/[^A-Za-z0-9_]/g, "_");
+          setEv(clean);
+          render();
+        });
+        box.appendChild(el("div", { class: "rec-id-row" }, [el("span", { class: "rec-id-label", text: "증거 id" }), input]));
+      } else if (recId) {
+        box.appendChild(
+          el("div", { class: "rec-id-row" }, [
+            el("span", { class: "rec-id-label", text: "제시용 녹음 id" }),
+            el("code", { class: "rec-id-code", text: recId }),
+            el("span", { class: "rec-id-hint", text: "면담·법정 정답으로 쓰는 중 · 현장 진행 영향 없음" }),
+            el("button", {
+              type: "button",
+              class: "btn btn-danger-ghost btn-sm",
+              text: "id 떼기",
+              title: "이 id를 정답으로 쓰는 면담·법정 칸은 연결이 끊겨요",
+              onClick: () => {
+                if (!confirm(`제시용 녹음 id "${recId}"를 뗄까요? 이 id를 정답으로 쓰는 면담·법정 칸은 연결이 끊겨요.`)) return;
+                setRec("");
+                render();
+              },
+            }),
+          ])
+        );
+      } else {
+        box.appendChild(
+          el("div", {
+            class: "rec-id-hint",
+            text: "증거로 체크하지 않아도 면담·법정의 증거 고르기 → 🎙 녹음 탭에서 이 대화를 고를 수 있어요.",
+          })
+        );
+      }
+    };
+    render();
+    return box;
   }
 
   function promptNewClue() {
@@ -1218,38 +1684,74 @@
       ])
     );
 
-    const pills = [
-      ["all", "전체"],
-      ["ev", "핵심 증거 (ev)"],
-      ["person", "인물 (person)"],
-      ["photo", "배경 사진 (photo)"],
-    ];
+    // 사진 · 인물 · 녹음 · 메모 (+ 쓰는 증거가 있을 때만 기타)
+    const allClues = state.data.clues;
+    const catCount = (cat) => allClues.filter((c) => clueCategoryOf(c) === cat).length;
+    const recorderOnly = getEvidenceCatalog().filter((it) => it.cat === "recording" && !allClues.some((c) => c.id === it.id));
+    const tabCats = ["photo", "person", "recording", "memo"].concat(catCount("other") > 0 ? ["other"] : []);
+    if (!tabCats.includes(state.clueFilter)) state.clueFilter = "photo";
     frag.appendChild(
       el(
         "div",
         { class: "pill-bar" },
-        pills.map(([id, text]) =>
-          el("button", {
-            class: `pill${state.clueFilter === id ? " active" : ""}`,
-            text,
+        tabCats.map((cat) => {
+          const info = evCatById.get(cat);
+          const n = catCount(cat) + (cat === "recording" ? recorderOnly.length : 0);
+          return el("button", {
+            class: `pill${state.clueFilter === cat ? " active" : ""}`,
+            text: `${info.icon} ${info.label} ${n}`,
+            title: cat === "other" ? "물증·증언 종류의 증거" : "",
             onClick: () => {
-              state.clueFilter = id;
+              state.clueFilter = cat;
               renderWorkspace();
             },
-          })
-        )
+          });
+        })
       )
     );
 
-    const clues = state.data.clues.filter((c) => {
-      if (state.clueFilter === "ev" && !c.filename.startsWith("ev")) return false;
-      if (state.clueFilter === "person" && !c.filename.startsWith("person_")) return false;
-      if (state.clueFilter === "photo" && !c.filename.startsWith("photo_")) return false;
-      return matchesSearch(c.id, c.display_name, c.description, c.photo_caption, c.person_note, c.filename);
+    const clues = allClues.filter((c) => {
+      if (clueCategoryOf(c) !== state.clueFilter) return false;
+      return matchesSearch(c.id, c.display_name, c.description, c.photo_caption, c.person_note, c.filename, c.memo_text, c.transcript_line);
     });
 
+    // 녹음 탭: 현장 인물 질문에서 생기는 녹취(증거 파일이 따로 없는 것)도 같이 보여 줌
+    if (state.clueFilter === "recording" && recorderOnly.length) {
+      frag.appendChild(
+        el("div", { class: "card" }, [
+          el("div", { class: "card-header" }, [
+            el("div", { class: "card-title-group" }, [
+              el("span", { class: "tag tag-ev", text: "🎙 녹음기 녹취" }),
+              el("h3", {
+                class: "card-title",
+                text: `현장 대화 ${recorderOnly.length}개 · 증거용 ${recorderOnly.filter((x) => x.recNote === "증거용 녹음").length} · 제시용 ${recorderOnly.filter((x) => x.recNote === "제시용 녹음").length}`,
+              }),
+            ]),
+          ]),
+          el("div", { class: "card-body" }, [
+            el("div", {
+              class: "fold-hint",
+              text: "현장에서 인물에게 질문하면 모든 대화가 녹음기에 남아요. 증거용 녹음은 현장 탭 질문의 '🎙 증거용 녹음으로 남기기'로 정하고, 나머지 대화도 면담·법정 증거 고르기에서 고르면 제시용 녹음 id가 붙어요.",
+            }),
+            ...recorderOnly
+              .filter((it) => matchesSearch(it.id, it.name, it.desc))
+              .map((it) =>
+                el("div", { class: "rec-row" }, [
+                  el("span", { class: "rec-name", text: it.name }),
+                  el("span", { class: "rec-desc", text: it.desc }),
+                  el("span", { class: `tag ${it.recNote === "증거용 녹음" ? "tag-ev" : "tag-id"}`, text: it.id ? `${it.recNote ? `${it.recNote} · ` : ""}${it.id}` : "id 없음" }),
+                ])
+              ),
+          ]),
+        ])
+      );
+    }
+
     if (clues.length === 0) {
-      frag.appendChild(el("div", { class: "empty-state", text: "조건에 맞는 증거/인물이 없습니다." }));
+      const info = evCatById.get(state.clueFilter);
+      if (!(state.clueFilter === "recording" && recorderOnly.length)) {
+        frag.appendChild(el("div", { class: "empty-state", text: `조건에 맞는 ${info ? info.label : ""} 증거가 없습니다.` }));
+      }
       return frag;
     }
 
@@ -1821,12 +2323,13 @@
               label: "답변 대사 (lines)",
               original: q.lines,
             }),
+            createRecordingBox({ floor, person: p, q }),
             createClueEvidencePicker({
               file: floor.file,
               section: q.sub_id,
               cluePathOriginal: q.clue_path || "",
               evidenceIdOriginal: q.evidence_id || "",
-              allowRecorder: true,
+              allowRecorder: false,
             }),
             q.has_variant
               ? createArrayField({
@@ -2953,14 +3456,14 @@
           );
         }
         resolveChildren.push(
-          createSelectField({
+          createEvidencePickerField({
             file: sess.file,
             section: ch.sub_id,
             prop: "clue_id",
             label: "정답 증거 (clue_id)",
             original: ch.clue_id || "",
-            options: evOpts,
-            kind: "string_name",
+            includeCrops: true,
+            placeholder: "정답 증거 고르기",
             onAfterChange: () => renderWorkspace(),
           })
         );
@@ -3243,20 +3746,16 @@
               : null,
             fuMode === "evidence" || fuMode === "both"
               ? (() => {
-                  const curPresClue = getFieldValue(sess.file, fu.sub_id, "present_clue_id", fu.present_clue_id || "");
-                  const fuEvOpts = allEvOpts.filter((o) => !o.id.startsWith("mc_")).map((o) => ({ value: o.id, label: o.label }));
-                  if (curPresClue && !fuEvOpts.some((o) => o.value === curPresClue)) {
-                    fuEvOpts.unshift({ value: curPresClue, label: `[직접지정] ${curPresClue}` });
-                  }
-                  fuEvOpts.unshift({ value: "", label: "(지정 안 함 — 이 진술의 다른 유효 증거 허용)" });
-                  return createSelectField({
+                  return createEvidencePickerField({
                     file: sess.file,
                     section: fu.sub_id,
                     prop: "present_clue_id",
                     label: "더 내야 하는 정답 증거 (present_clue_id)",
                     original: fu.present_clue_id || "",
-                    options: fuEvOpts,
-                    kind: "string_name",
+                    includeCrops: true,
+                    placeholder: "지정 안 함 — 이 진술의 다른 유효 증거 허용",
+                    emptyLabel: "지정 안 함으로 되돌리기",
+                    onAfterChange: () => renderWorkspace(),
                   });
                 })()
               : null,
@@ -4238,7 +4737,6 @@
       wrapper.innerHTML = "";
       const currentArr = [...getFieldValue(file, section, prop, origArr)];
       const dirty = isFieldDirty(file, section, prop);
-      const allEvOpts = getAllEvidenceOptions();
 
       const revertBtn = el("button", {
         class: "revert-btn",
@@ -4255,12 +4753,17 @@
         class: "btn btn-ghost btn-sm",
         text: "+ 정답 증거 추가",
         type: "button",
-        onClick: () => {
-          const first = allEvOpts[0] ? allEvOpts[0].id : "";
-          const next = [...currentArr, first];
-          setFieldValue(file, section, prop, next, origArr, "string_name_array");
-          renderList();
-        },
+        onClick: () =>
+          openEvidencePicker({
+            title: `${splitDevLabel(label).text} — 추가할 증거`,
+            includeQuiz: true,
+            onPick: (id) => {
+              if (!id) return;
+              const next = [...getFieldValue(file, section, prop, origArr), id];
+              setFieldValue(file, section, prop, next, origArr, "string_name_array");
+              renderList();
+            },
+          }),
       });
 
       wrapper.appendChild(
@@ -4279,22 +4782,22 @@
 
       const listEl = el("div", { class: "line-list" });
       currentArr.forEach((evId, idx) => {
-        const opts = allEvOpts.map((o) => ({ value: o.id, label: o.label }));
-        if (evId && !opts.some((o) => o.value === evId)) {
-          opts.unshift({ value: evId, label: `[직접지정] ${evId}` });
-        }
-        opts.unshift({ value: "", label: "(정답 증거 선택)" });
-
-        const sel = el(
-          "select",
-          { class: "field-input" },
-          opts.map((o) => el("option", { value: o.value, text: o.label, selected: o.value === evId }))
-        );
-        sel.addEventListener("change", () => {
-          const next = [...getFieldValue(file, section, prop, origArr)];
-          next[idx] = sel.value;
-          setFieldValue(file, section, prop, next, origArr, "string_name_array");
-          renderList();
+        const sel = createEvidenceButton({
+          value: evId,
+          placeholder: "정답 증거 고르기",
+          onClick: () =>
+            openEvidencePicker({
+              title: `${splitDevLabel(label).text} #${idx + 1}`,
+              current: evId,
+              includeQuiz: true,
+              onPick: (id) => {
+                if (!id) return;
+                const next = [...getFieldValue(file, section, prop, origArr)];
+                next[idx] = id;
+                setFieldValue(file, section, prop, next, origArr, "string_name_array");
+                renderList();
+              },
+            }),
         });
 
         const delBtn = el("button", {
@@ -4930,26 +5433,7 @@
       const personClues = (state.data.clues || []).filter(
         (c) => Number(getFieldValue(c.file, "__resource__", "kind", c.kind)) === 3 || c.id.startsWith("person_")
       );
-      const makePersonOpts = (curId) => {
-        const opts = personClues.map((c) => ({
-          value: c.id,
-          label: `${getFieldValue(c.file, "__resource__", "display_name", c.display_name) || c.id} (${c.id})`,
-        }));
-        if (curId && !opts.some((o) => o.value === curId)) {
-          opts.unshift({ value: curId, label: `[직접지정] ${curId}` });
-        }
-        opts.unshift({ value: "", label: "(인물 선택)" });
-        return opts;
-      };
       const allEvOpts = getAllEvidenceOptions();
-      const makeEvOpts = (curId) => {
-        const opts = allEvOpts.map((o) => ({ value: o.id, label: o.label }));
-        if (curId && !opts.some((o) => o.value === curId)) {
-          opts.unshift({ value: curId, label: `[직접지정] ${curId}` });
-        }
-        opts.unshift({ value: "", label: "(기준 증거·객관식 선택)" });
-        return opts;
-      };
       const makeEndingOpts = (emptyLabel) => [
         { value: "", label: emptyLabel },
         ...court.endings.map((e) => ({
@@ -4969,14 +5453,14 @@
             ]),
           ]),
           el("div", { class: "card-body" }, [
-            createSelectField({
+            createEvidencePickerField({
               file: court.file,
               section: inv.sub_id,
               prop: "culprit_clue_id",
               label: "진범으로 지목할 인물 (culprit_clue_id)",
               original: inv.culprit_clue_id || "",
-              options: makePersonOpts(curCulpritId),
-              kind: "string_name",
+              onlyCats: ["person"],
+              placeholder: "인물 고르기",
               onAfterChange: () => renderWorkspace(),
             }),
             createEvidenceListField({
@@ -5103,24 +5587,24 @@
               kind: "int",
               onAfterChange: () => renderWorkspace(),
             }),
-            createSelectField({
+            createEvidencePickerField({
               file: court.file,
               section: rule.sub_id,
               prop: "clue_id",
               label: "기준 증거 · 객관식 반박 (clue_id)",
               original: rule.clue_id || "",
-              options: makeEvOpts(curClue),
-              kind: "string_name",
+              includeQuiz: true,
+              placeholder: "기준 증거·객관식 고르기",
               onAfterChange: () => renderWorkspace(),
             }),
-            createSelectField({
+            createEvidencePickerField({
               file: court.file,
               section: rule.sub_id,
               prop: "suspect_clue_id",
               label: "오판으로 지목될 인물 (suspect_clue_id)",
               original: rule.suspect_clue_id || "",
-              options: makePersonOpts(curSusp),
-              kind: "string_name",
+              onlyCats: ["person"],
+              placeholder: "인물 고르기",
               onAfterChange: () => renderWorkspace(),
             }),
             createTextField({
@@ -5197,14 +5681,14 @@
             ]),
           ]),
           el("div", { class: "card-body" }, [
-            createSelectField({
+            createEvidencePickerField({
               file: court.file,
               section: inv.sub_id,
               prop: "wrong_suspect_clue_id",
               label: "기본 오판 인물 (wrong_suspect_clue_id)",
               original: inv.wrong_suspect_clue_id || "",
-              options: makePersonOpts(curWrongId),
-              kind: "string_name",
+              onlyCats: ["person"],
+              placeholder: "인물 고르기",
               onAfterChange: () => renderWorkspace(),
             }),
             createTextField({
