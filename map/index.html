@@ -634,6 +634,7 @@ function renderSide() {
             <div style="font-weight:700;font-size:13px">${esc(p.name)} ${onCur ? '<span class="badge" style="margin-left:4px">현재 층</span>' : ''}</div>
             <div class="note" style="margin:2px 0 0">${esc(p.id)} · ${pl ? `${esc(pl.floor.name)} (${pl.item.x}, ${pl.item.y})` : '미배치'}</div>
           </div>
+          <button data-act="replacePersonImg" data-pid="${esc(p.id)}" title="이 인물 PNG 이미지 교체" style="padding:4px 7px;font-size:12px;flex:none">🖼</button>
           <select data-personfloor="${esc(p.id)}" style="width:auto;min-width:74px;padding:4px 6px;font-size:12px" title="배치할 층 선택">${floorOpts}</select>
         </div>`;
       }
@@ -659,10 +660,13 @@ function renderItem() {
     const floorOpts = [`<option value="-1">미배치</option>`]
       .concat(P.floors.map((fl, fi) => `<option value="${fi}" ${fi === cur ? 'selected' : ''}>${esc(fl.name)}</option>`))
       .join('');
-    let h = `<div class="preview"><img alt="" src="${a ? a.data : ''}"><div><b>${esc(it.name)}</b><div class="note">ID: ${esc(it.id)} · 지정된 게임 인물 (배치 전용)</div></div></div>`;
+    let h = `<div class="preview"><img alt="" src="${a ? a.data : ''}"><div><b>${esc(it.name)}</b><div class="note">ID: ${esc(it.id)}${a ? ` · ${a.w}×${a.h}px · ${esc(a.file)}.png${a.temp ? ' (임시)' : ''}` : ''}</div></div></div>`;
+    h += `<div class="btns"><button data-act="replacePersonImg" data-pid="${esc(it.id)}" class="primary">🖼 이 인물 PNG 이미지 교체</button></div>`;
+    h += `<p class="note">교체한 PNG는 <code>assets/art/chars/${esc(slug(it.id) || 'char')}.png</code>로 이 인물에게만 전용 저장돼요.</p>`;
     h += `<div class="h">배치 설정</div>`;
     h += `<div class="row"><span>배치 층</span><select data-personfloor="${esc(it.id)}">${floorOpts}</select></div>`;
     h += `<div class="row"><span>발 위치</span><div class="pair"><input type="number" data-it="x" value="${it.x}"><input type="number" data-it="y" value="${it.y}"></div></div>`;
+    h += `<div class="row"><span>크기</span><select data-it="scale">${[0.25, 0.5, 0.75, 1, 1.25, 1.5, 2].map(v => `<option value="${v}" ${+it.scale === v ? 'selected' : ''}>${v * 100}%</option>`).join('')}${[0.25, 0.5, 0.75, 1, 1.25, 1.5, 2].includes(+it.scale) ? '' : `<option selected value="${it.scale}">${Math.round(it.scale * 100)}%</option>`}</select></div>`;
     h += `<div class="row"><span>방향</span><label><input type="checkbox" data-it="flip" ${it.flip ? 'checked' : ''}> 좌우 반전</label></div>`;
     h += `<div class="btns"><button data-act="delItem" class="danger">배치에서 빼기</button><button data-act="deselect">인물 목록</button></div>`;
     h += `<p class="note">맵에서 끌어서 위치를 바꾸거나 위 '배치 층'에서 원하는 층으로 바로 옮길 수 있어요. 게임에도 그 층과 위치로 그대로 반영돼요.</p>`;
@@ -701,9 +705,16 @@ function renderAsset() {
   else h += `<p class="note">이미지의 아래 가운데가 발 위치예요. 2배 해상도 그림이면 놓은 뒤 크기를 50%로 하세요.</p>`;
   sBody.innerHTML = h;
 }
-let uploadTarget = null;   // {kind} new asset | {replace:id}
+let uploadTarget = null;   // {kind} new asset | {replace:id} | {replacePerson:personId}
 sBody.addEventListener('click', e => {
   if (e.target.closest('select[data-personfloor]')) return;
+  const rpi = e.target.closest('[data-act="replacePersonImg"]');
+  if (rpi) {
+    uploadTarget = { replacePerson: rpi.dataset.pid };
+    $('upIn').multiple = false;
+    $('upIn').click();
+    return;
+  }
   const pp = e.target.closest('[data-personpick]');
   if (pp) {
     const pid = pp.dataset.personpick;
@@ -757,6 +768,30 @@ $('upIn').onchange = async e => {
   const read = f => new Promise(res => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(f); });
   const toPng = data => new Promise(res => { const im = new Image(); im.onload = () => { const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight; c.getContext('2d').drawImage(im, 0, 0); res({ data: data.startsWith('data:image/png') ? data : c.toDataURL('image/png'), w: im.naturalWidth, h: im.naturalHeight }); }; im.onerror = () => res(null); im.src = data; });
   pushUndo();
+  if (uploadTarget && uploadTarget.replacePerson) {
+    const pid = uploadTarget.replacePerson;
+    const r = await toPng(await read(files[0])); if (!r) return toast('이미지를 읽지 못했어요');
+    syncRosterFromProject();
+    const rp = rosterPeople.find(p => p.id === pid);
+    const targetFile = slug(pid) || 'char';
+    let a = P.assets.find(x => x.kind === 'person' && !x.temp && x.file === targetFile);
+    if (a) {
+      Object.assign(a, r, { temp: false });
+      images.delete(a.id);
+    } else {
+      a = { id: nextId('a', P.assets), kind: 'person', label: rp?.name || pid, file: uniqueFile(targetFile), ...r, temp: false };
+      P.assets.push(a);
+    }
+    if (rp) rp.asset = a.id;
+    for (const fl of P.floors) {
+      for (const it of fl.items) {
+        if (it.id === pid && asset(it.asset)?.kind === 'person') it.asset = a.id;
+      }
+    }
+    changed();
+    toast(`${rp?.name || pid} 이미지 교체 완료 (assets/art/chars/${a.file}.png)`);
+    return;
+  }
   if (uploadTarget && uploadTarget.replace) {
     const a = asset(uploadTarget.replace), r = await toPng(await read(files[0])); if (!r) return toast('이미지를 읽지 못했어요');
     Object.assign(a, r, { temp: false }); if (a.file.startsWith('tmp_')) a.file = uniqueFile(slug(files[0].name) || a.file.replace(/^tmp_/, ''));
