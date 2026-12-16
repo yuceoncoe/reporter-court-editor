@@ -2574,8 +2574,8 @@
           class: "btn btn-primary btn-sm",
           text: "+ 새 면담 진술 추가",
           onClick: () => {
-            const subId = nextUniqueSubId("Statement_s", sess.statements.map((x) => x.sub_id));
-            const stId = `s${sess.statements.length + 1}`;
+            const stId = nextVisibleStatementId();
+            const subId = uniqueSubId("Statement", stId, sess.statements.map((x) => x.sub_id));
             const newSt = {
               sub_id: subId,
               id: stId,
@@ -2603,8 +2603,8 @@
           class: "btn btn-ghost btn-sm",
           text: "+ 새 기자 질문 선택지 추가",
           onClick: () => {
-            const subId = nextUniqueSubId("Choice_c", sess.choices.map((x) => x.sub_id));
-            const chId = `c${sess.choices.length + 1}`;
+            const chId = nextChoiceId("");
+            const subId = uniqueSubId("Choice", chId, sess.choices.map((x) => x.sub_id));
             const newChoice = {
               sub_id: subId,
               id: chId,
@@ -2744,15 +2744,65 @@
       return false;
     }
 
-    function insertStatementAfter(afterSt, isHidden = false) {
-      const subId = nextUniqueSubId("Statement_s", sess.statements.map((x) => x.sub_id));
-      const existingNums = sess.statements
-        .map((x) => {
-          const m = /^s(\d+)$/.exec(x.id);
-          return m ? Number(m[1]) : 0;
-        });
-      const nextNum = Math.max(sess.statements.length, ...existingNums) + 1;
-      const stId = `s${nextNum}`;
+    // 구조 id 규칙 (게임 데이터와 같음)
+    //   진술 s01, s02… · 숨김 진술은 해금한 진술 뒤에 a, b, c (s08 → s08a → s08b)
+    //   해금 연결 없는 숨김 진술 x01 · 객관식 보기 s05_q1 · 꼬리 질문 보기 s02_fu_w1
+    //   기자 질문 s01_c1 · 객관식 증거 mc_s05 · 묶음 id Statement_s05, Challenge_s05, FollowUp_s05
+    function pad2(n) {
+      return String(n).padStart(2, "0");
+    }
+    function nextVisibleStatementId() {
+      const used = new Set(sess.statements.map((x) => x.id));
+      let n =
+        Math.max(
+          0,
+          ...sess.statements.map((x) => {
+            const m = /^s(\d+)$/.exec(x.id);
+            return m ? Number(m[1]) : 0;
+          })
+        ) + 1;
+      while (used.has(`s${pad2(n)}`)) n++;
+      return `s${pad2(n)}`;
+    }
+    function nextHiddenStatementId(parentId) {
+      const used = new Set(sess.statements.map((x) => x.id));
+      if (!parentId) {
+        let n = 1;
+        while (used.has(`x${pad2(n)}`)) n++;
+        return `x${pad2(n)}`;
+      }
+      const m = /^([a-z]\d+)([a-z]*)$/.exec(parentId);
+      const prefix = m ? m[1] + m[2].slice(0, -1) : `${parentId}_`;
+      let code = m && m[2] ? m[2].charCodeAt(m[2].length - 1) + 1 : 97;
+      while (code <= 122 && used.has(prefix + String.fromCharCode(code))) code++;
+      if (code <= 122) return prefix + String.fromCharCode(code);
+      let n = 2;
+      while (used.has(`${parentId}_${n}`)) n++;
+      return `${parentId}_${n}`;
+    }
+    function uniqueSubId(prefix, id, existingIds) {
+      const used = new Set(existingIds);
+      let cand = `${prefix}_${id}`;
+      for (let n = 2; used.has(cand); n++) cand = `${prefix}_${id}_${n}`;
+      return cand;
+    }
+    function nextOptionId(stId, kind, list) {
+      const used = new Set((list || []).map((o) => o.id));
+      let n = 1;
+      while (used.has(`${stId}_${kind}${n}`)) n++;
+      return `${stId}_${kind}${n}`;
+    }
+    function nextChoiceId(afterStmtId) {
+      const base = afterStmtId || "x";
+      const used = new Set(sess.choices.map((c) => c.id));
+      let n = 1;
+      while (used.has(`${base}_c${n}`)) n++;
+      return `${base}_c${n}`;
+    }
+
+    function insertStatementAfter(afterSt, isHidden = false, parentId = null) {
+      const stId = isHidden ? nextHiddenStatementId(parentId) : nextVisibleStatementId();
+      const subId = uniqueSubId("Statement", stId, sess.statements.map((x) => x.sub_id));
       const newSt = {
         sub_id: subId,
         id: stId,
@@ -2896,7 +2946,7 @@
 
     // 숨김 진술을 새로 만들어 반박/질문에 연결하고, 설정창과 노드 화면을 그쪽으로 옮김
     function createLinkedHiddenStatement(afterSt, sourceSubId, sourceOriginal, label) {
-      const child = insertStatementAfter(afterSt, true);
+      const child = insertStatementAfter(afterSt, true, afterSt.id);
       setFieldValue(sess.file, sourceSubId, "reveal_statement_id", child.id, sourceOriginal || "", "string_name");
       state.selectedInterviewNode = { sessionIdx: state.interviewSubTab, type: "statement", subId: child.sub_id };
       state.flashNodeSub = child.sub_id;
@@ -3040,7 +3090,7 @@
         }
         if (!ch) {
           const allChIds = sess.statements.flatMap((s) => s.challenges.map((c) => c.sub_id));
-          const subId = nextUniqueSubId(`Challenge_${st.id}`, allChIds);
+          const subId = uniqueSubId("Challenge", st.id, allChIds);
           if (nextMode === "evidence") {
             const firstEv = allEvOpts.find((o) => !o.id.startsWith("mc_"));
             const evId = firstEv ? firstEv.id : "";
@@ -3070,14 +3120,15 @@
               with_level_lines: hasLevelLinesInSess,
             });
           } else {
-            const mcId = nextUniqueSubId(`mc_${st.id}`, sess.statements.flatMap((s) => s.challenges.map((c) => c.clue_id)));
+            const usedMc = sess.statements.flatMap((s) => s.challenges.map((c) => c.clue_id));
+            const mcId = usedMc.includes(`mc_${st.id}`) ? uniqueSubId("mc", st.id, usedMc) : `mc_${st.id}`;
             const usedOpts = allOptionSubIds();
-            const opt1Sub = nextUniqueSubId("QuizOpt", usedOpts);
+            const opt1Sub = uniqueSubId("QuizOpt", `${st.id}_q1`, usedOpts);
             usedOpts.push(opt1Sub);
-            const opt2Sub = nextUniqueSubId("QuizOpt", usedOpts);
+            const opt2Sub = uniqueSubId("QuizOpt", `${st.id}_q2`, usedOpts);
             const starterOpts = [
-              { sub_id: opt1Sub, id: "opt_1", text: "정답 선택지", is_correct: true, detective_line: "", reporter_lines: [] },
-              { sub_id: opt2Sub, id: "opt_2", text: "오답 선택지", is_correct: false, detective_line: "", reporter_lines: [] },
+              { sub_id: opt1Sub, id: `${st.id}_q1`, text: "정답 선택지", is_correct: true, detective_line: "", reporter_lines: [] },
+              { sub_id: opt2Sub, id: `${st.id}_q2`, text: "오답 선택지", is_correct: false, detective_line: "", reporter_lines: [] },
             ];
             const newCh = {
               sub_id: subId,
@@ -3123,12 +3174,12 @@
           if (!ch.quiz_options || ch.quiz_options.length === 0) {
             ch.quiz_options = [];
             const used = allOptionSubIds();
-            const sub1 = nextUniqueSubId("QuizOpt", used);
+            const sub1 = uniqueSubId("QuizOpt", `${st.id}_q1`, used);
             used.push(sub1);
-            const sub2 = nextUniqueSubId("QuizOpt", used);
+            const sub2 = uniqueSubId("QuizOpt", `${st.id}_q2`, used);
             for (const opt of [
-              { sub_id: sub1, id: "opt_1", text: "정답 선택지", is_correct: true, detective_line: "", reporter_lines: [] },
-              { sub_id: sub2, id: "opt_2", text: "오답 선택지", is_correct: false, detective_line: "", reporter_lines: [] },
+              { sub_id: sub1, id: `${st.id}_q1`, text: "정답 선택지", is_correct: true, detective_line: "", reporter_lines: [] },
+              { sub_id: sub2, id: `${st.id}_q2`, text: "오답 선택지", is_correct: false, detective_line: "", reporter_lines: [] },
             ]) {
               ch.quiz_options.push(opt);
               pushStructuralOp({
@@ -3415,8 +3466,8 @@
             class: "btn btn-ghost btn-sm",
             text: "+ 보기 추가",
             onClick: () => {
-                  const subId = nextUniqueSubId("QuizOpt", allOptionSubIds());
-                  const qId = `opt_${(ch.quiz_options || []).length + 1}`;
+                  const qId = nextOptionId(st.id, "q", ch.quiz_options);
+                  const subId = uniqueSubId("QuizOpt", qId, allOptionSubIds());
                   const newOpt = {
                     sub_id: subId,
                     id: qId,
@@ -3473,14 +3524,14 @@
                   class: "btn btn-ghost btn-sm",
                   text: "+ 꼬리 질문 추가",
                   onClick: () => {
-                  const fuSubId = nextUniqueSubId(`FollowUp_${st.id}`, allFollowUpSubIds());
+                  const fuSubId = uniqueSubId("FollowUp", st.id, allFollowUpSubIds());
                   const usedOpts = allOptionSubIds();
-                  const w1Sub = nextUniqueSubId("Witness", usedOpts);
+                  const w1Sub = uniqueSubId("Witness", `${st.id}_fu_w1`, usedOpts);
                   usedOpts.push(w1Sub);
-                  const w2Sub = nextUniqueSubId("Witness", usedOpts);
+                  const w2Sub = uniqueSubId("Witness", `${st.id}_fu_w2`, usedOpts);
                   const starterWitnesses = [
-                    { sub_id: w1Sub, id: "opt_1", text: "정답 선택지", is_correct: true, detective_line: "", reporter_lines: [] },
-                    { sub_id: w2Sub, id: "opt_2", text: "오답 선택지", is_correct: false, detective_line: "", reporter_lines: [] },
+                    { sub_id: w1Sub, id: `${st.id}_fu_w1`, text: "정답 선택지", is_correct: true, detective_line: "", reporter_lines: [] },
+                    { sub_id: w2Sub, id: `${st.id}_fu_w2`, text: "오답 선택지", is_correct: false, detective_line: "", reporter_lines: [] },
                   ];
                   ch.follow_up = {
                     sub_id: fuSubId,
@@ -3540,12 +3591,12 @@
               if (!fu.witnesses || fu.witnesses.length === 0) {
                 fu.witnesses = [];
                 const used = allOptionSubIds();
-                const s1 = nextUniqueSubId("Witness", used);
+                const s1 = uniqueSubId("Witness", `${st.id}_fu_w1`, used);
                 used.push(s1);
-                const s2 = nextUniqueSubId("Witness", used);
+                const s2 = uniqueSubId("Witness", `${st.id}_fu_w2`, used);
                 for (const w of [
-                  { sub_id: s1, id: "opt_1", text: "정답 선택지", is_correct: true, detective_line: "", reporter_lines: [] },
-                  { sub_id: s2, id: "opt_2", text: "오답 선택지", is_correct: false, detective_line: "", reporter_lines: [] },
+                  { sub_id: s1, id: `${st.id}_fu_w1`, text: "정답 선택지", is_correct: true, detective_line: "", reporter_lines: [] },
+                  { sub_id: s2, id: `${st.id}_fu_w2`, text: "오답 선택지", is_correct: false, detective_line: "", reporter_lines: [] },
                 ]) {
                   fu.witnesses.push(w);
                   pushStructuralOp({
@@ -3575,12 +3626,12 @@
               if (!fu.witnesses || fu.witnesses.length === 0) {
                 fu.witnesses = [];
                 const used = allOptionSubIds();
-                const s1 = nextUniqueSubId("Witness", used);
+                const s1 = uniqueSubId("Witness", `${st.id}_fu_w1`, used);
                 used.push(s1);
-                const s2 = nextUniqueSubId("Witness", used);
+                const s2 = uniqueSubId("Witness", `${st.id}_fu_w2`, used);
                 for (const w of [
-                  { sub_id: s1, id: "opt_1", text: "정답 선택지", is_correct: true, detective_line: "", reporter_lines: [] },
-                  { sub_id: s2, id: "opt_2", text: "오답 선택지", is_correct: false, detective_line: "", reporter_lines: [] },
+                  { sub_id: s1, id: `${st.id}_fu_w1`, text: "정답 선택지", is_correct: true, detective_line: "", reporter_lines: [] },
+                  { sub_id: s2, id: `${st.id}_fu_w2`, text: "오답 선택지", is_correct: false, detective_line: "", reporter_lines: [] },
                 ]) {
                   fu.witnesses.push(w);
                   pushStructuralOp({
@@ -3730,8 +3781,8 @@
               actions: [
                 fuMode !== "evidence"
                   ? el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "+ 보기 추가", onClick: () => {
-                        const subId = nextUniqueSubId("Witness", allOptionSubIds());
-                        const wId = `witness_${fu.witnesses.length + 1}`;
+                        const wId = nextOptionId(st.id, "fu_w", fu.witnesses);
+                        const subId = uniqueSubId("Witness", wId, allOptionSubIds());
                         const newW = {
                           sub_id: subId,
                           id: wId,
@@ -3990,8 +4041,8 @@
           tone: attachedChoices.length ? "" : "muted",
           actions: [
             el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "+ 기자 질문 추가", onClick: () => {
-              const subId = nextUniqueSubId("Choice_c", sess.choices.map((x) => x.sub_id));
-              const chId = `c${sess.choices.length + 1}`;
+              const chId = nextChoiceId(st.id);
+              const subId = uniqueSubId("Choice", chId, sess.choices.map((x) => x.sub_id));
               const newChoice = {
                 sub_id: subId,
                 id: chId,
@@ -4113,7 +4164,22 @@
               class: "btn btn-danger-ghost btn-sm",
               text: "진술 삭제",
               onClick: () => {
-                if (!confirm(`진술 ${st.id}를 삭제할까요?`)) return;
+                const linkedChoices = sess.choices.filter(
+                  (c) => getFieldValue(sess.file, c.sub_id, "available_after_statement_id", c.available_after_statement_id || "") === st.id
+                );
+                if (
+                  !confirm(
+                    `진술 ${st.id}를 삭제할까요?` +
+                      (linkedChoices.length ? `\n이 진술에 붙은 기자 질문 ${linkedChoices.length}개는 '진술에 안 붙은 질문'으로 남아요.` : "") +
+                      "\n이 진술을 해금하던 반박·질문의 해금 연결은 함께 지워져요."
+                  )
+                )
+                  return;
+                // 지워질 진술을 가리키던 해금 연결·소속 진술을 비워서 끊어진 id가 남지 않게 함
+                clearUnlockLinksTo(st.id);
+                for (const c of linkedChoices) {
+                  setFieldValue(sess.file, c.sub_id, "available_after_statement_id", "", c.available_after_statement_id || "", "string_name");
+                }
                 const idx = sess.statements.indexOf(st);
                 if (idx >= 0) sess.statements.splice(idx, 1);
                 if (state.selectedInterviewNode && state.selectedInterviewNode.subId === st.sub_id) {
@@ -5719,10 +5785,13 @@
     const addRegion = (shape) => {
       if (!selectedClue) return;
       const entry = getOrCreatePhotoEntry(selectedClue.id);
-      const n = entry.regions.length + 1;
+      // 핵심 영역 id: 사진id__r번호 (게임 확대 증거 id는 crop_사진id__r번호)
+      const usedRegionIds = new Set(entry.regions.map((r) => r.region_id));
+      let n = entry.regions.length + 1;
+      while (usedRegionIds.has(`${selectedClue.id}__r${n}`)) n++;
       entry.regions.push({
         sub_id: `r_${selectedClue.id}_${n}`,
-        region_id: `${selectedClue.id}_region_${n}`,
+        region_id: `${selectedClue.id}__r${n}`,
         shape,
         rect: { x: 0.35, y: 0.35, w: 0.25, h: 0.22 },
         circle_center: { x: 0.5, y: 0.5 },
@@ -6805,6 +6874,7 @@
   // 저장 전 수정과 화면 상태를 기기(IndexedDB)에 계속 보관했다가 다시 열 때 되살림.
   // ---------------------------------------------------------------------------
   const SNAPSHOT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+  const SNAPSHOT_VERSION = 2; // 2: 증거·면담 id 구조 변경(2026-12-16)
   let snapshotTimer = null;
   let snapshotReady = false; // 첫 로드(복구 포함)가 끝나기 전에는 보관하지 않음
 
@@ -6874,7 +6944,7 @@
     const kv = window.EditorStorage.kv;
     if (!snapshotReady || !state.backend || !state.data || !kv) return;
     const rec = {
-      v: 1,
+      v: SNAPSHOT_VERSION,
       savedAt: Date.now(),
       base: state.backend.headCommitSha || null,
       ui: collectUiState(),
@@ -6905,7 +6975,8 @@
     const kv = window.EditorStorage.kv;
     if (!kv || !state.backend) return null;
     const rec = await kv.get(snapshotKey());
-    if (!rec || rec.v !== 1 || Date.now() - rec.savedAt > SNAPSHOT_MAX_AGE_MS) return null;
+    // 버전이 다른 보관본(예: 2026-12-16 id 변경 전)은 옛 id를 담고 있으니 되살리지 않음
+    if (!rec || rec.v !== SNAPSHOT_VERSION || Date.now() - rec.savedAt > SNAPSHOT_MAX_AGE_MS) return null;
     let restoredCount = 0;
     if (rec.dirty) {
       try {
