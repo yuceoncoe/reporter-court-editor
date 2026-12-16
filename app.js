@@ -6673,8 +6673,106 @@
     }
   }
 
+  // 저장 전 검사: 해금 연결이 없는 숨김 진술, 없는 진술을 해금하는 연결
+  function findInterviewLinkProblems() {
+    const problems = [];
+    const sessions = (state.data && state.data.interviews && state.data.interviews.sessions) || [];
+    sessions.forEach((sess, sessionIdx) => {
+      const ids = new Set(sess.statements.map((st) => st.id));
+      const revealed = new Set();
+      const checkReveal = (srcLabel, srcStmt, file, subId, orig) => {
+        const target = getFieldValue(file, subId, "reveal_statement_id", orig || "");
+        if (!target) return;
+        if (ids.has(target)) revealed.add(target);
+        else
+          problems.push({
+            sessionIdx,
+            session: sess.title,
+            stmt: srcStmt,
+            text: `${srcLabel}이(가) 없는 진술 ${target}을(를) 해금하도록 되어 있어요. 해금 대상을 고르거나 비워 주세요.`,
+          });
+      };
+      for (const st of sess.statements) {
+        for (const ch of st.challenges || []) checkReveal(`진술 ${st.id}의 반박`, st, sess.file, ch.sub_id, ch.reveal_statement_id);
+      }
+      for (const c of sess.choices || []) {
+        const after = getFieldValue(sess.file, c.sub_id, "available_after_statement_id", c.available_after_statement_id || "");
+        const owner = sess.statements.find((st) => st.id === after) || null;
+        checkReveal(`기자 질문 ${c.id}`, owner, sess.file, c.sub_id, c.reveal_statement_id);
+      }
+      for (const st of sess.statements) {
+        const hidden = Boolean(getFieldValue(sess.file, st.sub_id, "is_hidden", st.is_hidden));
+        if (hidden && !revealed.has(st.id)) {
+          problems.push({
+            sessionIdx,
+            session: sess.title,
+            stmt: st,
+            text: `숨김 진술 ${st.id}을(를) 해금하는 반박·기자 질문이 없어요. 게임에서 절대 나오지 않으니 해금 연결을 만들거나, 숨김을 끄거나, 진술을 지워 주세요.`,
+          });
+        }
+      }
+    });
+    return problems;
+  }
+
+  function showSaveBlockedModal(problems) {
+    const backdrop = el("div", { class: "modal-backdrop ev-picker-backdrop" });
+    const close = () => backdrop.remove();
+    backdrop.addEventListener("mousedown", (e) => {
+      if (e.target === backdrop) close();
+    });
+    const goTo = (pr) => {
+      close();
+      closeModal("modal-diff");
+      state.activeTab = "interviews";
+      state.interviewSubTab = pr.sessionIdx;
+      state.dialogueViewMode = "node";
+      if (pr.stmt) {
+        state.selectedInterviewNode = { sessionIdx: pr.sessionIdx, type: "statement", subId: pr.stmt.sub_id };
+        state.flashNodeSub = pr.stmt.sub_id;
+      }
+      $$(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.tab === "interviews"));
+      renderWorkspace();
+    };
+    backdrop.appendChild(
+      el("div", { class: "modal save-blocked" }, [
+        el("div", { class: "modal-header" }, [
+          el("h2", { text: "⚠ 저장할 수 없어요" }),
+          el("button", { class: "icon-btn", type: "button", text: "✕", onClick: close }),
+        ]),
+        el("div", { class: "modal-body" }, [
+          el("p", {
+            class: "save-blocked-lead",
+            text: `면담 진술의 해금 연결에 문제가 ${problems.length}개 있어요. 고친 뒤에 다시 저장해 주세요. (저장하지 않은 수정은 그대로 남아 있어요)`,
+          }),
+          ...problems.map((pr) =>
+            el("div", { class: "save-blocked-row" }, [
+              el("div", { class: "save-blocked-text" }, [
+                el("span", { class: "save-blocked-session", text: pr.session }),
+                el("span", { text: pr.text }),
+              ]),
+              pr.stmt
+                ? el("button", { type: "button", class: "btn btn-ghost btn-sm", text: `진술 ${pr.stmt.id}로 가기`, onClick: () => goTo(pr) })
+                : null,
+            ])
+          ),
+        ]),
+        el("div", { class: "modal-footer" }, [
+          el("div", { class: "spacer" }),
+          el("button", { type: "button", class: "btn btn-primary", text: "확인", onClick: close }),
+        ]),
+      ])
+    );
+    document.body.appendChild(backdrop);
+  }
+
   async function saveChanges() {
     if (!state.backend || getDirtyCount() === 0) return;
+    const linkProblems = findInterviewLinkProblems();
+    if (linkProblems.length) {
+      showSaveBlockedModal(linkProblems);
+      return;
+    }
     const commitInput = $("#gh-commit-msg");
     const commitMsg = commitInput && !commitInput.classList.contains("hidden") ? commitInput.value.trim() : "";
     try {

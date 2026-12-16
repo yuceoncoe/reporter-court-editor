@@ -2243,3 +2243,10 @@ body.map-open { overflow: hidden; }
 .ev-card-note { font-size: 11px; font-weight: 700; color: #6b55b0; }
 .ev-card-note.muted { color: var(--ink-muted); font-weight: 500; }
 .ev-card.is-unassigned { border-style: dashed; }
+
+/* 저장 막힘 안내 */
+.save-blocked { max-width: 620px; }
+.save-blocked-lead { margin: 0 0 12px; font-size: 13px; color: var(--ink-soft); }
+.save-blocked-row { display: flex; gap: 10px; align-items: center; padding: 10px 0; border-top: 1px solid var(--border); }
+.save-blocked-text { flex: 1; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.save-blocked-session { font-size: 11px; color: var(--ink-muted); font-weight: 700; }
