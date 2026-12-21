@@ -401,6 +401,18 @@
       structural_ops: state.structuralOps,
       new_clues: state.newClues,
     };
+    const ivFiles = new Set(((state.data && state.data.interviews && state.data.interviews.sessions) || []).map((s) => s.file));
+    const dirtyIvFiles = new Set();
+    for (const e of field_edits) {
+      if (ivFiles.has(e.file)) dirtyIvFiles.add(e.file);
+    }
+    for (const op of state.structuralOps) {
+      if (ivFiles.has(op.file)) dirtyIvFiles.add(op.file);
+    }
+    if (dirtyIvFiles.size > 0) {
+      const courtFile = state.data && state.data.court ? state.data.court.file : "";
+      payload.renumber_interviews = Array.from(dirtyIvFiles).map((file) => ({ file, court_file: courtFile }));
+    }
     if (isPhotoRegionsDirty()) {
       payload.photo_regions_update = { photos: state.photoRegionsDraft };
     }
@@ -1031,6 +1043,28 @@
         addBtn,
       ]),
       rowsWrap,
+    ]);
+  }
+
+  function createNumberField({ file, section, prop, label, original, kind = "int", min = undefined, max = undefined, step = undefined, onAfterChange = null }) {
+    const cur = getFieldValue(file, section, prop, original);
+    const input = el("input", {
+      class: "field-input",
+      type: "number",
+      value: String(cur ?? 0),
+      style: "max-width:140px;",
+    });
+    if (min !== undefined) input.min = String(min);
+    if (max !== undefined) input.max = String(max);
+    if (step !== undefined) input.step = String(step);
+    input.addEventListener("change", () => {
+      const val = kind === "float" ? parseFloat(input.value) || 0 : parseInt(input.value, 10) || 0;
+      setFieldValue(file, section, prop, val, original, kind);
+      if (onAfterChange) onAfterChange(val);
+    });
+    return el("div", { class: "field-row" }, [
+      el("div", { class: "field-label-bar" }, [el("span", { class: "field-label", text: label })]),
+      input,
     ]);
   }
 
@@ -2667,6 +2701,15 @@
             original: sess.initial_suspect_scores || {},
             emptyText: "초기 점수 없음 (모든 용의자 0점에서 시작)",
           }),
+          createNumberField({
+            file: sess.file,
+            section: "__resource__",
+            prop: "near_miss_allowance",
+            label: "구절↔지점 근접 오답 되묻기 횟수 (near_miss_allowance)",
+            original: sess.near_miss_allowance || 0,
+            min: 0,
+            max: 10,
+          }),
         ]),
       ]);
     }
@@ -3369,6 +3412,21 @@
                   return plainCheck(cb, "⭐ 비밀 엔딩 조건 진술", "법정 조사에서 비밀 엔딩을 여는 진술로 셉니다.");
                 })()
               : null,
+            createSelectField({
+              file: sess.file,
+              section: st.sub_id,
+              prop: "requires_broken_stage",
+              label: "선행 붕괴 필수 법정 스테이지 (requires_broken_stage, -1 = 제한 없음)",
+              original: st.requires_broken_stage ?? -1,
+              kind: "int",
+              options: [
+                { value: -1, label: "제한 없음 (-1)" },
+                ...((state.data.court && state.data.court.stages) || []).map((cst, idx) => ({
+                  value: idx,
+                  label: `Stage ${idx} (${cst.round_number}R · ${cst.witness_name || cst.sub_id})`,
+                })),
+              ],
+            }),
           ],
         })
       );
@@ -3421,6 +3479,122 @@
             })
           );
         }
+
+        // 구절 ↔ 지점 짝 제시 (Story 233)
+        st.clauses = st.clauses || [];
+        const curClauseId = getFieldValue(sess.file, ch.sub_id, "clause_id", ch.clause_id || "");
+        const curPointId = getFieldValue(sess.file, ch.sub_id, "point_id", ch.point_id || "");
+        const allPointOpts = [{ value: "", label: "(지점 미지정 — 증거만 제시)" }];
+        const seenPoints = new Set();
+        const rdPoints = (state.data.rediscovery && state.data.rediscovery.points) || [];
+        for (const pt of rdPoints) {
+          const pid = getFieldValue(state.data.rediscovery.file, pt.sub_id, "point_id", pt.point_id || "");
+          if (!pid || seenPoints.has(pid)) continue;
+          seenPoints.add(pid);
+          const pTxt = getFieldValue(state.data.rediscovery.file, pt.sub_id, "text", pt.text || "");
+          const pEv = getFieldValue(state.data.rediscovery.file, pt.sub_id, "evidence_id", pt.evidence_id || "");
+          allPointOpts.push({ value: pid, label: `[기록지점] ${pid} (${pEv}) — ${shortText(pTxt, 24)}` });
+        }
+        for (const ph of state.photoRegionsDraft || []) {
+          for (const reg of ph.regions || []) {
+            const fullId = reg.region_id && reg.region_id.includes("__") ? reg.region_id : `${ph.clue_id}__${reg.region_id}`;
+            if (!fullId || seenPoints.has(fullId)) continue;
+            seenPoints.add(fullId);
+            allPointOpts.push({ value: fullId, label: `[사진영역] ${fullId} — ${shortText(reg.crop_name || reg.memo_text || "", 24)}` });
+          }
+        }
+        if (curPointId && !seenPoints.has(curPointId)) {
+          allPointOpts.splice(1, 0, { value: curPointId, label: `[직접지정/확인필요] ${curPointId}` });
+        }
+
+        const clauseOpts = [{ value: "", label: "(구절 미지정)" }];
+        for (const kl of st.clauses) {
+          const kId = getFieldValue(sess.file, kl.sub_id, "id", kl.id);
+          const kTxt = getFieldValue(sess.file, kl.sub_id, "text", kl.text);
+          clauseOpts.push({ value: kId, label: `${kId}: ${shortText(kTxt, 32)}` });
+        }
+        if (curClauseId && !st.clauses.some((kl) => getFieldValue(sess.file, kl.sub_id, "id", kl.id) === curClauseId)) {
+          clauseOpts.splice(1, 0, { value: curClauseId, label: `[직접지정/확인필요] ${curClauseId}` });
+        }
+
+        const clauseBox = el("div", { class: "sub-block", style: "background:#f6f1e7; margin-top:10px; border:1px solid #e3dac8;" }, [
+          el("div", { style: "display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;" }, [
+            el("strong", { style: "font-size:12.5px;", text: `🔗 구절 ↔ 기록 지점 짝 제시 (${st.clauses.length}개 구절)` }),
+            el("button", {
+              type: "button",
+              class: "btn btn-ghost btn-sm",
+              text: "+ 구절 추가",
+              onClick: () => {
+                const usedIds = st.clauses.map((kl) => kl.id);
+                const nextId = TresCore.interviewIds
+                  ? TresCore.interviewIds.nextChildId(st.id, "k", usedIds)
+                  : `${st.id}-k${String(st.clauses.length + 1).padStart(2, "0")}`;
+                const subBase = `Clause_${(TresCore.interviewIds ? TresCore.interviewIds.interviewResName(nextId) : nextId.replace(/-/g, "_"))}`;
+                const usedSubs = sess.statements.flatMap((s) => (s.clauses || []).map((kl) => kl.sub_id));
+                const subId = TresCore.interviewIds ? TresCore.interviewIds.uniqueSubName(subBase, usedSubs) : nextUniqueSubId(subBase, usedSubs);
+                const newKl = { sub_id: subId, id: nextId, text: "" };
+                st.clauses.push(newKl);
+                pushStructuralOp({ op: "add_interview_clause", file: sess.file, statement_sub_id: st.sub_id, sub_id: subId, id: nextId, text: "" });
+                if (!curClauseId) {
+                  setFieldValue(sess.file, ch.sub_id, "clause_id", nextId, ch.clause_id || "", "string_name", "PackedStringArray", { delete_if_empty: true });
+                }
+                renderWorkspace();
+              },
+            }),
+          ]),
+          ...st.clauses.map((kl) => {
+            const kId = getFieldValue(sess.file, kl.sub_id, "id", kl.id);
+            return el("div", { style: "display:flex; gap:6px; align-items:center; margin-bottom:6px;" }, [
+              el("span", { class: "tag tag-id", text: kId }),
+              (() => {
+                const inp = el("input", {
+                  type: "text",
+                  class: "field-input",
+                  style: "flex:1;",
+                  placeholder: "진술 안에서 밑줄 칠 구절 텍스트",
+                  value: getFieldValue(sess.file, kl.sub_id, "text", kl.text || ""),
+                });
+                inp.addEventListener("change", () => {
+                  setFieldValue(sess.file, kl.sub_id, "text", inp.value, kl.text || "", "string");
+                });
+                return inp;
+              })(),
+              el("button", {
+                type: "button",
+                class: "btn btn-danger-ghost btn-sm",
+                text: "삭제",
+                onClick: () => {
+                  if (!confirm(`구절 ${kId}을(를) 삭제할까요?`)) return;
+                  st.clauses = st.clauses.filter((x) => x.sub_id !== kl.sub_id);
+                  pushStructuralOp({ op: "remove_interview_clause", file: sess.file, statement_sub_id: st.sub_id, sub_id: kl.sub_id });
+                  if (getFieldValue(sess.file, ch.sub_id, "clause_id", ch.clause_id || "") === kId) {
+                    setFieldValue(sess.file, ch.sub_id, "clause_id", "", ch.clause_id || "", "string_name", "PackedStringArray", { delete_if_empty: true });
+                  }
+                  renderWorkspace();
+                },
+              }),
+            ]);
+          }),
+          createSelectField({
+            file: sess.file,
+            section: ch.sub_id,
+            prop: "clause_id",
+            label: "정답 구절 (clause_id)",
+            original: ch.clause_id || "",
+            options: clauseOpts,
+            kind: "string_name",
+          }),
+          createSelectField({
+            file: sess.file,
+            section: ch.sub_id,
+            prop: "point_id",
+            label: "정답 기록·사진 지점 (point_id)",
+            original: ch.point_id || "",
+            options: allPointOpts,
+            kind: "string_name",
+          }),
+        ]);
+        resolveChildren.push(clauseBox);
         resolveChildren.push(
           createEvidencePickerField({
             file: sess.file,
@@ -4978,15 +5152,72 @@
               original: st.prosecutor_line_broken,
               limit: LIMITS.description,
             }),
-            createArrayField({
+            createSelectField({
               file: court.file,
               section: st.sub_id,
-              prop: "missing_lines",
-              label: "검사 부분 부족 대사 (missing_lines, 증거별 대응)",
-              original: st.missing_lines || [],
-              arrayKind: "Array[String]",
-              allowAddRemove: true,
+              prop: "requires_broken_stage",
+              label: "선행 붕괴 필수 스테이지 (requires_broken_stage, 미충족 시 대체 대사 사용)",
+              original: st.requires_broken_stage ?? -1,
+              kind: "int",
+              options: [
+                { value: -1, label: "없음 (-1)" },
+                ...court.stages.map((cst, idx) => ({
+                  value: idx,
+                  label: `Stage ${idx} (${cst.round_number}R · ${cst.witness_name || cst.sub_id})`,
+                })),
+              ],
             }),
+            createTextField({
+              file: court.file,
+              section: st.sub_id,
+              prop: "fallback_prosecutor_line_broken",
+              label: "대체 검사 반박 대사 — 선행 스테이지 미붕괴 시 (fallback_prosecutor_line_broken)",
+              original: st.fallback_prosecutor_line_broken || "",
+              limit: LIMITS.description,
+            }),
+            (() => {
+              const clueIds = [...getFieldValue(court.file, st.sub_id, "correct_clue_ids", st.correct_clue_ids || [])];
+              if (clueIds.length === 0) return null;
+              const origMiss = st.missing_lines || [];
+              const origMissWrong = st.missing_wrong_lines || [];
+              const origFbMiss = st.fallback_missing_lines || [];
+              const curMiss = [...getFieldValue(court.file, st.sub_id, "missing_lines", origMiss)];
+              const curMissWrong = [...getFieldValue(court.file, st.sub_id, "missing_wrong_lines", origMissWrong)];
+              const curFbMiss = [...getFieldValue(court.file, st.sub_id, "fallback_missing_lines", origFbMiss)];
+              const setArrAt = (prop, arr, orig, idx, val) => {
+                const next = [...arr];
+                while (next.length < clueIds.length) next.push("");
+                next[idx] = val;
+                setFieldValue(court.file, st.sub_id, prop, next, orig, "string_array", "Array[String]");
+              };
+              const makeCellInput = (prop, arr, orig, idx, ph) => {
+                const ta = el("textarea", { class: "field-input", rows: 2, placeholder: ph, style: "font-size:12px;" });
+                ta.value = arr[idx] || "";
+                ta.addEventListener("change", () => setArrAt(prop, arr, orig, idx, ta.value));
+                return ta;
+              };
+              return el("div", { class: "sub-block", style: "background:#faf6ee;" }, [
+                el("div", { class: "field-label", style: "margin-bottom:4px;", text: "증거별 부족/반박/대체 대사 매칭표 (correct_clue_ids 인덱스 1:1 동기화)" }),
+                el("table", { class: "clue-matrix-table" }, [
+                  el("thead", {}, [
+                    el("tr", {}, [
+                      el("th", { text: "증거 (인덱스)" }),
+                      el("th", { text: "검사 부족 (missing_lines)" }),
+                      el("th", { text: "부족 시 증인 반박 (missing_wrong_lines)" }),
+                      el("th", { text: "대체 부족 대사 (fallback_missing_lines)" }),
+                    ]),
+                  ]),
+                  el("tbody", {}, clueIds.map((cid, idx) =>
+                    el("tr", {}, [
+                      el("td", {}, [el("span", { class: "tag tag-id", text: `#${idx} ${cid}` })]),
+                      el("td", {}, [makeCellInput("missing_lines", curMiss, origMiss, idx, "증거 없을 때 검사 대사")]),
+                      el("td", {}, [makeCellInput("missing_wrong_lines", curMissWrong, origMissWrong, idx, "증거 없을 때 증인 반박")]),
+                      el("td", {}, [makeCellInput("fallback_missing_lines", curFbMiss, origFbMiss, idx, "선행 미붕괴 시 대체 대사")]),
+                    ])
+                  )),
+                ]),
+              ]);
+            })(),
             createTextField({
               file: court.file,
               section: st.sub_id,
@@ -5122,29 +5353,10 @@
         );
       }
     } else if (state.courtSubTab === "endings") {
-      const inv = court.investigation;
-      const mainSess = (state.data.interviews && state.data.interviews.sessions || []).find((s) => !s.filename.includes("recess")) || null;
-      const mainStmtMap = new Map((mainSess ? mainSess.statements : []).map((s) => [s.id, s]));
-      const keyWitnessNames = court.stages
-        .filter((s) => Boolean(getFieldValue(court.file, s.sub_id, "is_key_witness", Boolean(s.is_key_witness))))
-        .map((s) => getFieldValue(court.file, s.sub_id, "witness_name", s.witness_name) || s.sub_id);
-      const curSecrets = inv
-        ? getFieldValue(court.file, inv.sub_id, "secret_statement_ids", inv.secret_statement_ids || [])
-        : [];
-      const secretSummary = curSecrets.length
-        ? curSecrets.map((id) => {
-            const st = mainStmtMap.get(id);
-            const txt = st ? (getFieldValue(mainSess.file, st.sub_id, "line", st.line) || "").slice(0, 18) : "";
-            return txt ? `${id}("${txt}...")` : id;
-          }).join(", ")
-        : "없음";
-
       frag.appendChild(
         el("div", { class: "card", style: "background:#faf6ee;" }, [
           el("div", { class: "card-body", style: "font-size:13px; color:var(--ink-soft);" }, [
-            el("div", { text: "📌 엔딩 판정 규칙: 위에서부터 조건을 모두 만족하는 첫 번째 엔딩이 선택됩니다. ▲/▼ 버튼으로 우선순위를 바꿀 수 있습니다." }),
-            el("div", { text: `⭐ 현재 핵심 증인: ${keyWitnessNames.length ? keyWitnessNames.join(", ") : "미지정 (법정 공방 탭에서 체크)"}` }),
-            el("div", { text: `🔑 비밀 엔딩 조건 대사 블럭: ${secretSummary} (면담 탭 또는 수사본부 발표 탭에서 편집)` }),
+            el("div", { text: "📌 엔딩 판정 규칙: 목록 위에서부터 조건을 모두 만족하는 첫 번째 엔딩이 선택됩니다 (▲/▼로 우선순위 변경). 경찰이 엉뚱한 용의자를 지목하면 목록과 상관없이 '진범 미지목 엔딩'이 나옵니다." }),
           ]),
         ])
       );
@@ -5162,9 +5374,8 @@
                 id: edId,
                 title: "새 엔딩",
                 text: "",
-                min_solved: 0,
-                requires_key_broken: false,
-                requires_secret: false,
+                requires_culprit_caught: false,
+                required_clue_ids: [],
                 allows_interview_return: false,
                 is_unlisted: false,
               };
@@ -5188,24 +5399,9 @@
       for (const ed of court.endings) {
         if (!matchesSearch(ed.id, ed.title, ed.text)) continue;
         const normIdx = normalEndings.indexOf(ed);
-        const curMinSolved = Number(getFieldValue(court.file, ed.sub_id, "min_solved", ed.min_solved || 0));
-        const curReqKey = Boolean(getFieldValue(court.file, ed.sub_id, "requires_key_broken", Boolean(ed.requires_key_broken)));
-        const curReqSec = Boolean(getFieldValue(court.file, ed.sub_id, "requires_secret", Boolean(ed.requires_secret)));
+        const curCaught = Boolean(getFieldValue(court.file, ed.sub_id, "requires_culprit_caught", Boolean(ed.requires_culprit_caught)));
+        const curReqClues = getFieldValue(court.file, ed.sub_id, "required_clue_ids", ed.required_clue_ids || []);
         const curAllowRet = Boolean(getFieldValue(court.file, ed.sub_id, "allows_interview_return", Boolean(ed.allows_interview_return)));
-
-        const minInput = el("input", {
-          class: "field-input",
-          type: "number",
-          min: 0,
-          max: 20,
-          value: String(curMinSolved),
-          style: "max-width:110px;",
-        });
-        minInput.addEventListener("change", () => {
-          const val = Math.max(0, parseInt(minInput.value, 10) || 0);
-          setFieldValue(court.file, ed.sub_id, "min_solved", val, ed.min_solved || 0, "int");
-          renderWorkspace();
-        });
 
         const makeBoolCb = (prop, origVal, curVal, text) => {
           const cb = el("input", { type: "checkbox", checked: curVal });
@@ -5222,10 +5418,9 @@
         const condSummary = ed.is_unlisted
           ? "진범 지목 실패 시 표시 (unlisted_ending)"
           : [
-              `증인 ${curMinSolved}명 이상 붕괴`,
-              curReqKey ? "핵심 증인 붕괴 필수" : null,
-              curReqSec ? "비밀 진술 확보 필수" : null,
-            ].filter(Boolean).join(" · ");
+              curCaught ? "진범 검거 필요" : "진범 검거 무관",
+              curReqClues.length ? `필수 증거 ${curReqClues.length}개` : "필수 증거 없음",
+            ].join(" · ");
 
         frag.appendChild(
           el("div", { class: "card" }, [
@@ -5288,13 +5483,15 @@
             el("div", { class: "card-body" }, [
               !ed.is_unlisted
                 ? el("div", { class: "sub-block", style: "background:#f6f1e7;" }, [
-                    el("div", { class: "field-row" }, [
-                      el("span", { class: "field-label", text: "최소 붕괴 증인 수 (min_solved)" }),
-                      minInput,
-                    ]),
-                    el("div", { style: "display:flex; flex-wrap:wrap; gap:14px; margin-top:6px;" }, [
-                      makeBoolCb("requires_key_broken", ed.requires_key_broken, curReqKey, "⭐ 핵심 증인 붕괴 필수 (requires_key_broken)"),
-                      makeBoolCb("requires_secret", ed.requires_secret, curReqSec, "🔑 비밀 진술 확보 필수 (requires_secret)"),
+                    el("div", { style: "display:flex; flex-direction:column; gap:8px;" }, [
+                      makeBoolCb("requires_culprit_caught", ed.requires_culprit_caught, curCaught, "🕵️ 진범 검거 필요 (requires_culprit_caught)"),
+                      createEvidenceListField({
+                        file: court.file,
+                        section: ed.sub_id,
+                        prop: "required_clue_ids",
+                        label: "필요 증거 — 모두 법정에 제출돼야 함 (required_clue_ids)",
+                        original: ed.required_clue_ids || [],
+                      }),
                       makeBoolCb("allows_interview_return", ed.allows_interview_return, curAllowRet, "↺ 면담으로 돌아가기 버튼 표시 (allows_interview_return)"),
                     ]),
                   ])
@@ -6469,6 +6666,588 @@
   }
 
   // -------------------------------------------------------------------------
+  // Tab: Rediscovery (RecordPoint, RediscoveryItem, CourtKeyword)
+  // -------------------------------------------------------------------------
+  function renderRediscoveryTab() {
+    const frag = document.createDocumentFragment();
+    const rd = state.data.rediscovery;
+    if (!rd || !rd.exists) {
+      frag.appendChild(el("div", { class: "empty-state" }, [
+        el("p", { text: "사후 재발견 데이터(assets/data/rediscovery/*.tres)를 찾지 못했습니다." }),
+      ]));
+      return frag;
+    }
+    const allEvOpts = getAllEvidenceOptions().filter((o) => !o.id.startsWith("mc_"));
+    const evSelectOpts = (cur) => {
+      const opts = allEvOpts.map((o) => ({ value: o.id, label: o.label }));
+      if (cur && !opts.some((o) => o.value === cur)) opts.unshift({ value: cur, label: `[직접지정] ${cur}` });
+      opts.unshift({ value: "", label: "(증거 선택)" });
+      return opts;
+    };
+
+    frag.appendChild(el("div", { class: "card", style: "background:#faf6ee;" }, [
+      el("div", { class: "card-body" }, [
+        el("div", { style: "font-size:13px; color:var(--ink-soft); margin-bottom:8px;", text: `파일: ${rd.file} · 기록 지점(RecordPoint)은 면담 구절↔지점 짝 제시에서 선택지로 자동 노출됩니다.` }),
+        createNumberField({
+          file: rd.file,
+          section: "__resource__",
+          prop: "wind_step_seconds",
+          label: "되감기 한 칸 간격 초 (wind_step_seconds)",
+          original: rd.wind_step_seconds ?? 0.35,
+          kind: "float",
+          step: 0.05,
+          min: 0.05,
+          max: 3,
+        }),
+      ]),
+    ]));
+
+    // RecordPoint list
+    frag.appendChild(el("div", { class: "card" }, [
+      el("div", { class: "card-header" }, [
+        el("div", { class: "card-title-group" }, [
+          el("h3", { class: "card-title", text: `📍 기록 지점 (RecordPoint · ${rd.points.length}개)` }),
+        ]),
+        el("button", {
+          type: "button",
+          class: "btn btn-primary btn-sm",
+          text: "+ 기록 지점 추가",
+          onClick: () => {
+            const subId = nextUniqueSubId("p_pt", rd.points.map((x) => x.sub_id));
+            const pid = `new_point_${rd.points.length + 1}`;
+            const item = { sub_id: subId, point_id: pid, evidence_id: "", kind: 0, text: "" };
+            rd.points.push(item);
+            pushStructuralOp({ op: "add_record_point", file: rd.file, sub_id: subId, point_id: pid, evidence_id: "", kind: 0, text: "" });
+            renderWorkspace();
+          },
+        }),
+      ]),
+      el("div", { class: "card-body" }, rd.points.map((pt) => {
+        const curPid = getFieldValue(rd.file, pt.sub_id, "point_id", pt.point_id);
+        const curEv = getFieldValue(rd.file, pt.sub_id, "evidence_id", pt.evidence_id);
+        if (!matchesSearch(curPid, curEv, pt.text)) return null;
+        return el("div", { class: "sub-block", style: "background:#f9f6f0; margin-bottom:10px;" }, [
+          el("div", { style: "display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;" }, [
+            el("span", { class: "tag tag-id", text: curPid || pt.sub_id }),
+            el("button", {
+              type: "button",
+              class: "btn btn-danger-ghost btn-sm",
+              text: "삭제",
+              onClick: () => {
+                if (!confirm(`기록 지점 ${curPid}을(를) 삭제할까요?`)) return;
+                rd.points = rd.points.filter((x) => x.sub_id !== pt.sub_id);
+                pushStructuralOp({ op: "remove_record_point", file: rd.file, sub_id: pt.sub_id });
+                renderWorkspace();
+              },
+            }),
+          ]),
+          createTextField({ file: rd.file, section: pt.sub_id, prop: "point_id", label: "지점 ID (point_id)", original: pt.point_id, kind: "string_name", multiline: false }),
+          createSelectField({ file: rd.file, section: pt.sub_id, prop: "evidence_id", label: "연결 증거 ID (evidence_id)", original: pt.evidence_id, options: evSelectOpts(curEv), kind: "string_name" }),
+          createSelectField({ file: rd.file, section: pt.sub_id, prop: "kind", label: "종류 (kind)", original: pt.kind ?? 0, kind: "int", options: [{ value: 0, label: "녹음 대목 (RECORDING_LINE = 0)" }, { value: 1, label: "메모 대목 (MEMO_LINE = 1)" }] }),
+          createTextField({ file: rd.file, section: pt.sub_id, prop: "text", label: "밑줄/선택지 문구 (text)", original: pt.text }),
+        ]);
+      })),
+    ]));
+
+    // RediscoveryItem list
+    frag.appendChild(el("div", { class: "card" }, [
+      el("div", { class: "card-header" }, [
+        el("div", { class: "card-title-group" }, [
+          el("h3", { class: "card-title", text: `🔁 사후 재발견 항목 (RediscoveryItem · ${rd.items.length}개)` }),
+        ]),
+        el("button", {
+          type: "button",
+          class: "btn btn-primary btn-sm",
+          text: "+ 재발견 항목 추가",
+          onClick: () => {
+            const subId = nextUniqueSubId("i_rd", rd.items.map((x) => x.sub_id));
+            const item = { sub_id: subId, evidence_id: "", triggers: [], display_name: "새 재발견", memo_text: "" };
+            rd.items.push(item);
+            pushStructuralOp({ op: "add_rediscovery_item", file: rd.file, sub_id: subId, evidence_id: "", triggers: [], display_name: "새 재발견", memo_text: "" });
+            renderWorkspace();
+          },
+        }),
+      ]),
+      el("div", { class: "card-body" }, rd.items.map((it) => {
+        const curEv = getFieldValue(rd.file, it.sub_id, "evidence_id", it.evidence_id);
+        const curTriggers = getFieldValue(rd.file, it.sub_id, "triggers", it.triggers || []);
+        if (!matchesSearch(curEv, it.display_name, it.memo_text, curTriggers.join(" "))) return null;
+        return el("div", { class: "sub-block", style: "background:#f9f6f0; margin-bottom:10px;" }, [
+          el("div", { style: "display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;" }, [
+            el("span", { class: "tag tag-ev", text: curEv || it.sub_id }),
+            el("button", {
+              type: "button",
+              class: "btn btn-danger-ghost btn-sm",
+              text: "삭제",
+              onClick: () => {
+                if (!confirm(`재발견 항목(${curEv || it.sub_id})을 삭제할까요?`)) return;
+                rd.items = rd.items.filter((x) => x.sub_id !== it.sub_id);
+                pushStructuralOp({ op: "remove_rediscovery_item", file: rd.file, sub_id: it.sub_id });
+                renderWorkspace();
+              },
+            }),
+          ]),
+          createSelectField({ file: rd.file, section: it.sub_id, prop: "evidence_id", label: "대상 증거 ID (evidence_id)", original: it.evidence_id, options: evSelectOpts(curEv), kind: "string_name" }),
+          (() => {
+            const inp = el("input", { type: "text", class: "field-input", placeholder: "예: court:0, note:kw_contract, stmt:s07-a01", value: curTriggers.join(", ") });
+            inp.addEventListener("change", () => {
+              const arr = inp.value.split(",").map((s) => s.trim()).filter(Boolean);
+              setFieldValue(rd.file, it.sub_id, "triggers", arr, it.triggers || [], "string_name_array");
+            });
+            return el("div", { class: "field-row" }, [
+              el("div", { class: "field-label-bar" }, [el("span", { class: "field-label", text: "해금 조건 (triggers, 쉼표 구분)" })]),
+              inp,
+            ]);
+          })(),
+          createTextField({ file: rd.file, section: it.sub_id, prop: "display_name", label: "표시 이름 (display_name)", original: it.display_name, multiline: false }),
+          createTextField({ file: rd.file, section: it.sub_id, prop: "memo_text", label: "재발견 메모 (memo_text)", original: it.memo_text }),
+        ]);
+      })),
+    ]));
+
+    // CourtKeyword list
+    frag.appendChild(el("div", { class: "card" }, [
+      el("div", { class: "card-header" }, [
+        el("div", { class: "card-title-group" }, [
+          el("h3", { class: "card-title", text: `📌 법정 키워드 (CourtKeyword · ${rd.keywords.length}개)` }),
+        ]),
+        el("button", {
+          type: "button",
+          class: "btn btn-primary btn-sm",
+          text: "+ 키워드 추가",
+          onClick: () => {
+            const subId = nextUniqueSubId("k_kw", rd.keywords.map((x) => x.sub_id));
+            const kid = `kw_${rd.keywords.length + 1}`;
+            const item = { sub_id: subId, id: kid, text: "", match_text: "", stage_index: 0 };
+            rd.keywords.push(item);
+            pushStructuralOp({ op: "add_court_keyword", file: rd.file, sub_id: subId, id: kid, text: "", match_text: "", stage_index: 0 });
+            renderWorkspace();
+          },
+        }),
+      ]),
+      el("div", { class: "card-body" }, rd.keywords.map((kw) => {
+        const curId = getFieldValue(rd.file, kw.sub_id, "id", kw.id);
+        if (!matchesSearch(curId, kw.text, kw.match_text)) return null;
+        return el("div", { class: "sub-block", style: "background:#f9f6f0; margin-bottom:10px;" }, [
+          el("div", { style: "display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;" }, [
+            el("span", { class: "tag tag-warn", text: curId }),
+            el("button", {
+              type: "button",
+              class: "btn btn-danger-ghost btn-sm",
+              text: "삭제",
+              onClick: () => {
+                if (!confirm(`키워드 ${curId}을(를) 삭제할까요?`)) return;
+                rd.keywords = rd.keywords.filter((x) => x.sub_id !== kw.sub_id);
+                pushStructuralOp({ op: "remove_court_keyword", file: rd.file, sub_id: kw.sub_id });
+                renderWorkspace();
+              },
+            }),
+          ]),
+          createTextField({ file: rd.file, section: kw.sub_id, prop: "id", label: "키워드 ID (id)", original: kw.id, kind: "string_name", multiline: false }),
+          createTextField({ file: rd.file, section: kw.sub_id, prop: "text", label: "표시 텍스트 (text)", original: kw.text, multiline: false }),
+          createTextField({ file: rd.file, section: kw.sub_id, prop: "match_text", label: "매칭 텍스트 (match_text, 비우면 text와 동일)", original: kw.match_text || "", multiline: false }),
+          createNumberField({ file: rd.file, section: kw.sub_id, prop: "stage_index", label: "법정 스테이지 인덱스 (stage_index)", original: kw.stage_index ?? 0, min: 0, max: 20 }),
+        ]);
+      })),
+    ]));
+    return frag;
+  }
+
+  // -------------------------------------------------------------------------
+  // Tab: Time-Slot Manuscript (ManuscriptData)
+  // -------------------------------------------------------------------------
+  function renderManuscriptTab() {
+    const frag = document.createDocumentFragment();
+    const ms = state.data.manuscript;
+    if (!ms || !ms.exists) {
+      frag.appendChild(el("div", { class: "empty-state" }, [
+        el("p", { text: "원고지 데이터(assets/data/manuscript/*.tres)를 찾지 못했습니다." }),
+      ]));
+      return frag;
+    }
+
+    const kindOpts = [
+      { value: 0, label: "인물 (PERSON = 0)" },
+      { value: 1, label: "단서/행동 (FACT/ACTION = 1)" },
+      { value: 2, label: "상태/결론 (STATE = 2)" },
+    ];
+    const unlockOpts = [
+      { value: 0, label: "기본 공개 (NONE = 0)" },
+      { value: 1, label: "증거 획득 시 (CLUE = 1)" },
+      { value: 2, label: "질문 청취 시 (QUESTION = 2)" },
+    ];
+
+    frag.appendChild(el("div", { class: "card", style: "background:#faf6ee;" }, [
+      el("div", { class: "card-body" }, [
+        el("div", { style: "font-size:13px; color:var(--ink-soft); margin-bottom:8px;", text: `파일: ${ms.file} · 본문의 {b1}, {b2}, {b3} 자리에 아래 빈칸(blanks)이 순서대로 들어갑니다.` }),
+        createNumberField({ file: ms.file, section: "__resource__", prop: "blanks_per_paragraph", label: "문단당 빈칸 수 (blanks_per_paragraph)", original: ms.blanks_per_paragraph ?? 3, min: 1, max: 6 }),
+        createTextField({ file: ms.file, section: "__resource__", prop: "confirm_text", label: "확인 버튼 문구 (confirm_text)", original: ms.confirm_text || "✓ 확인", multiline: false }),
+      ]),
+    ]));
+
+    frag.appendChild(el("div", { style: "margin-bottom:12px;" }, [
+      el("button", {
+        type: "button",
+        class: "btn btn-primary btn-sm",
+        text: "+ 원고지 문단 추가",
+        onClick: () => {
+          const pid = `p${ms.paragraphs.length + 1}`;
+          const subId = nextUniqueSubId(`para_${pid}`, ms.paragraphs.map((p) => p.sub_id));
+          const newP = { sub_id: subId, id: pid, opens_after_phase: ms.paragraphs.length + 1, template: "{b1} {b2} {b3}", blanks: [], chips: [] };
+          ms.paragraphs.push(newP);
+          pushStructuralOp({ op: "add_manuscript_paragraph", file: ms.file, sub_id: subId, id: pid, opens_after_phase: newP.opens_after_phase, template: newP.template });
+          renderWorkspace();
+        },
+      }),
+    ]));
+
+    for (const para of ms.paragraphs) {
+      const curPid = getFieldValue(ms.file, para.sub_id, "id", para.id);
+      const curTpl = getFieldValue(ms.file, para.sub_id, "template", para.template);
+      const chipOpts = [
+        { value: "", label: "(정답 칩 선택)" },
+        ...para.chips.map((c) => ({
+          value: getFieldValue(ms.file, c.sub_id, "id", c.id),
+          label: `${getFieldValue(ms.file, c.sub_id, "id", c.id)} — ${getFieldValue(ms.file, c.sub_id, "text", c.text)}`,
+        })),
+      ];
+      frag.appendChild(el("div", { class: "card" }, [
+        el("div", { class: "card-header" }, [
+          el("div", { class: "card-title-group" }, [
+            el("span", { class: "tag tag-ev", text: curPid }),
+            el("h3", { class: "card-title", text: `Phase ${getFieldValue(ms.file, para.sub_id, "opens_after_phase", para.opens_after_phase)} 이후 · 빈칸 ${para.blanks.length}개 · 칩 ${para.chips.length}개` }),
+          ]),
+          el("button", {
+            type: "button",
+            class: "btn btn-danger-ghost btn-sm",
+            text: "문단 삭제",
+            onClick: () => {
+              if (!confirm(`원고지 문단 ${curPid}을(를) 삭제할까요?`)) return;
+              ms.paragraphs = ms.paragraphs.filter((p) => p.sub_id !== para.sub_id);
+              pushStructuralOp({ op: "remove_manuscript_paragraph", file: ms.file, sub_id: para.sub_id });
+              renderWorkspace();
+            },
+          }),
+        ]),
+        el("div", { class: "card-body" }, [
+          createNumberField({ file: ms.file, section: para.sub_id, prop: "opens_after_phase", label: "등장 시점 (opens_after_phase)", original: para.opens_after_phase ?? 1, min: 0, max: 20 }),
+          createTextField({ file: ms.file, section: para.sub_id, prop: "template", label: "원고지 문장 ({b1}, {b2}, {b3} 자리 표시자 포함)", original: curTpl }),
+          el("div", { class: "sub-block", style: "background:#f6f1e7;" }, [
+            el("div", { style: "display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;" }, [
+              el("strong", { style: "font-size:12.5px;", text: `빈칸 (${para.blanks.length}개)` }),
+              el("button", {
+                type: "button",
+                class: "btn btn-ghost btn-sm",
+                text: "+ 빈칸 추가",
+                onClick: () => {
+                  const subId = nextUniqueSubId(`${curPid}_blank`, para.blanks.map((b) => b.sub_id));
+                  const bl = { sub_id: subId, kind: para.blanks.length, correct_chip_id: "", mismatch_line: "" };
+                  para.blanks.push(bl);
+                  pushStructuralOp({ op: "add_manuscript_blank", file: ms.file, paragraph_sub_id: para.sub_id, sub_id: subId, kind: bl.kind, correct_chip_id: "", mismatch_line: "" });
+                  renderWorkspace();
+                },
+              }),
+            ]),
+            ...para.blanks.map((bl, bi) => el("div", { style: "border-top:1px solid #e3dac8; padding-top:8px; margin-top:8px;" }, [
+              el("div", { style: "display:flex; justify-content:space-between; align-items:center;" }, [
+                el("span", { class: "tag tag-id", text: `{b${bi + 1}} (${bl.sub_id})` }),
+                el("button", {
+                  type: "button",
+                  class: "btn btn-danger-ghost btn-sm",
+                  text: "삭제",
+                  onClick: () => {
+                    para.blanks = para.blanks.filter((x) => x.sub_id !== bl.sub_id);
+                    pushStructuralOp({ op: "remove_manuscript_blank", file: ms.file, paragraph_sub_id: para.sub_id, sub_id: bl.sub_id });
+                    renderWorkspace();
+                  },
+                }),
+              ]),
+              createSelectField({ file: ms.file, section: bl.sub_id, prop: "kind", label: "종류 (kind)", original: bl.kind ?? 0, kind: "int", options: kindOpts }),
+              createSelectField({ file: ms.file, section: bl.sub_id, prop: "correct_chip_id", label: "정답 칩 (correct_chip_id)", original: bl.correct_chip_id, kind: "string_name", options: chipOpts }),
+              createTextField({ file: ms.file, section: bl.sub_id, prop: "mismatch_line", label: "오답 시 혼잣말 (mismatch_line)", original: bl.mismatch_line }),
+            ])),
+          ]),
+          el("div", { class: "sub-block", style: "background:#f9f6f0; margin-top:10px;" }, [
+            el("div", { style: "display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;" }, [
+              el("strong", { style: "font-size:12.5px;", text: `선택 칩 (${para.chips.length}개)` }),
+              el("button", {
+                type: "button",
+                class: "btn btn-ghost btn-sm",
+                text: "+ 칩 추가",
+                onClick: () => {
+                  const cid = `${curPid}_chip_${para.chips.length + 1}`;
+                  const subId = nextUniqueSubId(`${curPid}_chip`, para.chips.map((c) => c.sub_id));
+                  const ch = { sub_id: subId, kind: 0, id: cid, text: "", unlock: 0, unlock_target: "" };
+                  para.chips.push(ch);
+                  pushStructuralOp({ op: "add_manuscript_chip", file: ms.file, paragraph_sub_id: para.sub_id, sub_id: subId, kind: 0, id: cid, text: "", unlock: 0, unlock_target: "" });
+                  renderWorkspace();
+                },
+              }),
+            ]),
+            ...para.chips.map((c) => el("div", { style: "display:grid; grid-template-columns:120px 1fr 120px 130px 1fr auto; gap:6px; align-items:center; margin-bottom:6px;" }, [
+              el("span", { class: "tag tag-id", text: getFieldValue(ms.file, c.sub_id, "id", c.id) }),
+              (() => {
+                const inp = el("input", { class: "field-input", placeholder: "칩 문구", value: getFieldValue(ms.file, c.sub_id, "text", c.text) });
+                inp.addEventListener("change", () => setFieldValue(ms.file, c.sub_id, "text", inp.value, c.text, "string"));
+                return inp;
+              })(),
+              (() => {
+                const sel = el("select", { class: "field-input" }, kindOpts.map((o) => el("option", { value: o.value, text: o.label.split(" (")[0], selected: Number(getFieldValue(ms.file, c.sub_id, "kind", c.kind)) === o.value })));
+                sel.addEventListener("change", () => setFieldValue(ms.file, c.sub_id, "kind", parseInt(sel.value, 10), c.kind, "int"));
+                return sel;
+              })(),
+              (() => {
+                const sel = el("select", { class: "field-input" }, unlockOpts.map((o) => el("option", { value: o.value, text: o.label.split(" (")[0], selected: Number(getFieldValue(ms.file, c.sub_id, "unlock", c.unlock)) === o.value })));
+                sel.addEventListener("change", () => setFieldValue(ms.file, c.sub_id, "unlock", parseInt(sel.value, 10), c.unlock, "int"));
+                return sel;
+              })(),
+              (() => {
+                const inp = el("input", { class: "field-input", placeholder: "해금 대상 (예: photo_... 또는 npc/q1)", value: getFieldValue(ms.file, c.sub_id, "unlock_target", c.unlock_target) });
+                inp.addEventListener("change", () => setFieldValue(ms.file, c.sub_id, "unlock_target", inp.value, c.unlock_target, "string_name"));
+                return inp;
+              })(),
+              el("button", {
+                type: "button",
+                class: "btn btn-danger-ghost btn-sm",
+                text: "✕",
+                onClick: () => {
+                  para.chips = para.chips.filter((x) => x.sub_id !== c.sub_id);
+                  pushStructuralOp({ op: "remove_manuscript_chip", file: ms.file, paragraph_sub_id: para.sub_id, sub_id: c.sub_id });
+                  renderWorkspace();
+                },
+              }),
+            ])),
+          ]),
+        ]),
+      ]));
+    }
+    return frag;
+  }
+
+  // -------------------------------------------------------------------------
+  // Tab: Front Page Layout & Aftermath (FrontPageData)
+  // -------------------------------------------------------------------------
+  function renderFrontPageTab() {
+    const frag = document.createDocumentFragment();
+    const fp = state.data.front_page;
+    if (!fp || !fp.exists) {
+      frag.appendChild(el("div", { class: "empty-state" }, [
+        el("p", { text: "신문 1면 데이터(assets/data/court/*front_page*.tres)를 찾지 못했습니다." }),
+      ]));
+      return frag;
+    }
+    const axisOpts = (fp.axes || ["power", "drama", "ensemble", "unconfirmed"]).map((a) => ({ value: a, label: a }));
+    const allEvOpts = getAllEvidenceOptions().filter((o) => !o.id.startsWith("mc_"));
+
+    frag.appendChild(el("div", { class: "card", style: "background:#faf6ee;" }, [
+      el("div", { class: "card-body" }, [
+        el("div", { style: "font-size:13px; color:var(--ink-soft); margin-bottom:8px;", text: `파일: ${fp.file} · 축(axes): ${(fp.axes || []).join(", ")}` }),
+        el("div", { style: "display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:10px;" }, [
+          createNumberField({ file: fp.file, section: "__resource__", prop: "headline_slots", label: "표제 칸 수", original: fp.headline_slots ?? 2, min: 1, max: 5 }),
+          createNumberField({ file: fp.file, section: "__resource__", prop: "vote_headline", label: "표제 가중치", original: fp.vote_headline ?? 2, min: 0, max: 10 }),
+          createNumberField({ file: fp.file, section: "__resource__", prop: "vote_photo", label: "사진 가중치", original: fp.vote_photo ?? 1, min: 0, max: 10 }),
+          createNumberField({ file: fp.file, section: "__resource__", prop: "vote_paragraph", label: "문단 가중치", original: fp.vote_paragraph ?? 1, min: 0, max: 10 }),
+        ]),
+        createTextField({ file: fp.file, section: "__resource__", prop: "no_draft_text", label: "초고 없음 문구 (no_draft_text)", original: fp.no_draft_text, multiline: false }),
+        createTextField({ file: fp.file, section: "__resource__", prop: "blank_text", label: "빈칸 표기 (blank_text)", original: fp.blank_text, multiline: false }),
+      ]),
+    ]));
+
+    // Words
+    frag.appendChild(el("div", { class: "card" }, [
+      el("div", { class: "card-header" }, [
+        el("h3", { class: "card-title", text: `표제 단어 (words · ${fp.words.length}개)` }),
+        el("button", {
+          type: "button",
+          class: "btn btn-primary btn-sm",
+          text: "+ 단어 추가",
+          onClick: () => {
+            const subId = nextUniqueSubId("w_word", fp.words.map((x) => x.sub_id));
+            const wid = `word_${fp.words.length + 1}`;
+            const w = { sub_id: subId, id: wid, text: "", axis: fp.axes[0] || "power", requires: [] };
+            fp.words.push(w);
+            pushStructuralOp({ op: "add_fp_word", file: fp.file, sub_id: subId, id: wid, text: "", axis: w.axis, requires: [] });
+            renderWorkspace();
+          },
+        }),
+      ]),
+      el("div", { class: "card-body" }, fp.words.map((w) => el("div", { style: "display:grid; grid-template-columns:160px 1fr 130px 1fr auto; gap:6px; align-items:center; margin-bottom:6px;" }, [
+        el("span", { class: "tag tag-id", text: w.id }),
+        (() => {
+          const inp = el("input", { class: "field-input", value: getFieldValue(fp.file, w.sub_id, "text", w.text), placeholder: "표제 단어" });
+          inp.addEventListener("change", () => setFieldValue(fp.file, w.sub_id, "text", inp.value, w.text, "string"));
+          return inp;
+        })(),
+        (() => {
+          const sel = el("select", { class: "field-input" }, axisOpts.map((o) => el("option", { value: o.value, text: o.label, selected: getFieldValue(fp.file, w.sub_id, "axis", w.axis) === o.value })));
+          sel.addEventListener("change", () => setFieldValue(fp.file, w.sub_id, "axis", sel.value, w.axis, "string_name"));
+          return sel;
+        })(),
+        (() => {
+          const reqs = getFieldValue(fp.file, w.sub_id, "requires", w.requires || []);
+          const inp = el("input", { class: "field-input", value: reqs.join(", "), placeholder: "조건 (예: court:0, secret:s10)" });
+          inp.addEventListener("change", () => setFieldValue(fp.file, w.sub_id, "requires", inp.value.split(",").map((s) => s.trim()).filter(Boolean), w.requires || [], "string_name_array"));
+          return inp;
+        })(),
+        el("button", {
+          type: "button",
+          class: "btn btn-danger-ghost btn-sm",
+          text: "✕",
+          onClick: () => {
+            fp.words = fp.words.filter((x) => x.sub_id !== w.sub_id);
+            pushStructuralOp({ op: "remove_fp_word", file: fp.file, sub_id: w.sub_id });
+            renderWorkspace();
+          },
+        }),
+      ]))),
+    ]));
+
+    // Photos & Paragraphs axis mapping
+    frag.appendChild(el("div", { class: "card" }, [
+      el("div", { class: "card-header" }, [
+        el("h3", { class: "card-title", text: `사진 · 문단 축 배정 (사진 ${fp.photos.length}개 · 문단 ${fp.paragraphs.length}개)` }),
+        el("div", { style: "display:flex; gap:6px;" }, [
+          el("button", {
+            type: "button",
+            class: "btn btn-ghost btn-sm",
+            text: "+ 사진 추가",
+            onClick: () => {
+              const subId = nextUniqueSubId("ph_fp", fp.photos.map((x) => x.sub_id));
+              const ph = { sub_id: subId, clue_id: "", axis: fp.axes[0] || "power" };
+              fp.photos.push(ph);
+              pushStructuralOp({ op: "add_fp_photo", file: fp.file, sub_id: subId, clue_id: "", axis: ph.axis });
+              renderWorkspace();
+            },
+          }),
+          el("button", {
+            type: "button",
+            class: "btn btn-ghost btn-sm",
+            text: "+ 문단 추가",
+            onClick: () => {
+              const subId = nextUniqueSubId("pa_fp", fp.paragraphs.map((x) => x.sub_id));
+              const pa = { sub_id: subId, paragraph_id: `p${fp.paragraphs.length + 1}`, axis: fp.axes[0] || "power" };
+              fp.paragraphs.push(pa);
+              pushStructuralOp({ op: "add_fp_paragraph", file: fp.file, sub_id: subId, paragraph_id: pa.paragraph_id, axis: pa.axis });
+              renderWorkspace();
+            },
+          }),
+        ]),
+      ]),
+      el("div", { class: "card-body" }, [
+        ...fp.paragraphs.map((pa) => el("div", { style: "display:grid; grid-template-columns:160px 140px auto; gap:6px; align-items:center; margin-bottom:6px;" }, [
+          (() => {
+            const inp = el("input", { class: "field-input", value: getFieldValue(fp.file, pa.sub_id, "paragraph_id", pa.paragraph_id), placeholder: "문단 ID (p1)" });
+            inp.addEventListener("change", () => setFieldValue(fp.file, pa.sub_id, "paragraph_id", inp.value, pa.paragraph_id, "string_name"));
+            return inp;
+          })(),
+          (() => {
+            const sel = el("select", { class: "field-input" }, axisOpts.map((o) => el("option", { value: o.value, text: o.label, selected: getFieldValue(fp.file, pa.sub_id, "axis", pa.axis) === o.value })));
+            sel.addEventListener("change", () => setFieldValue(fp.file, pa.sub_id, "axis", sel.value, pa.axis, "string_name"));
+            return sel;
+          })(),
+          el("button", {
+            type: "button",
+            class: "btn btn-danger-ghost btn-sm",
+            text: "문단 삭제",
+            onClick: () => {
+              fp.paragraphs = fp.paragraphs.filter((x) => x.sub_id !== pa.sub_id);
+              pushStructuralOp({ op: "remove_fp_paragraph", file: fp.file, sub_id: pa.sub_id });
+              renderWorkspace();
+            },
+          }),
+        ])),
+        el("hr", { style: "border:none; border-top:1px solid #e3dac8; margin:10px 0;" }),
+        ...fp.photos.map((ph) => el("div", { style: "display:grid; grid-template-columns:1fr 140px auto; gap:6px; align-items:center; margin-bottom:6px;" }, [
+          (() => {
+            const curClue = getFieldValue(fp.file, ph.sub_id, "clue_id", ph.clue_id);
+            const opts = [{ value: "", label: "(사진 증거 선택)" }, ...allEvOpts.map((o) => ({ value: o.id, label: o.label }))];
+            if (curClue && !opts.some((o) => o.value === curClue)) opts.splice(1, 0, { value: curClue, label: `[직접지정] ${curClue}` });
+            const sel = el("select", { class: "field-input" }, opts.map((o) => el("option", { value: o.value, text: o.label, selected: o.value === curClue })));
+            sel.addEventListener("change", () => setFieldValue(fp.file, ph.sub_id, "clue_id", sel.value, ph.clue_id, "string_name"));
+            return sel;
+          })(),
+          (() => {
+            const sel = el("select", { class: "field-input" }, axisOpts.map((o) => el("option", { value: o.value, text: o.label, selected: getFieldValue(fp.file, ph.sub_id, "axis", ph.axis) === o.value })));
+            sel.addEventListener("change", () => setFieldValue(fp.file, ph.sub_id, "axis", sel.value, ph.axis, "string_name"));
+            return sel;
+          })(),
+          el("button", {
+            type: "button",
+            class: "btn btn-danger-ghost btn-sm",
+            text: "✕",
+            onClick: () => {
+              fp.photos = fp.photos.filter((x) => x.sub_id !== ph.sub_id);
+              pushStructuralOp({ op: "remove_fp_photo", file: fp.file, sub_id: ph.sub_id });
+              renderWorkspace();
+            },
+          }),
+        ])),
+      ]),
+    ]));
+
+    // Aftermaths
+    const renderAftermathSection = (title, list, isDefault) =>
+      el("div", { class: "card" }, [
+        el("div", { class: "card-header" }, [
+          el("h3", { class: "card-title", text: `${title} (${list.length}개)` }),
+          el("button", {
+            type: "button",
+            class: "btn btn-primary btn-sm",
+            text: "+ 파장 문구 추가",
+            onClick: () => {
+              const subId = nextUniqueSubId(isDefault ? "df_fp" : "af_fp", list.map((x) => x.sub_id));
+              const af = { sub_id: subId, axis: fp.axes[0] || "power", ending_ids: [], requires: [], text: "" };
+              list.push(af);
+              pushStructuralOp({ op: "add_fp_aftermath", file: fp.file, sub_id: subId, is_default: isDefault, axis: af.axis, ending_ids: [], requires: [], text: "" });
+              renderWorkspace();
+            },
+          }),
+        ]),
+        el("div", { class: "card-body" }, list.map((af) => {
+          const curAxis = getFieldValue(fp.file, af.sub_id, "axis", af.axis);
+          const curEndings = getFieldValue(fp.file, af.sub_id, "ending_ids", af.ending_ids || []);
+          const curReqs = getFieldValue(fp.file, af.sub_id, "requires", af.requires || []);
+          return el("div", { class: "sub-block", style: "background:#f9f6f0; margin-bottom:10px;" }, [
+            el("div", { style: "display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;" }, [
+              el("span", { class: "tag tag-warn", text: `${curAxis} · ${af.sub_id}` }),
+              el("button", {
+                type: "button",
+                class: "btn btn-danger-ghost btn-sm",
+                text: "삭제",
+                onClick: () => {
+                  const idx = list.indexOf(af);
+                  if (idx >= 0) list.splice(idx, 1);
+                  pushStructuralOp({ op: "remove_fp_aftermath", file: fp.file, sub_id: af.sub_id, is_default: isDefault });
+                  renderWorkspace();
+                },
+              }),
+            ]),
+            createSelectField({ file: fp.file, section: af.sub_id, prop: "axis", label: "축 (axis)", original: af.axis, kind: "string_name", options: axisOpts }),
+            !isDefault
+              ? (() => {
+                  const inp = el("input", { class: "field-input", value: curEndings.join(", "), placeholder: "예: true_ending, normal_ending" });
+                  inp.addEventListener("change", () => setFieldValue(fp.file, af.sub_id, "ending_ids", inp.value.split(",").map((s) => s.trim()).filter(Boolean), af.ending_ids || [], "string_name_array"));
+                  return el("div", { class: "field-row" }, [el("div", { class: "field-label-bar" }, [el("span", { class: "field-label", text: "대상 엔딩 ID (ending_ids, 쉼표 구분)" })]), inp]);
+                })()
+              : null,
+            !isDefault
+              ? (() => {
+                  const inp = el("input", { class: "field-input", value: curReqs.join(", "), placeholder: "예: secret:s10, court:4" });
+                  inp.addEventListener("change", () => setFieldValue(fp.file, af.sub_id, "requires", inp.value.split(",").map((s) => s.trim()).filter(Boolean), af.requires || [], "string_name_array"));
+                  return el("div", { class: "field-row" }, [el("div", { class: "field-label-bar" }, [el("span", { class: "field-label", text: "조건 (requires, 쉼표 구분)" })]), inp]);
+                })()
+              : null,
+            createTextField({ file: fp.file, section: af.sub_id, prop: "text", label: "파장 기사 문구 (text)", original: af.text }),
+          ]);
+        })),
+      ]);
+
+    frag.appendChild(renderAftermathSection("조건별 파장 엔딩 (aftermaths)", fp.aftermaths, false));
+    frag.appendChild(renderAftermathSection("축별 기본 파장 엔딩 (default_aftermaths)", fp.default_aftermaths, true));
+    return frag;
+  }
+
+  // -------------------------------------------------------------------------
   // Navigation & Counts
   // -------------------------------------------------------------------------
   function updateSidebarCounts() {
@@ -6482,7 +7261,19 @@
     $("#count-field").textContent = String(fieldCount);
     const ivCount = state.data.interviews.sessions.reduce((acc, s) => acc + s.statements.length + s.choices.length, 0);
     $("#count-interviews").textContent = String(ivCount);
+    const rdEl = $("#count-rediscovery");
+    if (rdEl && state.data.rediscovery) {
+      rdEl.textContent = String(state.data.rediscovery.points.length + state.data.rediscovery.items.length + state.data.rediscovery.keywords.length);
+    }
+    const msEl = $("#count-manuscript");
+    if (msEl && state.data.manuscript) {
+      msEl.textContent = String(state.data.manuscript.paragraphs.length);
+    }
     $("#count-court").textContent = String(state.data.court.stages.length + state.data.court.endings.length);
+    const fpEl = $("#count-front_page");
+    if (fpEl && state.data.front_page) {
+      fpEl.textContent = String(state.data.front_page.words.length + state.data.front_page.aftermaths.length);
+    }
     const prCount = state.photoRegionsDraft.reduce((acc, p) => acc + p.regions.length, 0);
     $("#count-photo_regions").textContent = String(prCount);
     const extraEl = $("#count-extra_texts");
@@ -6568,8 +7359,17 @@
         case "interviews":
           content = renderInterviewsTab();
           break;
+        case "rediscovery":
+          content = renderRediscoveryTab();
+          break;
+        case "manuscript":
+          content = renderManuscriptTab();
+          break;
         case "court":
           content = renderCourtTab();
+          break;
+        case "front_page":
+          content = renderFrontPageTab();
           break;
         case "photo_regions":
           content = renderPhotoRegionsTab();
@@ -6677,6 +7477,21 @@
   function findInterviewLinkProblems() {
     const problems = [];
     const sessions = (state.data && state.data.interviews && state.data.interviews.sessions) || [];
+    const validPoints = new Set();
+    const rd = state.data && state.data.rediscovery;
+    if (rd && rd.exists) {
+      for (const pt of rd.points || []) {
+        const pid = getFieldValue(rd.file, pt.sub_id, "point_id", pt.point_id || "");
+        if (pid) validPoints.add(pid);
+      }
+    }
+    for (const ph of state.photoRegionsDraft || []) {
+      for (const reg of ph.regions || []) {
+        const fullId = reg.region_id && reg.region_id.includes("__") ? reg.region_id : `${ph.clue_id}__${reg.region_id}`;
+        if (fullId) validPoints.add(fullId);
+      }
+    }
+
     sessions.forEach((sess, sessionIdx) => {
       const ids = new Set(sess.statements.map((st) => st.id));
       const revealed = new Set();
@@ -6693,7 +7508,50 @@
           });
       };
       for (const st of sess.statements) {
-        for (const ch of st.challenges || []) checkReveal(`진술 ${st.id}의 반박`, st, sess.file, ch.sub_id, ch.reveal_statement_id);
+        const clauseIds = new Set((st.clauses || []).map((kl) => getFieldValue(sess.file, kl.sub_id, "id", kl.id)));
+        for (const ch of st.challenges || []) {
+          checkReveal(`진술 ${st.id}의 반박`, st, sess.file, ch.sub_id, ch.reveal_statement_id);
+          // Story 126: quiz must have exactly 1 correct answer
+          if (ch.is_quiz || (ch.quiz_options && ch.quiz_options.length > 0)) {
+            const correctCount = (ch.quiz_options || []).filter((o) =>
+              Boolean(getFieldValue(sess.file, o.sub_id, "is_correct", o.is_correct))
+            ).length;
+            if (correctCount === 0) {
+              problems.push({
+                sessionIdx,
+                session: sess.title,
+                stmt: st,
+                text: `진술 ${st.id}의 객관식 퀴즈에 정답 보기가 없습니다. 정답을 하나 골라 주세요.`,
+              });
+            } else if (correctCount > 1) {
+              problems.push({
+                sessionIdx,
+                session: sess.title,
+                stmt: st,
+                text: `진술 ${st.id}의 객관식 퀴즈에 정답 보기가 ${correctCount}개입니다. 정답은 하나여야 합니다.`,
+              });
+            }
+          }
+          // Story 233: clause_id & point_id integrity
+          const cid = getFieldValue(sess.file, ch.sub_id, "clause_id", ch.clause_id || "");
+          if (cid && !clauseIds.has(cid)) {
+            problems.push({
+              sessionIdx,
+              session: sess.title,
+              stmt: st,
+              text: `진술 ${st.id} 반박의 구절 ID(${cid})가 이 진술의 구절 목록에 없습니다.`,
+            });
+          }
+          const pid = getFieldValue(sess.file, ch.sub_id, "point_id", ch.point_id || "");
+          if (pid && !validPoints.has(pid)) {
+            problems.push({
+              sessionIdx,
+              session: sess.title,
+              stmt: st,
+              text: `진술 ${st.id} 반박의 지점 ID(${pid})가 사후 재발견 기록 지점 또는 사진 핵심 영역에 없습니다.`,
+            });
+          }
+        }
       }
       for (const c of sess.choices || []) {
         const after = getFieldValue(sess.file, c.sub_id, "available_after_statement_id", c.available_after_statement_id || "");

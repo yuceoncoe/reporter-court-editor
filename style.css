@@ -245,6 +245,38 @@ html, body {
   gap: 4px;
 }
 
+.nav-group-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-muted);
+  letter-spacing: 0.04em;
+  padding: 10px 12px 4px;
+  text-transform: uppercase;
+  user-select: none;
+}
+.nav-group-label:first-child {
+  padding-top: 2px;
+}
+
+.clue-matrix-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  margin-top: 8px;
+}
+.clue-matrix-table th,
+.clue-matrix-table td {
+  border: 1px solid #e3dac8;
+  padding: 6px 8px;
+  vertical-align: top;
+  text-align: left;
+}
+.clue-matrix-table th {
+  background: #f3ede0;
+  font-weight: 700;
+  font-size: 12px;
+}
+
 .nav-item {
   display: flex;
   align-items: center;

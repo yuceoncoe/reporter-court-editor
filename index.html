@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>게임 대사·증거 편집기</title>
-  <link rel="stylesheet" href="./style.css?v=20261216-02" />
+  <link rel="stylesheet" href="./style.css?v=20261221-01" />
 </head>
 <body>
   <header class="topbar">
@@ -38,6 +38,7 @@
   <div class="layout">
     <aside class="sidebar">
       <nav class="nav-list" id="nav-tabs">
+        <div class="nav-group-label">기본 데이터</div>
         <button class="nav-item active" data-tab="clues">
           <span class="nav-icon">🗂</span>
           <span class="nav-label">증거·인물·사진</span>
@@ -53,21 +54,42 @@
           <span class="nav-label">현장 취재</span>
           <span class="nav-count" id="count-field">0</span>
         </button>
+
+        <div class="nav-group-label">취재 · 추리</div>
         <button class="nav-item" data-tab="interviews">
           <span class="nav-icon">🎙</span>
           <span class="nav-label">면담</span>
           <span class="nav-count" id="count-interviews">0</span>
         </button>
-        <button class="nav-item" data-tab="court">
-          <span class="nav-icon">⚖️</span>
-          <span class="nav-label">법정·엔딩</span>
-          <span class="nav-count" id="count-court">0</span>
+        <button class="nav-item" data-tab="rediscovery">
+          <span class="nav-icon">🔁</span>
+          <span class="nav-label">사후 재발견 · 지점</span>
+          <span class="nav-count" id="count-rediscovery">0</span>
         </button>
         <button class="nav-item" data-tab="photo_regions">
           <span class="nav-icon">🔍</span>
           <span class="nav-label">사진 핵심 영역</span>
           <span class="nav-count" id="count-photo_regions">0</span>
         </button>
+
+        <div class="nav-group-label">결말</div>
+        <button class="nav-item" data-tab="manuscript">
+          <span class="nav-icon">📝</span>
+          <span class="nav-label">원고지</span>
+          <span class="nav-count" id="count-manuscript">0</span>
+        </button>
+        <button class="nav-item" data-tab="court">
+          <span class="nav-icon">⚖️</span>
+          <span class="nav-label">법정·엔딩</span>
+          <span class="nav-count" id="count-court">0</span>
+        </button>
+        <button class="nav-item" data-tab="front_page">
+          <span class="nav-icon">📰</span>
+          <span class="nav-label">신문 1면 · 파장</span>
+          <span class="nav-count" id="count-front_page">0</span>
+        </button>
+
+        <div class="nav-group-label">기타</div>
         <button class="nav-item" data-tab="extra_texts">
           <span class="nav-icon">✨</span>
           <span class="nav-label">기타·신규 텍스트</span>
@@ -198,9 +220,9 @@
 
   <div class="toast-container" id="toast-container"></div>
 
-  <script src="./tres-core.js?v=20261210-07"></script>
-  <script src="./storage.js?v=20261210-02"></script>
-  <script src="./photo-preview.js?v=20261208-03"></script>
-  <script src="./app.js?v=20261216-02"></script>
+  <script src="./tres-core.js?v=20261221-01"></script>
+  <script src="./storage.js?v=20261221-01"></script>
+  <script src="./photo-preview.js?v=20261221-01"></script>
+  <script src="./app.js?v=20261221-01"></script>
 </body>
 </html>
