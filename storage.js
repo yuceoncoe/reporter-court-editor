@@ -100,40 +100,63 @@ window.EditorStorage = (() => {
     return "application/octet-stream";
   }
 
+  function downloadCsv(data) {
+    const blob = new Blob([window.TresCore.exportCsv(data)], { type: "text/csv;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "game-texts.csv";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
   // -------------------------------------------------------------------------
   // 1. Local Python Server Backend
   // -------------------------------------------------------------------------
   class LocalServerBackend {
     constructor() {
       this.mode = "local-server";
-      this.label = "로컬 서버 (server.py)";
+      this.label = "내 컴퓨터";
+      this.fileMap = new Map(); // relPath -> text
+      this.images = new Set(); // relPath
     }
 
+    async _readFiles() {
+      const res = await fetch("/api/files");
+      if (!res.ok) throw new Error("게임 데이터를 불러오지 못했어요.");
+      const json = await res.json();
+      this.fileMap = new Map(Object.entries(json.files));
+      this.images = new Set(json.images);
+    }
+
+    // 폴더·GitHub 연결과 같은 해석기(tres-core.js)를 써서 어디로 열어도 같은 내용이 보이게 한다
     async loadAll() {
-      const res = await fetch("/api/data");
-      if (!res.ok) throw new Error("로컬 서버 데이터를 불러오지 못했습니다.");
-      return res.json();
+      await this._readFiles();
+      return window.TresCore.buildDomainData(this.fileMap, (rel) => (this.images.has(rel) ? `/project-file/${rel}` : ""));
     }
 
     async previewDiff(payload) {
-      const res = await fetch("/api/diff", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || "Diff 실패");
-      return json.diffs || [];
+      const changed = window.TresCore.computeUpdatedFiles(this.fileMap, payload);
+      return Array.from(changed.entries(), ([rel, { oldText, newText }]) => ({
+        file: rel,
+        diff: window.TresCore.createUnifiedDiff(oldText, newText, rel),
+      })).sort((a, b) => a.file.localeCompare(b.file));
     }
 
     async saveEdits(payload) {
-      const res = await fetch("/api/save", {
+      const changed = window.TresCore.computeUpdatedFiles(this.fileMap, payload);
+      const files = Array.from(changed.entries(), ([path, { oldText, newText }]) => ({
+        path,
+        old_text: oldText,
+        new_text: newText,
+      }));
+      const res = await fetch("/api/write-files", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ files }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "저장 실패");
+      for (const f of files) this.fileMap.set(f.path, f.new_text);
       return json;
     }
 
@@ -150,6 +173,7 @@ window.EditorStorage = (() => {
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "업로드 실패");
+      await this._readFiles();
       return { photo_path: json.photo_path, photo_url: json.photo_url + "?t=" + Date.now() };
     }
 
@@ -161,6 +185,7 @@ window.EditorStorage = (() => {
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "초기화 실패");
+      await this._readFiles();
       return { photo_path: "", photo_url: "" };
     }
 
@@ -182,18 +207,11 @@ window.EditorStorage = (() => {
     }
 
     exportCsv(data) {
-      window.location.href = "/api/export-csv";
+      downloadCsv(data);
     }
 
     async parseCsvImport(data, csvText) {
-      const res = await fetch("/api/import-csv", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ csv_text: csvText }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || "CSV 분석 실패");
-      return json;
+      return window.TresCore.parseCsvImport(data, csvText);
     }
   }
 
@@ -254,7 +272,7 @@ window.EditorStorage = (() => {
       try {
         dataDir = await this._getDir("assets/data", false);
       } catch {
-        throw new Error("선택한 폴더 안에 'assets/data' 폴더가 없습니다. 게임 프로젝트 최상위 폴더를 선택해 주세요.");
+        throw new Error("선택한 폴더 안에 'assets/data' 폴더가 없어요. 게임 프로젝트 최상위 폴더를 선택해 주세요.");
       }
 
       await this._walkDir(dataDir, "assets/data", async (rel, handle) => {
@@ -329,10 +347,10 @@ window.EditorStorage = (() => {
       const extMatch = /\.([A-Za-z0-9]+)$/.exec(fileObj.name);
       const ext = extMatch ? `.${extMatch[1].toLowerCase()}` : ".png";
       if (![".png", ".jpg", ".jpeg", ".webp"].includes(ext)) {
-        throw new Error("PNG, JPG, WEBP 이미지만 업로드할 수 있습니다.");
+        throw new Error("PNG, JPG, WEBP 이미지만 올릴 수 있어요.");
       }
       const tresText = this.fileMap.get(clueFile);
-      if (!tresText) throw new Error("단서 파일을 찾을 수 없습니다.");
+      if (!tresText) throw new Error("증거 파일을 찾을 수 없어요.");
       const doc = new window.TresCore.TresDocument(tresText);
       const clueId = doc.getResource().getStringName("id", clueFile.split("/").pop().replace(/\.tres$/, ""));
       const safeId = clueId.replace(/[^A-Za-z0-9_-]/g, "_");
@@ -611,7 +629,7 @@ window.EditorStorage = (() => {
           throw err;
         }
       }
-      throw new Error("GitHub 커밋에 실패했습니다. 새로고침 후 다시 시도해 주세요.");
+      throw new Error("GitHub에 저장하지 못했어요. 새로고침 후 다시 시도해 주세요.");
     }
 
     async saveEdits(payload, commitMessage) {
@@ -637,10 +655,10 @@ window.EditorStorage = (() => {
       const extMatch = /\.([A-Za-z0-9]+)$/.exec(fileObj.name);
       const ext = extMatch ? `.${extMatch[1].toLowerCase()}` : ".png";
       if (![".png", ".jpg", ".jpeg", ".webp"].includes(ext)) {
-        throw new Error("PNG, JPG, WEBP 이미지만 업로드할 수 있습니다.");
+        throw new Error("PNG, JPG, WEBP 이미지만 올릴 수 있어요.");
       }
       const tresText = this.fileMap.get(clueFile);
-      if (!tresText) throw new Error("단서 파일을 찾을 수 없습니다.");
+      if (!tresText) throw new Error("증거 파일을 찾을 수 없어요.");
       const doc = new window.TresCore.TresDocument(tresText);
       const clueId = doc.getResource().getStringName("id", clueFile.split("/").pop().replace(/\.tres$/, ""));
       const safeId = clueId.replace(/[^A-Za-z0-9_-]/g, "_");
@@ -688,7 +706,7 @@ window.EditorStorage = (() => {
     }
 
     async restoreBackup() {
-      throw new Error("GitHub 모드에서는 각 커밋 링크를 열어 히스토리를 확인할 수 있습니다.");
+      throw new Error("GitHub에서는 각 기록의 링크를 열어 확인해 주세요.");
     }
 
     exportCsv(data) {

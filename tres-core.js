@@ -23,7 +23,7 @@ window.TresCore = (() => {
     1: "증언",
     2: "사진",
     3: "인물",
-    4: "녹취",
+    4: "녹음",
     5: "메모",
   };
 
@@ -794,10 +794,9 @@ window.TresCore = (() => {
       let friendlyTitle = baseName;
       if (baseName.includes("recess")) {
         const ord = baseName.includes("first") ? "1차" : baseName.includes("second") ? "2차" : baseName.includes("third") ? "3차" : "";
-        const roundHint = baseName.includes("first") ? "법정 1R 후" : baseName.includes("second") ? "법정 2R 후" : baseName.includes("third") ? "법정 3R 후" : "";
-        friendlyTitle = `${ord ? ord + " " : ""}휴정 면담${roundHint ? ` (${roundHint})` : ""}`;
+        friendlyTitle = `${ord ? ord + " " : ""}휴정 면담`;
       } else if (baseName.includes("detective")) {
-        friendlyTitle = `본 면담${detName ? ` (${detName})` : ""}`;
+        friendlyTitle = `형사 면담${detName ? ` (${detName})` : ""}`;
       } else if (detName) {
         friendlyTitle = `${detName} — ${baseName}`;
       }
@@ -2495,7 +2494,7 @@ window.TresCore = (() => {
       add("증거/인물", c.file, "__resource__", "description", "", `${lbl} 설명`, c.description);
       if (c.kind === 2) add("증거/인물", c.file, "__resource__", "photo_caption", "", `${lbl} 사진 캡션`, c.photo_caption);
       if (c.kind === 3) add("증거/인물", c.file, "__resource__", "person_note", "", `${lbl} 인물 한줄 메모`, c.person_note);
-      if (c.kind === 4) add("증거/인물", c.file, "__resource__", "transcript_line", "", `${lbl} 녹취 내용`, c.transcript_line);
+      if (c.kind === 4) add("증거/인물", c.file, "__resource__", "transcript_line", "", `${lbl} 녹음 내용`, c.transcript_line);
       if (c.kind === 5) add("증거/인물", c.file, "__resource__", "memo_text", "", `${lbl} 메모 내용`, c.memo_text);
     }
     for (const step of data.opening.steps) {
@@ -2523,12 +2522,12 @@ window.TresCore = (() => {
       }
       for (const obj of fl.objects) {
         const ol = `${fl.floor_label} ${obj.display_name}`;
-        add("현장-오브젝트", fl.file, obj.sub_id, "display_name", "", `${ol} 이름`, obj.display_name);
-        obj.lines.forEach((l, i) => add("현장-오브젝트", fl.file, obj.sub_id, "lines", String(i), `${ol} 조사[${i + 1}]`, l, "string_array"));
-        add("현장-오브젝트", fl.file, obj.sub_id, "repeat_line", "", `${ol} 반복`, obj.repeat_line);
+        add("현장-사물", fl.file, obj.sub_id, "display_name", "", `${ol} 이름`, obj.display_name);
+        obj.lines.forEach((l, i) => add("현장-사물", fl.file, obj.sub_id, "lines", String(i), `${ol} 조사[${i + 1}]`, l, "string_array"));
+        add("현장-사물", fl.file, obj.sub_id, "repeat_line", "", `${ol} 반복`, obj.repeat_line);
         for (const st of obj.phase_states) {
-          if (st.line) add("현장-오브젝트", fl.file, st.sub_id, "line", "", `${ol} 상태(${st.sub_id})`, st.line);
-          st.result_lines.forEach((l, i) => add("현장-오브젝트", fl.file, st.sub_id, "result_lines", String(i), `${ol} 상태결과(${st.sub_id})[${i + 1}]`, l, "string_array"));
+          if (st.line) add("현장-사물", fl.file, st.sub_id, "line", "", `${ol} 상태(${st.sub_id})`, st.line);
+          st.result_lines.forEach((l, i) => add("현장-사물", fl.file, st.sub_id, "result_lines", String(i), `${ol} 상태결과(${st.sub_id})[${i + 1}]`, l, "string_array"));
         }
       }
     }
@@ -2538,9 +2537,9 @@ window.TresCore = (() => {
       add("현장-시간대", tl.file, ph.sub_id, "card_line", "", `시간대(${ph.sub_id}) 문구`, ph.card_line);
     }
     for (const cs of tl.cutscenes) {
-      add("현장-컷신", tl.file, cs.sub_id, "speaker", "", `컷신(${cs.sub_id}) 화자`, cs.speaker);
-      cs.lines.forEach((l, i) => add("현장-컷신", tl.file, cs.sub_id, "lines", String(i), `컷신(${cs.sub_id}) 대사[${i + 1}]`, l, "string_array"));
-      add("현장-컷신", tl.file, cs.sub_id, "photo_card_caption", "", `컷신(${cs.sub_id}) 사진캡션`, cs.photo_card_caption);
+      add("현장-장면", tl.file, cs.sub_id, "speaker", "", `장면(${cs.sub_id}) 화자`, cs.speaker);
+      cs.lines.forEach((l, i) => add("현장-장면", tl.file, cs.sub_id, "lines", String(i), `장면(${cs.sub_id}) 대사[${i + 1}]`, l, "string_array"));
+      add("현장-장면", tl.file, cs.sub_id, "photo_card_caption", "", `장면(${cs.sub_id}) 사진캡션`, cs.photo_card_caption);
     }
     for (const sess of data.interviews.sessions) {
       const sl = sess.title;
@@ -2565,11 +2564,11 @@ window.TresCore = (() => {
       }
     }
     if (data.interviews.attitude_tuning.accusation_line) {
-      add("면담", data.interviews.attitude_tuning.file, "__resource__", "accusation_line", "", "태도 최고경계 추궁", data.interviews.attitude_tuning.accusation_line);
+      add("면담", data.interviews.attitude_tuning.file, "__resource__", "accusation_line", "", "강한 경계 추궁", data.interviews.attitude_tuning.accusation_line);
     }
     const court = data.court;
     for (const st of court.stages) {
-      const stl = `법정 ${st.round_number}라운드 ${st.witness_name}`;
+      const stl = `법정 ${st.round_number}회차 ${st.witness_name}`;
       add("법정", court.file, st.sub_id, "witness_name", "", `${stl} 증인명`, st.witness_name);
       add("법정", court.file, st.sub_id, "testimony_text", "", `${stl} 증언`, st.testimony_text);
       add("법정", court.file, st.sub_id, "prosecutor_line_broken", "", `${stl} 검사반박(성공)`, st.prosecutor_line_broken);
@@ -2578,7 +2577,7 @@ window.TresCore = (() => {
       if (st.fallback_prosecutor_line_broken) add("법정", court.file, st.sub_id, "fallback_prosecutor_line_broken", "", `${stl} 검사반박(대체)`, st.fallback_prosecutor_line_broken);
       (st.fallback_missing_lines || []).forEach((l, i) => add("법정", court.file, st.sub_id, "fallback_missing_lines", String(i), `${stl} 검사부족대체[${i + 1}]`, l, "string_array", "Array[String]"));
       add("법정", court.file, st.sub_id, "prosecutor_line_standing", "", `${stl} 검사실패`, st.prosecutor_line_standing);
-      add("법정", court.file, st.sub_id, "correct_line", "", `${stl} 증인붕괴`, st.correct_line);
+      add("법정", court.file, st.sub_id, "correct_line", "", `${stl} 증인 무너짐`, st.correct_line);
       add("법정", court.file, st.sub_id, "wrong_line", "", `${stl} 증인버팀`, st.wrong_line);
     }
     for (const ed of court.endings) {
@@ -2588,12 +2587,12 @@ window.TresCore = (() => {
     if (court.investigation) {
       const inv = court.investigation;
       add("법정", court.file, inv.sub_id, "announce_line_culprit", "", "수사발표(진범)", inv.announce_line_culprit);
-      add("법정", court.file, inv.sub_id, "announce_line_wrong", "", "수사발표(오판)", inv.announce_line_wrong);
+      add("법정", court.file, inv.sub_id, "announce_line_wrong", "", "수사발표(잘못 지목)", inv.announce_line_wrong);
       add("법정", court.file, inv.sub_id, "wrong_game_over_message", "", "게임오버 문구", inv.wrong_game_over_message);
     }
     if (data.rediscovery && data.rediscovery.exists) {
       const rd = data.rediscovery;
-      for (const p of rd.points) add("재발견", rd.file, p.sub_id, "text", "", `지점(${p.point_id}) 문구`, p.text);
+      for (const p of rd.points) add("재발견", rd.file, p.sub_id, "text", "", `대목(${p.point_id}) 문구`, p.text);
       for (const it of rd.items) {
         add("재발견", rd.file, it.sub_id, "display_name", "", `재발견(${it.evidence_id}) 이름`, it.display_name);
         add("재발견", rd.file, it.sub_id, "memo_text", "", `재발견(${it.evidence_id}) 메모`, it.memo_text);
@@ -2609,7 +2608,7 @@ window.TresCore = (() => {
       for (const para of ms.paragraphs) {
         add("원고지", ms.file, para.sub_id, "template", "", `원고지(${para.id}) 본문`, para.template);
         para.blanks.forEach((bl, i) => add("원고지", ms.file, bl.sub_id, "mismatch_line", "", `원고지(${para.id}) 빈칸${i + 1} 오답`, bl.mismatch_line));
-        para.chips.forEach((ch) => add("원고지", ms.file, ch.sub_id, "text", "", `원고지(${para.id}) 칩(${ch.id})`, ch.text));
+        para.chips.forEach((ch) => add("원고지", ms.file, ch.sub_id, "text", "", `원고지(${para.id}) 낱말(${ch.id})`, ch.text));
       }
     }
     if (data.front_page && data.front_page.exists) {
@@ -2631,7 +2630,7 @@ window.TresCore = (() => {
     }
     for (const ph of pr.photos) {
       for (const reg of ph.regions) {
-        add("사진메모", pr.file, reg.sub_id, "crop_name", "", `사진영역(${ph.clue_id}/${reg.region_id}) 크롭이름`, reg.crop_name);
+        add("사진메모", pr.file, reg.sub_id, "crop_name", "", `사진영역(${ph.clue_id}/${reg.region_id}) 확대사진 이름`, reg.crop_name);
         add("사진메모", pr.file, reg.sub_id, "memo_text", "", `사진영역(${ph.clue_id}/${reg.region_id}) 메모문구`, reg.memo_text);
       }
     }

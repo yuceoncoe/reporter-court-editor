@@ -242,7 +242,7 @@ html, body {
 .nav-list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
 }
 
 .nav-group-label {
@@ -282,7 +282,7 @@ html, body {
   align-items: center;
   gap: 10px;
   width: 100%;
-  padding: 10px 12px;
+  padding: 7px 12px;
   border: none;
   border-radius: 8px;
   background: transparent;
@@ -293,6 +293,10 @@ html, body {
   text-align: left;
   cursor: pointer;
   transition: background 0.12s;
+}
+
+.nav-item.nav-child {
+  padding-left: 28px;
 }
 
 .nav-item:hover {
@@ -329,7 +333,8 @@ html, body {
 }
 
 .sidebar-tip {
-  margin-top: auto;
+  margin-top: 14px;
+  flex-shrink: 0;
   padding: 12px;
   background: var(--surface-alt);
   border: 1px solid var(--border);
@@ -1188,6 +1193,18 @@ kbd {
     -webkit-overflow-scrolling: touch;
     gap: 6px;
     padding-bottom: 2px;
+  }
+
+  .nav-group-label {
+    flex-shrink: 0;
+    white-space: nowrap;
+    align-self: center;
+    padding: 0 4px;
+    margin: 0;
+  }
+
+  .nav-item.nav-child {
+    padding-left: 10px;
   }
 
   .nav-item {
