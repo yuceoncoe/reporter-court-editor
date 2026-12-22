@@ -601,6 +601,7 @@ window.TresCore = (() => {
                 last_phase: ssec.getInt("last_phase", 0),
                 required_clue: ssec.getStringName("required_clue"),
                 gives_evidence: ssec.getBool("gives_evidence", false),
+                photo_shot_id: ssec.getStringName("photo_shot_id"),
                 line: ssec.getString("line"),
                 result_lines: ssec.getStringArray("result_lines")[0],
                 has_result_lines: ssec.getRaw("result_lines") !== null,
@@ -656,6 +657,74 @@ window.TresCore = (() => {
             photo_card_caption: sec.getString("photo_card_caption"),
           });
         }
+      });
+    }
+
+    // 증거를 얻을 때와 사진을 찍을 때의 문구 (현장 취재 > 획득 · 촬영 문구, 사물 카드)
+    const findByClass = (dir, cls) =>
+      Array.from(fileMap.keys())
+        .filter((p) => p.startsWith(dir) && p.endsWith(".tres"))
+        .sort()
+        .find((p) => (fileMap.get(p) || "").includes(`script_class="${cls}"`)) || "";
+    const buildingRel = findByClass("assets/data/field/", "BuildingData");
+    const buildingDoc = buildingRel ? getDoc(buildingRel) : null;
+    const startFloorId = buildingDoc ? buildingDoc.getResource().getStringName("start_floor_id") : "";
+    const startFloor = floors.find((f) => f.floor_id === startFloorId) || floors[0];
+    const cardRel = findByClass("assets/data/clue_card/", "ClueCardTuning");
+    const photoRel = findByClass("assets/data/photo/", "PhotoTuning");
+
+    // [묶음, 파일, 속성, 화면 이름, 여러 줄인지]
+    const ACQUIRE_FIELDS = [
+      ["획득 카드", cardRel, "photo_title", "사진을 얻었을 때 카드 제목", false],
+      ["획득 카드", cardRel, "memo_title", "메모를 얻었을 때 카드 제목", false],
+      ["획득 카드", cardRel, "band_format", "카드 띠 모양 (앞 %s = 제목, 뒤 %s = 증거 이름)", false],
+      ["획득 카드", cardRel, "hint_text", "카드를 닫을 수 있을 때 안내", false],
+      ["수첩 알림", startFloor && startFloor.file, "clue_notice_format", "증거를 얻었을 때 (%s = 증거 이름)", false],
+      ["수첩 알림", startFloor && startFloor.file, "person_notice_format", "인물이 수첩에 적힐 때 (%s = 인물 이름)", false],
+      ["수첩 알림", startFloor && startFloor.file, "film_notice_format", "필름을 구했을 때 (%d = 장 수)", false],
+      ["사건 발생", startFloor && startFloor.file, "scream_text", "비명", false],
+      ["사진 찍기", photoRel, "prompt_focus", "찍을 때 안내 (단계마다 따로 정하지 않으면)", false],
+      ["사진 찍기", photoRel, "success_line", "잘 찍었을 때 (사진마다 따로 정하지 않으면)", true],
+      ["사진 찍기", photoRel, "fail_line", "놓쳤을 때 (사진마다 따로 정하지 않으면)", true],
+      ["사진 찍기", photoRel, "composition_fail_line", "핵심이 사진 틀에 다 안 들어왔을 때", true],
+      ["사진 찍기", photoRel, "film_empty_text", "필름이 다 떨어졌을 때", true],
+      ["사진 찍기", photoRel, "film_format", "남은 필름 표시 (%d = 장 수)", false],
+      ["사진 찍기", photoRel, "stage_progress_format", "단계 표시 (앞 %d = 지금 단계, 뒤 %d = 단계 수)", false],
+      ["사진 찍기", photoRel, "failed_name_format", "같은 곳에서 또 찍은 사진 이름 (%s = 증거 이름, %d = 번호)", false],
+      ["사진 찍기 버튼", photoRel, "shutter_text", "찍기", false],
+      ["사진 찍기 버튼", photoRel, "retry_text", "다시 찍기", false],
+      ["사진 찍기 버튼", photoRel, "quit_text", "그만두기", false],
+      ["사진 찍기 버튼", photoRel, "continue_text", "현장으로 돌아가기", false],
+    ];
+    const acquire_texts = [];
+    for (const [group, rel, prop, label, multiline] of ACQUIRE_FIELDS) {
+      const doc = rel ? getDoc(rel) : null;
+      if (!doc) continue;
+      const raw = doc.getResource().getRaw(prop);
+      if (raw === null) continue;
+      acquire_texts.push({ group, file: rel, section: "__resource__", prop, label, multiline, value: parseGdString(raw) });
+    }
+
+    const photo_shots = { file: photoRel, shots: [] };
+    const photoDoc = photoRel ? getDoc(photoRel) : null;
+    if (photoDoc) {
+      parseGdSubRefs(photoDoc.getResource().getRaw("shots")).forEach((sid) => {
+        const sec = photoDoc.getSubResource(sid);
+        if (!sec) return;
+        photo_shots.shots.push({
+          sub_id: sid,
+          object_id: sec.getStringName("object_id"),
+          clue_path: photoDoc.resolveExtPath(sec.getRaw("clue")),
+          success_line: sec.getString("success_line"),
+          monologue_lines: sec.getStringArray("monologue_lines")[0],
+          monologue_speaker: sec.getString("monologue_speaker"),
+          stages: parseGdSubRefs(sec.getRaw("stages"))
+            .map((tid) => {
+              const tsec = photoDoc.getSubResource(tid);
+              return tsec ? { sub_id: tid, label: tsec.getString("label"), pass_line: tsec.getString("pass_line") } : null;
+            })
+            .filter(Boolean),
+        });
       });
     }
 
@@ -1198,6 +1267,11 @@ window.TresCore = (() => {
     for (const cs of timeline.cutscenes) {
       for (const k of ["speaker", "lines", "photo_card_caption"]) mark(timeline.file, cs.sub_id, k);
     }
+    for (const t of acquire_texts) mark(t.file, t.section, t.prop);
+    for (const sh of photo_shots.shots) {
+      for (const k of ["success_line", "monologue_lines", "monologue_speaker"]) mark(photo_shots.file, sh.sub_id, k);
+      for (const st of sh.stages) for (const k of ["label", "pass_line"]) mark(photo_shots.file, st.sub_id, k);
+    }
     for (const sess of sessions) {
       for (const k of ["detective_name", "wrong_reaction_line", "already_resolved_line", "closing_line"]) {
         mark(sess.file, "__resource__", k);
@@ -1345,6 +1419,8 @@ window.TresCore = (() => {
       manuscript,
       front_page,
       photo_regions,
+      acquire_texts,
+      photo_shots,
       extra_texts,
       meta: {
         clue_kind_labels: CLUE_KIND_LABELS,
@@ -2633,6 +2709,21 @@ window.TresCore = (() => {
         add("사진메모", pr.file, reg.sub_id, "crop_name", "", `사진영역(${ph.clue_id}/${reg.region_id}) 확대사진 이름`, reg.crop_name);
         add("사진메모", pr.file, reg.sub_id, "memo_text", "", `사진영역(${ph.clue_id}/${reg.region_id}) 메모문구`, reg.memo_text);
       }
+    }
+    for (const t of data.acquire_texts || []) {
+      add("획득·촬영", t.file, t.section, t.prop, "", `${t.group} · ${t.label}`, t.value);
+    }
+    const shots = data.photo_shots || { shots: [] };
+    for (const sh of shots.shots) {
+      const name = `사진(${sh.object_id})`;
+      add("획득·촬영", shots.file, sh.sub_id, "success_line", "", `${name} 잘 찍었을 때`, sh.success_line);
+      (sh.monologue_lines || []).forEach((line, idx) => {
+        add("획득·촬영", shots.file, sh.sub_id, "monologue_lines", String(idx), `${name} 찍은 뒤 혼잣말[${idx + 1}]`, line, "string_array");
+      });
+      sh.stages.forEach((st, idx) => {
+        add("획득·촬영", shots.file, st.sub_id, "label", "", `${name} ${idx + 1}단계 이름`, st.label);
+        if (st.pass_line) add("획득·촬영", shots.file, st.sub_id, "pass_line", "", `${name} ${idx + 1}단계 통과`, st.pass_line);
+      });
     }
     for (const fileEntry of data.extra_texts || []) {
       const shortFile = fileEntry.file.replace(/^assets\/data\//, "");

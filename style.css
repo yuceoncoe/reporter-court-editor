@@ -584,8 +584,22 @@ kbd {
 }
 
 .field-textarea {
-  resize: vertical;
+  resize: none;
   min-height: 58px;
+  overflow-y: hidden;
+}
+
+/* 줄바꿈되는 한 줄 칸 (app.js makeWrapInput) */
+textarea.wrap-input {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  resize: none;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  line-height: 1.5;
 }
 
 .field-input:focus, .field-textarea:focus {
@@ -2299,3 +2313,27 @@ body.map-open { overflow: hidden; }
 .save-blocked-row { display: flex; gap: 10px; align-items: center; padding: 10px 0; border-top: 1px solid var(--border); }
 .save-blocked-text { flex: 1; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
 .save-blocked-session { font-size: 11px; color: var(--ink-muted); font-weight: 700; }
+
+/* 낱말·헤드라인·문단 줄: 폭이 좁으면 글 칸이 다음 줄로 내려가 넓게 보인다 */
+.edit-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.edit-row > * {
+  flex: 1 1 130px;
+  min-width: 0;
+}
+
+.edit-row > .wrap-input {
+  flex: 3 1 220px;
+}
+
+.edit-row > .tag,
+.edit-row > .btn {
+  flex: 0 0 auto;
+}
+

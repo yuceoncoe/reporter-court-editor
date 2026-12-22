@@ -58,11 +58,44 @@
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
+  // 글 한 줄 칸(input type=text)은 줄바꿈되는 칸으로 만든다. 긴 글을 옆으로 밀지 않고 아래로 늘어난 칸에서 보게 한다.
+  // Enter와 붙여 넣은 줄바꿈은 막아 값은 그대로 한 줄이다.
+  function isWrapInput(tag, attrs) {
+    return tag === "input" && (attrs.type === undefined || attrs.type === "text");
+  }
+
+  function makeWrapInput() {
+    const node = document.createElement("textarea");
+    node.rows = 1;
+    node.classList.add("wrap-input");
+    node.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.isComposing) e.preventDefault();
+    });
+    node.addEventListener("input", () => {
+      if (/[\r\n]/.test(node.value)) node.value = node.value.replace(/\s*[\r\n]+\s*/g, " ");
+    });
+    return node;
+  }
+
+  // 여러 줄 칸과 줄바꿈 칸은 안의 글만큼 높이를 맞춘다 (칸 안 스크롤 없음)
+  function fitTextarea(t) {
+    if (!t || t.tagName !== "TEXTAREA" || !t.isConnected || t.offsetParent === null) return;
+    t.style.height = "auto";
+    t.style.height = `${t.scrollHeight + (t.offsetHeight - t.clientHeight)}px`;
+  }
+
+  function fitTextareas(root = document) {
+    root.querySelectorAll("textarea").forEach(fitTextarea);
+  }
+
   function el(tag, attrs = {}, children = []) {
-    const node = document.createElement(tag);
+    const wrap = isWrapInput(tag, attrs);
+    const node = wrap ? makeWrapInput() : document.createElement(tag);
     for (const [k, v] of Object.entries(attrs)) {
       if (v === null || v === undefined || v === false) continue;
-      if (k === "class") node.className = v;
+      if (wrap && k === "type") continue;
+      if (wrap && k === "value") node.value = String(v);
+      else if (k === "class") node.className = wrap ? `${v} wrap-input` : v;
       else if (k === "text") node.textContent = v;
       else if (k === "html") node.innerHTML = v;
       else if (k.startsWith("on") && typeof v === "function") {
@@ -2045,7 +2078,7 @@
       el("div", { class: "section-header" }, [
         el("div", {}, [
           el("h2", { text: "현장 취재" }),
-          el("p", { class: "section-desc", text: "층마다 만나는 인물의 대화, 사물을 조사할 때 나오는 말, 시간대가 바뀔 때의 문구예요." }),
+          el("p", { class: "section-desc", text: "층마다 만나는 인물의 대화, 사물을 조사하거나 사진을 찍을 때 나오는 말, 시간대가 바뀔 때의 문구, 증거를 얻을 때 공통으로 나오는 문구예요." }),
         ]),
       ])
     );
@@ -2053,6 +2086,7 @@
     const subTabs = [
       ...field.floors.map((fl) => [fl.floor_id, fl.floor_label]),
       ["timeline", "시간대 · 장면"],
+      ["acquire", "획득 · 촬영 문구"],
     ];
     frag.appendChild(
       el(
@@ -2070,6 +2104,11 @@
         )
       )
     );
+
+    if (state.fieldSubTab === "acquire") {
+      frag.appendChild(renderAcquireTexts());
+      return frag;
+    }
 
     if (state.fieldSubTab === "timeline") {
       const tl = field.timeline;
@@ -2364,7 +2403,9 @@
     if (state.fieldKindFilter !== "people") {
       for (const obj of floor.objects) {
         const stTexts = obj.phase_states.flatMap((s) => [s.line, ...s.result_lines]);
-        if (!matchesSearch(obj.display_name, obj.id, obj.lines, obj.repeat_line, stTexts)) continue;
+        const objShots = shotsForObject(obj);
+        const shotTexts = objShots.flatMap((sh) => [sh.success_line, ...sh.monologue_lines, ...sh.stages.flatMap((t) => [t.label, t.pass_line])]);
+        if (!matchesSearch(obj.display_name, obj.id, obj.lines, obj.repeat_line, stTexts, shotTexts)) continue;
         const body = el("div", { class: "card-body" }, [
           createTextField({
             file: floor.file,
@@ -2433,6 +2474,8 @@
           );
         }
 
+        for (const sh of objShots) body.appendChild(renderPhotoShotBlock(sh, objShots.length > 1));
+
         frag.appendChild(
           el("div", { class: "card" }, [
             el("div", { class: "card-header" }, [
@@ -2448,6 +2491,104 @@
       }
     }
 
+    return frag;
+  }
+
+  // 이 사물에서 찍는 사진: 사물 id가 같은 것, 그리고 시간대 상태가 따로 가리키는 것
+  function shotsForObject(obj) {
+    const shots = (state.data.photo_shots || { shots: [] }).shots;
+    const ids = new Set(obj.phase_states.map((s) => s.photo_shot_id).filter(Boolean));
+    return shots.filter((sh) => sh.object_id === obj.id || ids.has(sh.object_id));
+  }
+
+  function renderPhotoShotBlock(sh, showWhich) {
+    const file = state.data.photo_shots.file;
+    const clue = state.data.clues.find((c) => sh.clue_path && `res://${c.file}` === sh.clue_path || c.file === sh.clue_path);
+    const title = clue ? clue.display_name : sh.object_id;
+    const lastIdx = sh.stages.length - 1;
+    return el("div", { class: "sub-block" }, [
+      el("div", { class: "sub-block-title" }, [
+        el("span", { class: "tag tag-photo", text: "📷 사진 찍기" }),
+        showWhich || clue ? el("span", { style: "font-size:11px; color:var(--ink-muted);", text: title }) : null,
+      ]),
+      ...sh.stages.flatMap((st, idx) => [
+        createTextField({
+          file,
+          section: st.sub_id,
+          prop: "label",
+          label: sh.stages.length > 1 ? `${idx + 1}단계 이름` : "찍을 때 화면에 뜨는 이름",
+          original: st.label,
+          multiline: false,
+          limit: LIMITS.short,
+        }),
+        idx < lastIdx
+          ? createTextField({
+              file,
+              section: st.sub_id,
+              prop: "pass_line",
+              label: `${idx + 1}단계를 넘겼을 때`,
+              original: st.pass_line,
+              multiline: false,
+            })
+          : null,
+      ]),
+      createTextField({
+        file,
+        section: sh.sub_id,
+        prop: "success_line",
+        label: "잘 찍었을 때 (비우면 '획득 · 촬영 문구'의 공통 문구)",
+        original: sh.success_line,
+        multiline: true,
+      }),
+      createArrayField({
+        file,
+        section: sh.sub_id,
+        prop: "monologue_lines",
+        label: "찍고 나서 기자 혼잣말 (비우면 없음)",
+        original: sh.monologue_lines,
+      }),
+    ]);
+  }
+
+  function renderAcquireTexts() {
+    const frag = document.createDocumentFragment();
+    frag.appendChild(
+      el("p", {
+        class: "section-desc",
+        text: "증거를 얻을 때마다 공통으로 나오는 문구예요. 증거 이름과 설명은 '증거·인물'에서, 사물마다 다른 대사와 사진 혼잣말은 각 층의 사물 카드에서 고쳐요.",
+      })
+    );
+    const groups = new Map();
+    for (const t of state.data.acquire_texts || []) {
+      if (!matchesSearch(t.value, t.label, t.prop)) continue;
+      if (!groups.has(t.group)) groups.set(t.group, []);
+      groups.get(t.group).push(t);
+    }
+    if (groups.size === 0) {
+      frag.appendChild(el("div", { class: "empty-state", text: "고칠 문구가 없어요." }));
+    }
+    for (const [group, items] of groups) {
+      frag.appendChild(
+        el("div", { class: "card" }, [
+          el("div", { class: "card-header" }, [el("h3", { class: "card-title", text: group })]),
+          el(
+            "div",
+            { class: "card-body" },
+            items.map((t) =>
+              createTextField({
+                file: t.file,
+                section: t.section,
+                prop: t.prop,
+                label: `${t.label} (${t.prop})`,
+                original: t.value,
+                multiline: t.multiline,
+                limit: t.multiline ? LIMITS.dialogue : LIMITS.short,
+              })
+            )
+          ),
+        ])
+      );
+    }
     return frag;
   }
 
@@ -6992,7 +7133,7 @@
                 },
               }),
             ]),
-            ...para.chips.map((c) => el("div", { style: "display:grid; grid-template-columns:120px 1fr 120px 130px 1fr auto; gap:6px; align-items:center; margin-bottom:6px;" }, [
+            ...para.chips.map((c) => el("div", { class: "edit-row" }, [
               el("span", { class: "tag tag-id", text: getFieldValue(ms.file, c.sub_id, "id", c.id) }),
               (() => {
                 const inp = el("input", { class: "field-input", placeholder: "낱말", value: getFieldValue(ms.file, c.sub_id, "text", c.text) });
@@ -7085,7 +7226,7 @@
           },
         }),
       ]),
-      el("div", { class: "card-body" }, fp.words.map((w) => el("div", { style: "display:grid; grid-template-columns:160px 1fr 130px 1fr auto; gap:6px; align-items:center; margin-bottom:6px;" }, [
+      el("div", { class: "card-body" }, fp.words.map((w) => el("div", { class: "edit-row" }, [
         el("span", { class: "tag tag-id", text: w.id }),
         (() => {
           const inp = el("input", { class: "field-input", value: getFieldValue(fp.file, w.sub_id, "text", w.text), placeholder: "헤드라인 낱말" });
@@ -7148,7 +7289,7 @@
         ]),
       ]),
       el("div", { class: "card-body" }, [
-        ...fp.paragraphs.map((pa) => el("div", { style: "display:grid; grid-template-columns:160px 140px auto; gap:6px; align-items:center; margin-bottom:6px;" }, [
+        ...fp.paragraphs.map((pa) => el("div", { class: "edit-row" }, [
           (() => {
             const inp = el("input", { class: "field-input", value: getFieldValue(fp.file, pa.sub_id, "paragraph_id", pa.paragraph_id), placeholder: "문단 ID (p1)" });
             inp.addEventListener("change", () => setFieldValue(fp.file, pa.sub_id, "paragraph_id", inp.value, pa.paragraph_id, "string_name"));
@@ -7171,7 +7312,7 @@
           }),
         ])),
         el("hr", { style: "border:none; border-top:1px solid #e3dac8; margin:10px 0;" }),
-        ...fp.photos.map((ph) => el("div", { style: "display:grid; grid-template-columns:1fr 140px auto; gap:6px; align-items:center; margin-bottom:6px;" }, [
+        ...fp.photos.map((ph) => el("div", { class: "edit-row" }, [
           (() => {
             const curClue = getFieldValue(fp.file, ph.sub_id, "clue_id", ph.clue_id);
             const opts = [{ value: "", label: "(사진 증거 선택)" }, ...allEvOpts.map((o) => ({ value: o.id, label: o.label }))];
@@ -7425,6 +7566,21 @@
     window.scrollTo(0, 0);
   }
 
+  document.addEventListener("input", (e) => fitTextarea(e.target));
+  document.addEventListener("focusin", (e) => fitTextarea(e.target));
+  let fitTimer = 0;
+  window.addEventListener("resize", () => {
+    clearTimeout(fitTimer);
+    fitTimer = setTimeout(() => fitTextareas(), 120);
+  });
+  // 접혀 있다가 펼쳐지는 칸, 모달 안의 칸도 보이는 순간 맞춘다
+  new MutationObserver((records) => {
+    for (const rec of records) {
+      for (const n of rec.addedNodes) if (n.nodeType === 1) fitTextareas(n.parentElement || n);
+      if (rec.type === "attributes" && rec.target.nodeType === 1) fitTextareas(rec.target);
+    }
+  }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "open", "hidden"] });
+
   function renderWorkspace() {
     if (!state.data) return;
     scheduleSnapshot();
@@ -7512,6 +7668,7 @@
           content = document.createDocumentFragment();
       }
       ws.appendChild(content);
+      fitTextareas(ws);
       $$(".node-canvas[data-scroll-key]", ws).forEach((c) => {
         if (typeof c._restoreScroll === "function") c._restoreScroll();
       });
