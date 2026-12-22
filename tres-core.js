@@ -802,8 +802,6 @@ window.TresCore = (() => {
                 sub_id: cid,
                 clue_id: csec.getStringName("clue_id"),
                 reaction_line: csec.getString("reaction_line"),
-                level_lines: csec.getStringArray("level_lines")[0],
-                has_level_lines: csec.getRaw("level_lines") !== null,
                 reveal_statement_id: csec.getStringName("reveal_statement_id"),
                 reveal_info: csec.getString("reveal_info"),
                 suspect_scores: csec.getScoreDict("suspect_scores"),
@@ -931,6 +929,7 @@ window.TresCore = (() => {
         title: sec.getString("title"),
         text: sec.getString("text"),
         requires_culprit_caught: sec.getBool("requires_culprit_caught", false),
+        requires_manuscript_correct: sec.getBool("requires_manuscript_correct", false),
         required_clue_ids: scanQuotedStrings(sec.getRaw("required_clue_ids") || ""),
         allows_interview_return: sec.getBool("allows_interview_return", false),
         is_unlisted,
@@ -1048,13 +1047,14 @@ window.TresCore = (() => {
       msCandidates.find((p) => (fileMap.get(p) || "").includes('script_class="ManuscriptData"')) ||
       msCandidates[0] ||
       "assets/data/manuscript/eunha_manuscript.tres";
-    const manuscript = { file: msRel, exists: false, blanks_per_paragraph: 3, confirm_text: "✓ 확인", paragraphs: [] };
+    const manuscript = { file: msRel, exists: false, blanks_per_paragraph: 3, wrong_count_text: "틀린 칸이 {n}개 있다.", no_wrong_text: "틀린 칸이 없다.", paragraphs: [] };
     const msDoc = getDoc(msRel);
     if (msDoc) {
       manuscript.exists = true;
       const res = msDoc.getResource();
       manuscript.blanks_per_paragraph = res.getInt("blanks_per_paragraph", 3);
-      manuscript.confirm_text = res.getString("confirm_text", "✓ 확인");
+      manuscript.wrong_count_text = res.getString("wrong_count_text", "틀린 칸이 {n}개 있다.");
+      manuscript.no_wrong_text = res.getString("no_wrong_text", "틀린 칸이 없다.");
       manuscript.paragraphs = parseGdSubRefs(res.getRaw("paragraphs"))
         .map((pid) => {
           const psec = msDoc.getSubResource(pid);
@@ -1067,7 +1067,6 @@ window.TresCore = (() => {
                 sub_id: bid,
                 kind: bsec.getInt("kind", 0),
                 correct_chip_id: bsec.getStringName("correct_chip_id"),
-                mismatch_line: bsec.getString("mismatch_line"),
               };
             })
             .filter(Boolean);
@@ -1287,7 +1286,7 @@ window.TresCore = (() => {
           mark(sess.file, kl.sub_id, "text");
         }
         for (const ch of st.challenges) {
-          for (const k of ["reaction_line", "level_lines", "reveal_info", "quiz_prompt"]) mark(sess.file, ch.sub_id, k);
+          for (const k of ["reaction_line", "reveal_info", "quiz_prompt"]) mark(sess.file, ch.sub_id, k);
           for (const q of ch.quiz_options || []) {
             for (const k of ["text", "detective_line", "reporter_lines"]) mark(sess.file, q.sub_id, k);
           }
@@ -1342,10 +1341,9 @@ window.TresCore = (() => {
       }
     }
     if (manuscript.exists) {
-      mark(manuscript.file, "__resource__", "confirm_text");
+      for (const k of ["wrong_count_text", "no_wrong_text"]) mark(manuscript.file, "__resource__", k);
       for (const para of manuscript.paragraphs) {
         mark(manuscript.file, para.sub_id, "template");
-        for (const bl of para.blanks) mark(manuscript.file, bl.sub_id, "mismatch_line");
         for (const ch of para.chips) mark(manuscript.file, ch.sub_id, "text");
       }
     }
@@ -1844,9 +1842,6 @@ window.TresCore = (() => {
           `clue_id = ${formatGdStringName(op.clue_id || "")}`,
           `reaction_line = ${formatGdString(op.reaction_line || "")}`,
         ];
-        if (op.with_level_lines) {
-          lines.push(`level_lines = ${formatGdStringArray(["", "", "", "", ""], "Array[String]")}`);
-        }
         lines.push(`reveal_statement_id = &""`);
         lines.push(`reveal_info = ${formatGdString(op.reveal_info || "")}`);
         if (op.is_quiz) {
@@ -2253,7 +2248,6 @@ window.TresCore = (() => {
           `script = ExtResource("${bExt}")`,
           `kind = ${parseInt(op.kind, 10) || 0}`,
           `correct_chip_id = ${formatGdStringName(op.correct_chip_id || "")}`,
-          `mismatch_line = ${formatGdString(op.mismatch_line || "")}`,
         ];
         doc.addSubResource(op.sub_id, lines, op.paragraph_sub_id);
         const ids = parseGdSubRefs(psec.getRaw("blanks"));
@@ -2634,8 +2628,7 @@ window.TresCore = (() => {
         if (st.has_blocks_advance_line) add("면담", sess.file, st.sub_id, "blocks_advance_line", "", `${stl} 진행차단`, st.blocks_advance_line);
         for (const ch of st.challenges) {
           const chl = `${stl} 반박(${ch.clue_id})`;
-          add("면담", sess.file, ch.sub_id, "reaction_line", "", `${chl} 기본반응`, ch.reaction_line);
-          ch.level_lines.forEach((l, i) => add("면담", sess.file, ch.sub_id, "level_lines", String(i), `${chl} 태도Lv${i + 1}`, l, "string_array", "Array[String]"));
+          add("면담", sess.file, ch.sub_id, "reaction_line", "", `${chl} 형사 반응`, ch.reaction_line);
           add("면담", sess.file, ch.sub_id, "reveal_info", "", `${chl} 확보정보`, ch.reveal_info);
         }
       }
@@ -2686,10 +2679,10 @@ window.TresCore = (() => {
     }
     if (data.manuscript && data.manuscript.exists) {
       const ms = data.manuscript;
-      add("원고지", ms.file, "__resource__", "confirm_text", "", "원고지 확인버튼", ms.confirm_text);
+      add("원고지", ms.file, "__resource__", "wrong_count_text", "", "원고지 틀린 칸 개수 문구", ms.wrong_count_text);
+      add("원고지", ms.file, "__resource__", "no_wrong_text", "", "원고지 틀린 칸 없음 문구", ms.no_wrong_text);
       for (const para of ms.paragraphs) {
         add("원고지", ms.file, para.sub_id, "template", "", `원고지(${para.id}) 본문`, para.template);
-        para.blanks.forEach((bl, i) => add("원고지", ms.file, bl.sub_id, "mismatch_line", "", `원고지(${para.id}) 빈칸${i + 1} 오답`, bl.mismatch_line));
         para.chips.forEach((ch) => add("원고지", ms.file, ch.sub_id, "text", "", `원고지(${para.id}) 낱말(${ch.id})`, ch.text));
       }
     }

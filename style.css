@@ -2337,3 +2337,19 @@ body.map-open { overflow: hidden; }
   flex: 0 0 auto;
 }
 
+
+/* 비어 있으면 저장할 수 없는 칸: 칸 옆 경고, 저장 막기 창의 줄, '이 칸으로 가기'로 찾아간 칸 */
+.required-warning {
+  flex-basis: 100%;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--danger);
+  margin-top: 2px;
+}
+.save-blocked-row.is-empty-field { flex-direction: column; align-items: flex-start; gap: 6px; }
+.save-blocked-row.is-empty-field .save-blocked-text { flex: none; }
+.field-flash { outline: 3px solid var(--danger); outline-offset: 2px; animation: field-flash 0.6s ease-in-out 3; }
+@keyframes field-flash { 50% { outline-color: transparent; } }
+@media (prefers-reduced-motion: reduce) {
+  .field-flash { animation: none; }
+}

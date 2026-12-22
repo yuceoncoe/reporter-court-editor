@@ -46,9 +46,11 @@ canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
 #sideHead .t{flex:1;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #sideToggle{display:none}
 #sideBody{overflow:auto;padding:10px 12px 30px;flex:1}
-.tabs{display:flex;gap:4px;margin-bottom:10px}
-.tabs button{flex:1}
+.tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-bottom:10px}
+.tabs button{padding-left:4px;padding-right:4px;word-break:keep-all}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:8px}
+.grouphead{font-size:12.5px;font-weight:700;margin:12px 0 6px}
+.uploadrow{margin-top:8px}
 .asset{position:relative;background:var(--ink);border:2px solid var(--line);border-radius:10px;padding:6px 4px 4px;display:flex;flex-direction:column;align-items:center;gap:3px;cursor:pointer;min-height:96px}
 .asset.on{border-color:var(--focus)}
 .asset img{max-width:72px;max-height:58px;image-rendering:auto;flex:1;object-fit:contain}
@@ -75,6 +77,10 @@ canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
 .badge{display:inline-block;font-size:11px;padding:1px 7px;border-radius:10px;background:var(--ink3);border:1px solid var(--line);color:var(--muted)}
 #modal{position:fixed;inset:0;background:#000a;display:flex;align-items:flex-end;justify-content:center;z-index:20}
 #modal[hidden]{display:none}
+#modal.top{align-items:flex-start}
+#modal.top #modalBox{border-radius:0 0 16px 16px}
+.withadd{display:flex;gap:6px}
+.withadd button{flex:none;width:44px;min-height:44px;padding:0;font-size:20px}
 #modalBox{background:var(--ink2);border:1px solid var(--line);border-radius:16px 16px 0 0;width:min(680px,100%);max-height:88vh;display:flex;flex-direction:column}
 #modalHead{display:flex;align-items:center;padding:12px 14px;border-bottom:1px solid var(--line);font-weight:700}
 #modalHead .t{flex:1}
@@ -135,10 +141,10 @@ ul.files{font-size:13px;color:var(--muted);padding-left:18px}
     </div>
     <span class="sep"></span>
     <div class="seg" id="layerSeg">
-      <button data-layer="ground">바닥층</button>
-      <button data-layer="walls">벽층</button>
-      <button data-layer="prop">바닥 물건</button>
-      <button data-layer="wallitem" title="창문·간판·게시판처럼 벽면에 붙는 그림">벽 요소</button>
+      <button data-layer="ground">바닥</button>
+      <button data-layer="prop">바닥에 놓는 물건</button>
+      <button data-layer="walls">벽</button>
+      <button data-layer="wallitem" title="창문·간판·게시판처럼 벽면에 붙는 그림">벽에 붙이는 물건</button>
       <button data-layer="person">인물</button>
       <button data-layer="light" title="형광등·백열등 같은 광원을 놓고, 층의 어둡기를 정해요">조명</button>
     </div>
@@ -168,7 +174,11 @@ ul.files{font-size:13px;color:var(--muted);padding-left:18px}
 <script>
 {
 // ================= constants =================
-const KIND_KO = { tile: '바닥 타일', wall: '벽 타일', prop: '바닥 물건', wallitem: '벽 요소', person: '인물', light: '조명' };
+const KIND_KO = { tile: '바닥', wall: '벽', prop: '바닥에 놓는 물건', wallitem: '벽에 붙이는 물건', person: '인물', light: '조명' };
+// story-241: the sub-groups of the four picture kinds, in the order shown. A picture's own `group`
+// (a string) may name one of these or a new one; without it the picture is listed under ETC_GROUP.
+const GROUPS = { tile: ['바닥재', '계단'], prop: ['진열·판매대', '가구', '기계·설비', '상자·짐'], wall: ['벽면', '셔터', '가게 앞면'], wallitem: ['문', '창문', '게시판·안내판', '간판', '벽 설비'] };
+const ETC_GROUP = '기타';
 const KIND_DIR = { tile: 'tiles', wall: 'tiles', prop: 'props', wallitem: 'wall_items', person: 'chars' };
 const LAYER_KIND = { ground: 'tile', walls: 'wall', prop: 'prop', wallitem: 'wallitem', person: 'person', light: 'light' };
 const KIND_LAYER = { tile: 'ground', wall: 'walls', prop: 'prop', wallitem: 'wallitem', person: 'person', light: 'light' };
@@ -226,7 +236,7 @@ const WINDOW_FAN = { deg: 0, rays: 1 }, WINDOW_GLOW = 0.55;
 // Sunbeams in the air (WindowShafts): strength where they leave the window and where they reach the floor.
 const SHAFT = { strength: 0.1, litEnough: 0.3 };   // FieldLightTuning.shaft_strength: one even colour, overlaps do not stack
 const MASK = 32;   // SunShadowBake.MASK: a window's opening mask, across and up
-const WINDOW_FRAME_PATTERN = false;   // FieldLightTuning.window_frame_pattern: frames and bars shade the window light
+const WINDOW_FRAME_PATTERN = true;    // FieldLightTuning.window_frame_pattern: frames and bars shade the window light
 const PLAN_CELL = 64;      // IsoProjection.plan_cell_size: plan units per map cell
 const HEIGHT_MAX = 255;    // SpriteHeights.MAX_HEIGHT: heights are screen px in a byte
 const HBUF_SCALE = 2;      // the preview's height buffer is this many times coarser than the canvas
@@ -267,25 +277,51 @@ function heightCanvas(key, im, cap, base, given) {
   heightCanvases.set(k, c); return c;
 }
 const boxCap = (w, h) => Math.max(1, h - w * TH() / TW());   // SpriteHeights.box_cap
-// A window picture's opening (SunShadowBake.opening_mask): MASK x MASK, u across its columns, v up each
-// column's opaque run; true = glass. From an uploaded opening (white = glass), else the lighter half of the
-// picture's opaque pixels is glass and the darker half frame and bars.
-const openingMasks = new Map();
-function openingMask(a) {
-  const k = a.id + '|' + a.data.length + '|' + (a.opening ? a.opening.length : 0); if (openingMasks.has(k)) return openingMasks.get(k);
-  const im = img(a.id); if (!im) return null;
-  const w = im.naturalWidth, h = im.naturalHeight, c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d');
-  g.drawImage(im, 0, 0); const d = g.getImageData(0, 0, w, h).data;
-  let o = null; if (a.opening) { const oi = new Image(); oi.src = a.opening; if (!oi.complete) { oi.onload = () => { openingMasks.delete(k); geomRev++; dirty = true; }; return null; } g.clearRect(0, 0, w, h); g.drawImage(oi, 0, 0, w, h); o = g.getImageData(0, 0, w, h).data; }
+// A window picture's glass (SunShadowBake.glass_image), the one judgment the floor light and the glow use:
+// { w, h, rgba (the picture), glass[w * h] }. From an uploaded opening (white and opaque = glass), else the
+// lighter half of the picture's opaque pixels; inside each column's opaque run only. null until loaded.
+const glassKey = a => dataSha(a.data) + '|' + (a.opening ? dataSha(a.opening) : '');
+const openingImages = new Map();
+function openingImage(d) {
+  let im = openingImages.get(d);
+  if (!im) { im = new Image(); im.onload = () => { geomRev++; dirty = true; }; im.src = d; openingImages.set(d, im); }
+  return im.complete && im.naturalWidth ? im : null;
+}
+function rgbaOf(im) {
+  const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0); return g.getImageData(0, 0, c.width, c.height).data;
+}
+const windowGlasses = new Map();
+function windowGlass(a) {
+  const k = glassKey(a); if (windowGlasses.has(k)) return windowGlasses.get(k);
+  const im = img(a.id), oi = a.opening ? openingImage(a.opening) : null; if (!im || (a.opening && !oi)) return null;
+  const w = im.naturalWidth, h = im.naturalHeight, d = rgbaOf(im), o = oi ? rgbaOf(oi) : null;
   const lum = i => (0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]) / 255;
   let lo = 1, hi = 0; for (let i = 0; i < w * h; i++) if (d[i * 4 + 3] > 127) { const l = lum(i * 4); lo = Math.min(lo, l); hi = Math.max(hi, l); }
-  const split = (lo + hi) / 2, mask = new Uint8Array(MASK * MASK);
+  const split = (lo + hi) / 2, glass = new Uint8Array(w * h);
+  for (let x = 0; x < w; x++) {
+    let top = -1, bottom = -1; for (let y = 0; y < h; y++) if (d[(y * w + x) * 4 + 3] > 127) { if (top < 0) top = y; bottom = y; }
+    for (let y = top; top >= 0 && y <= bottom; y++) {
+      const i = (y * w + x) * 4;
+      if (o) { const j = (Math.floor(y * oi.naturalHeight / h) * oi.naturalWidth + Math.floor(x * oi.naturalWidth / w)) * 4; glass[y * w + x] = o[j] > 127 && o[j + 3] > 127 ? 1 : 0; }
+      else glass[y * w + x] = d[i + 3] > 127 && lum(i) >= split && hi - lo > 0.01 ? 1 : 0;
+    }
+  }
+  const out = { w, h, rgba: d, glass }; windowGlasses.set(k, out); return out;
+}
+// A window picture's opening (SunShadowBake.opening_mask): MASK x MASK, u across its columns, v up each
+// column's opaque run; true = glass.
+const openingMasks = new Map();
+function openingMask(a) {
+  const k = glassKey(a); if (openingMasks.has(k)) return openingMasks.get(k);
+  const p = windowGlass(a); if (!p) return null;
+  const { w, h } = p, mask = new Uint8Array(MASK * MASK);
   for (let u = 0; u < MASK; u++) {
     const x = Math.min(w - 1, Math.floor((u + 0.5) / MASK * w)); let top = -1, bottom = -1;
-    for (let y = 0; y < h; y++) if (d[(y * w + x) * 4 + 3] > 127) { if (top < 0) top = y; bottom = y; }
+    for (let y = 0; y < h; y++) if (p.rgba[(y * w + x) * 4 + 3] > 127) { if (top < 0) top = y; bottom = y; }
     for (let v = 0; v < MASK; v++) {
-      if (top < 0) continue; const y = Math.min(h - 1, Math.max(0, Math.round(bottom - (v + 0.5) / MASK * (bottom - top)))), i = (y * w + x) * 4;
-      mask[v * MASK + u] = o ? (o[i] > 127 ? 1 : 0) : (d[i + 3] > 127 && lum(i) >= split && hi - lo > 0.01 ? 1 : 0);
+      if (top < 0) continue; const y = Math.min(h - 1, Math.max(0, Math.round(bottom - (v + 0.5) / MASK * (bottom - top))));
+      mask[v * MASK + u] = p.glass[y * w + x];
     }
   }
   openingMasks.set(k, mask); return mask;
@@ -480,7 +516,7 @@ function faceAt(f, m) {
   return best;
 }
 function placeWallItem(m, quiet = false, fa0 = null) {
-  const id = brush.wallitem; if (!id) { toast('먼저 아래에서 벽 요소 이미지를 골라요'); return false; }
+  const id = brush.wallitem; if (!id) { toast('먼저 아래에서 벽에 붙이는 물건 이미지를 골라요'); return false; }
   const f = F(), fa = fa0 || faceAt(f, m); if (!fa) { if (!quiet) toast('벽의 드러난 면(방 쪽으로 보이는 면)을 눌러요'); return false; }
   if (!quiet) pushUndo(); const a = asset(id), uid = nextId('i', f.items);
   const base = slug(a.file.replace(/^tmp_wallitem_/, '')) || 'wallitem';
@@ -729,7 +765,7 @@ function walkInfo(f) {
     return false;
   };
   const warns = [], where = c => `칸 ${c.x},${c.y}`;
-  if (!walk.size) warns.push({ text: '걸을 수 있는 칸이 없어요 (바닥층 타일을 칠해요)' });
+  if (!walk.size) warns.push({ text: '걸을 수 있는 칸이 없어요 (바닥 타일을 칠해요)' });
   for (const g of stairs) {
     const c = unkey(g[0]), name = `계단 ${where(c)}${g.length > 1 ? ` 외 ${g.length - 1}칸` : ''}`;
     if (!g.some(k => walk.has(k))) warns.push({ text: `${name}이 막혀 있어요 (벽·물건·인물)`, cell: c });
@@ -797,6 +833,9 @@ const F = () => floorLights(P.floors[cur]);
 function floorLights(f) { if (f) { if (f.roof === undefined) f.roof = true; if (!Array.isArray(f.lights)) f.lights = []; if (!f.ambient) f.ambient = '#ffffff'; if (!f.keyColor) f.keyColor = KEY_DEFAULT.color; if (f.keyEnergy == null) f.keyEnergy = KEY_DEFAULT.energy; } return f; }
 const asset = id => P.assets.find(a => a.id === id);
 const assetsOf = k => P.assets.filter(a => a.kind === k);
+const groupOf = a => String(a.group || '').trim() || ETC_GROUP;
+// The kind's sub-groups without ETC_GROUP: the fixed ones, then the new names its pictures use.
+const groupNames = kind => [...new Set([...GROUPS[kind], ...assetsOf(kind).map(groupOf).filter(g => g !== ETC_GROUP)])];
 const cellCenter = (x, y) => ({ x: (x - y) * TW() / 2 + TW() / 2, y: (x + y) * TH() / 2 + TH() / 2 });
 function cellAt(px, py) { const a = (px - TW() / 2) / (TW() / 2), b = (py - TH() / 2) / (TH() / 2); return { x: Math.round((a + b) / 2), y: Math.round((b - a) / 2) }; }
 const inBounds = (f, c) => c.x >= 0 && c.y >= 0 && c.x < f.cols && c.y < f.rows;
@@ -875,24 +914,24 @@ function makePerson(coat, hair, seed) {
 }
 function placeholderAssets() {
   const L = [];
-  const add = (kind, label, file, data) => L.push({ id: 'a' + (L.length + 1), kind, label, file, data, temp: true });
-  add('tile', '콘크리트', 'tmp_tile_concrete', makeTile('#8a8479', 'speck', 1));
-  add('tile', '콘크리트 어두움', 'tmp_tile_concrete_dark', makeTile('#6e6961', 'speck', 2));
-  add('tile', '리놀륨', 'tmp_tile_linoleum', makeTile('#7b878b', 'check', 3));
-  add('tile', '나무 마루', 'tmp_tile_wood', makeTile('#8a6b4e', 'plank', 4));
-  add('tile', '계단 판', 'tmp_tile_stair', makeTile('#9a9387', 'step', 5));
-  add('wall', '벽', 'tmp_wall_plain', makeBlock('#8f8678', TW(), TH(), 96, '', 6));
-  add('wall', '셔터 가게', 'tmp_wall_shutter', makeBlock('#7d8186', TW(), TH(), 96, 'shutter', 7));
-  add('wall', '창문 벽', 'tmp_wall_window', makeBlock('#8a7c6c', TW(), TH(), 96, 'window', 8));
-  add('wallitem', '창문', 'tmp_wallitem_window', makeWindow(40, 64)); L[L.length - 1].window = true;
-  add('prop', '상자', 'tmp_prop_crate', makeBlock('#8b6d4c', 56, 28, 34, 'crate', 9));
-  add('prop', '과일 진열대', 'tmp_prop_fruit_stand', makeBlock('#7a5c42', 110, 55, 30, 'fruit', 10));
-  add('prop', '진열장', 'tmp_prop_cabinet', makeBlock('#6f6a66', 80, 40, 70, 'window', 11));
-  add('prop', '공중전화', 'tmp_prop_phone', makeBlock('#5f6b70', 36, 18, 84, '', 12));
+  const add = (kind, label, file, data, group) => L.push({ id: 'a' + (L.length + 1), kind, label, file, data, temp: true, ...(group ? { group } : {}) });
+  add('tile', '콘크리트', 'tmp_tile_concrete', makeTile('#8a8479', 'speck', 1), '바닥재');
+  add('tile', '콘크리트 어두움', 'tmp_tile_concrete_dark', makeTile('#6e6961', 'speck', 2), '바닥재');
+  add('tile', '리놀륨', 'tmp_tile_linoleum', makeTile('#7b878b', 'check', 3), '바닥재');
+  add('tile', '나무 마루', 'tmp_tile_wood', makeTile('#8a6b4e', 'plank', 4), '바닥재');
+  add('tile', '계단 판', 'tmp_tile_stair', makeTile('#9a9387', 'step', 5), '계단');
+  add('wall', '벽', 'tmp_wall_plain', makeBlock('#8f8678', TW(), TH(), 96, '', 6), '벽면');
+  add('wall', '셔터 가게', 'tmp_wall_shutter', makeBlock('#7d8186', TW(), TH(), 96, 'shutter', 7), '셔터');
+  add('wall', '창문 벽', 'tmp_wall_window', makeBlock('#8a7c6c', TW(), TH(), 96, 'window', 8), '벽면');
+  add('wallitem', '창문', 'tmp_wallitem_window', makeWindow(40, 64), '창문'); L[L.length - 1].window = true;
+  add('prop', '상자', 'tmp_prop_crate', makeBlock('#8b6d4c', 56, 28, 34, 'crate', 9), '상자·짐');
+  add('prop', '과일 진열대', 'tmp_prop_fruit_stand', makeBlock('#7a5c42', 110, 55, 30, 'fruit', 10), '진열·판매대');
+  add('prop', '진열장', 'tmp_prop_cabinet', makeBlock('#6f6a66', 80, 40, 70, 'window', 11), '진열·판매대');
+  add('prop', '공중전화', 'tmp_prop_phone', makeBlock('#5f6b70', 36, 18, 84, '', 12), '기계·설비');
   add('person', '인물 (갈색 코트)', 'tmp_char_brown', makePerson('#6e5843', '#1e1814', 13));
   add('person', '인물 (회색 정장)', 'tmp_char_grey', makePerson('#5a5e66', '#141214', 14));
   add('person', '인물 (자주 옷)', 'tmp_char_plum', makePerson('#6d4c58', '#2a1d18', 15));
-  add('wallitem', '문', 'tmp_wallitem_door', makeDoor(44, 80)); L[L.length - 1].door = true;   // story-118 (last, so older ids stay)
+  add('wallitem', '문', 'tmp_wallitem_door', makeDoor(44, 80), '문'); L[L.length - 1].door = true;   // story-118 (last, so older ids stay)
   return L;
 }
 function seedProject() {
@@ -922,7 +961,7 @@ function idb() { return new Promise((res, rej) => { const r = indexedDB.open(DB_
 function upgradeProject() {
   ensureFootCells();
   if (P.assets.some(isDoorAsset)) return;
-  P.assets.push({ id: nextId('a', P.assets), kind: 'wallitem', label: '문', file: uniqueFile('tmp_wallitem_door'), data: makeDoor(44, 80), temp: true, door: true });
+  P.assets.push({ id: nextId('a', P.assets), kind: 'wallitem', label: '문', file: uniqueFile('tmp_wallitem_door'), data: makeDoor(44, 80), temp: true, door: true, group: '문' });
 }
 async function dbGet(k) { try { const d = await idb(); return await new Promise(res => { const q = d.transaction(DB_STORE).objectStore(DB_STORE).get(k); q.onsuccess = () => res(q.result); q.onerror = () => res(null); }); } catch (e) { return null; } }
 async function dbPut(k, v) { try { const d = await idb(); d.transaction(DB_STORE, 'readwrite').objectStore(DB_STORE).put(v, k); } catch (e) { } }
@@ -1316,6 +1355,8 @@ function drawShafts(f, sun) {
     const c = unkey(it.wall), { w, vert } = wallItemSize(it), half = w / 2 / (TW() / 2), t0 = Math.max(0, it.t - half), t1 = Math.min(1, it.t + half), S = PLAN_CELL;
     const se = it.face === 'se', into = se ? [1, 0] : [0, 1]; if (sun.dir[0] * into[0] + sun.dir[1] * into[1] <= 0) continue;
     if (!(key({ x: c.x + into[0], y: c.y + into[1] }) in f.ground)) continue;   // the window looks out of the map, not into a room
+    const gl = glassCanvas(asset(it.asset));   // the window's glass glows in the sun's colour, even when a thing inside blocks its floor patch
+    if (gl) { const r0 = itemRect(it); ctx.save(); ctx.globalAlpha = WINDOW_GLOW; if (it.flip) { ctx.translate(it.x, 0); ctx.scale(-1, 1); ctx.translate(-it.x, 0); } ctx.drawImage(tintGlass(gl, sun.color), r0.x, r0.y, r0.w, r0.h); ctx.restore(); }
     const a = se ? [(c.x + 1) * S, (c.y + 1) * S - t1 * S] : [c.x * S + t0 * S, (c.y + 1) * S], e = se ? [(c.x + 1) * S, (c.y + 1) * S - t0 * S] : [c.x * S + t1 * S, (c.y + 1) * S];
     const land = (p, h) => { const d = Math.min(h / sun.rise, SHADOW.reach); return [p[0] + sun.dir[0] * d, p[1] + sun.dir[1] * d]; };
     // The fan (WindowShafts): wider to each side and a little farther, the farther from the window.
@@ -1331,22 +1372,17 @@ function drawShafts(f, sun) {
     const pts = [scr(a, it.v), scr(e, it.v), scr(e, it.v + vert), scr(a, it.v + vert), scr(landFan(a, it.v, -1), 0), scr(landFan(e, it.v, 1), 0), scr(landFan(e, it.v + vert, 1), 0), scr(landFan(a, it.v + vert, -1), 0)];
     const hull = convexHull(pts);
     sc.beginPath(); hull.forEach((p, i) => i ? sc.lineTo(p[0], p[1]) : sc.moveTo(p[0], p[1])); sc.closePath(); sc.fill();
-    const gl = glassCanvas(asset(it.asset));   // the window's glass glows in the sun's colour
-    if (gl) { const r0 = itemRect(it); ctx.save(); ctx.globalAlpha = WINDOW_GLOW; if (it.flip) { ctx.translate(it.x, 0); ctx.scale(-1, 1); ctx.translate(-it.x, 0); } ctx.drawImage(tintGlass(gl, sun.color), r0.x, r0.y, r0.w, r0.h); ctx.restore(); }
   }
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = SHAFT.strength; ctx.drawImage(shaftCanvas, 0, 0);
   ctx.restore();
 }
-// A window's glass (WindowShafts.glass_of): the lighter half of its opaque pixels, white; tinted per colour.
+// A window's glass (WindowShafts.glass_of): windowGlass() as a white picture; tinted per colour.
 const glassCanvases = new Map();
 function glassCanvas(a) {
-  const k = a.id + '|' + a.data.length; if (glassCanvases.has(k)) return glassCanvases.get(k);
-  const im = img(a.id); if (!im) return null;
-  const w = im.naturalWidth, h = im.naturalHeight, c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d');
-  g.drawImage(im, 0, 0); const d = g.getImageData(0, 0, w, h), lum = i => (0.2126 * d.data[i] + 0.7152 * d.data[i + 1] + 0.0722 * d.data[i + 2]) / 255;
-  let lo = 1, hi = 0; for (let i = 0; i < w * h; i++) if (d.data[i * 4 + 3] > 127) { lo = Math.min(lo, lum(i * 4)); hi = Math.max(hi, lum(i * 4)); }
-  const split = (lo + hi) / 2;
-  for (let i = 0; i < w * h; i++) { const on = d.data[i * 4 + 3] > 127 && lum(i * 4) >= split && hi - lo > 0.01; d.data[i * 4] = d.data[i * 4 + 1] = d.data[i * 4 + 2] = 255; d.data[i * 4 + 3] = on ? 255 : 0; }
+  const k = glassKey(a); if (glassCanvases.has(k)) return glassCanvases.get(k);
+  const p = windowGlass(a); if (!p) return null;
+  const c = document.createElement('canvas'); c.width = p.w; c.height = p.h; const g = c.getContext('2d'), d = g.createImageData(p.w, p.h);
+  for (let i = 0; i < p.w * p.h; i++) { d.data[i * 4] = d.data[i * 4 + 1] = d.data[i * 4 + 2] = 255; d.data[i * 4 + 3] = p.glass[i] ? 255 : 0; }
   g.putImageData(d, 0, 0); glassCanvases.set(k, c); return c;
 }
 const glassTints = new Map();
@@ -1824,7 +1860,7 @@ function tapSelect(m, c) {
 }
 function setHint(m, c) {
   const inb = inBounds(F(), c);
-  const layerLabel = { ground: '바닥층', walls: '벽층', prop: '바닥 물건', wallitem: '벽 요소', person: '인물', light: '조명' }[layer];
+  const layerLabel = KIND_KO[LAYER_KIND[layer]];
   const msg = {
     select: !isTileLayer(layer) ? `[${layerLabel}] 빈 곳을 눌러 놓고, 놓인 ${layerLabel}을 끌어 옮겨요.` : `[${layerLabel}] 칸을 눌러 이미지를 바꿔요.`,
     paint: isStrokeItemLayer(layer) ? `[${layerLabel}] 누르거나 끌어서 ${layer === 'prop' ? '칸마다' : '벽 칸마다'} 쭉 놓아요.` : `[${layerLabel}] 누르거나 문질러 칠해요.`,
@@ -1850,8 +1886,13 @@ function selValid() {
 function assetCard(a, on, attrs) { const uses = useCount(a.id); return `<div class="asset ${on ? 'on' : ''}" ${attrs}><span class="n">${uses || ''}</span><img alt="" src="${a.data}"><span>${esc(a.label)}</span></div>`; }
 function useCount(id) { let n = 0; for (const f of P.floors) { for (const v of Object.values(f.ground)) if (v === id) n++; for (const v of Object.values(f.walls)) if (v === id) n++; for (const v of Object.values(f.edges || {})) if (v === id) n++; for (const i of f.items) if (i.asset === id) n++; } return n; }
 function paletteHTML(kind, pickAttr) {
-  const list = assetsOf(kind);
-  return `<div class="grid">${list.map(a => assetCard(a, brush[kind] === a.id, `data-${pickAttr}="${a.id}"`)).join('')}<div class="asset upload" data-up="${kind}">＋ PNG<br>올리기</div></div>`;
+  const list = assetsOf(kind), card = a => assetCard(a, brush[kind] === a.id, `data-${pickAttr}="${a.id}"`);
+  const upload = `<div class="asset upload" data-up="${kind}">＋ PNG<br>올리기</div>`;
+  if (!GROUPS[kind]) return `<div class="grid">${list.map(card).join('')}${upload}</div>`;
+  return groupNames(kind).concat(ETC_GROUP).map(g => {
+    const mine = list.filter(a => groupOf(a) === g);
+    return mine.length ? `<div class="grouphead">${esc(g)}</div><div class="grid" data-group="${esc(g)}">${mine.map(card).join('')}</div>` : '';
+  }).join('') + `<div class="grid uploadrow">${upload}</div>`;
 }
 function renderSide() {
   if (sel && !selValid()) sel = null;
@@ -1863,7 +1904,7 @@ function renderSide() {
   if (sel && sel.type === 'asset') return renderAsset();
   syncRosterFromProject();
   $('sideTitle').textContent = tab === 'person' ? '인물 배치 (지정된 인물)' : tab === 'light' ? '조명' : '이미지 팔레트';
-  const tabs = [['tile', '바닥층'], ['wall', '벽층'], ['prop', '바닥 물건'], ['wallitem', '벽 요소'], ['person', '인물'], ['light', '조명']];
+  const tabs = ['tile', 'prop', 'wall', 'wallitem', 'person', 'light'].map(k => [k, KIND_KO[k]]);
   let h = `<div class="tabs">${tabs.map(([k, l]) => `<button data-tab="${k}" class="${tab === k ? 'on' : ''}">${l}</button>`).join('')}</div>`;
   if (tab === 'light') {
     h += lightPaletteHTML();
@@ -1901,12 +1942,12 @@ function renderSide() {
     h += `</div>`;
     h += spritePanelHTML(sprTarget);
   } else {
-    const tip = { tile: '바닥층: 고른 타일로 칠하기·사각 채우기를 해요.', wall: '벽층: 바닥칸의 네 면 가운데 가까운 면에 얇은 벽을 세워요. 끌면 이어서 세우고, 사각 채우기는 사각형 둘레에 세워요. 뒤에 바닥이 있는 앞쪽 벽은 반투명하게 보여요.', prop: '바닥 물건: 빈 곳을 눌러 놓고, 놓인 물건만 선택·이동할 수 있어요.', wallitem: '벽 요소: 벽의 드러난 면을 누르면 그 면에 붙어요. 끌면 면을 따라 옆·위아래로 움직이고, 다른 벽면으로도 옮겨 가요. 그림은 왼쪽 아래 면 각도로 그리고, 오른쪽 아래 면에서는 좌우반전돼요.' }[tab];
-    h += `<p class="note">${tip} 이름을 고치거나 새 PNG로 바꾸려면 아래 ✎를 눌러요.</p>`;
+    const tip = { tile: '바닥: 고른 타일로 칠하기·사각 채우기를 해요.', wall: '벽: 바닥칸의 네 면 가운데 가까운 면에 얇은 벽을 세워요. 끌면 이어서 세우고, 사각 채우기는 사각형 둘레에 세워요. 뒤에 바닥이 있는 앞쪽 벽은 반투명하게 보여요.', prop: '바닥에 놓는 물건: 빈 곳을 눌러 놓고, 놓인 물건만 선택·이동할 수 있어요.', wallitem: '벽에 붙이는 물건: 벽의 드러난 면을 누르면 그 면에 붙어요. 끌면 면을 따라 옆·위아래로 움직이고, 다른 벽면으로도 옮겨 가요. 그림은 왼쪽 아래 면 각도로 그리고, 오른쪽 아래 면에서는 좌우반전돼요.' }[tab];
+    h += `<p class="note">${tip} 이름·소분류를 고치거나 새 PNG로 바꾸려면 아래 ✎를 눌러요.</p>`;
     h += paletteHTML(tab, 'pick');
     if (tab === 'wall' && blockCount()) h += `<div class="btns"><button data-act="convertBlocks" class="primary">예전 기둥 벽 ${blockCount()}칸을 면 벽으로 바꾸기</button></div>`;
     const a = asset(brush[tab]);
-    if (a) h += `<div class="btns"><button data-act="editAsset" data-id="${a.id}">✎ "${esc(a.label)}" 이미지 바꾸기·이름</button></div>`;
+    if (a) h += `<div class="btns"><button data-act="editAsset" data-id="${a.id}">✎ "${esc(a.label)}" 이미지 바꾸기·이름·소분류</button></div>`;
   }
   const fm = F(), room = isRoom(fm);
   h += `<div class="h">${room ? '이 방' : '이 층'} (${esc(fm.name)}) <span class="badge">${esc(fm.key)}</span></div><div class="row"><span>${room ? '방 이름' : '층 이름'}</span><input type="text" data-floor="name" value="${esc(fm.name)}"></div>`;
@@ -1919,7 +1960,7 @@ function renderSide() {
   if (room) h += `<div class="btns"><button data-act="delRoom" class="danger">이 방 삭제</button></div>`;
   const propCount = F().items.filter(i => asset(i.asset)?.kind === 'prop').length, wallItemCount = F().items.filter(isWallItem).length;
   const personCount = F().items.filter(i => asset(i.asset)?.kind === 'person').length;
-  h += `<p class="note">바닥 ${Object.keys(F().ground).length}칸 · 벽 ${Object.keys(F().edges || {}).length}면${Object.keys(F().walls).length ? ` · 기둥 벽 ${Object.keys(F().walls).length}칸` : ''} · 바닥 물건 ${propCount}개 · 벽 요소 ${wallItemCount}개 · 인물 ${personCount}명</p>`;
+  h += `<p class="note">바닥 ${Object.keys(F().ground).length}칸 · 벽 ${Object.keys(F().edges || {}).length}면${Object.keys(F().walls).length ? ` · 기둥 벽 ${Object.keys(F().walls).length}칸` : ''} · 바닥에 놓는 물건 ${propCount}개 · 벽에 붙이는 물건 ${wallItemCount}개 · 인물 ${personCount}명</p>`;
   h += walkPanelHTML();
   sBody.innerHTML = h;
 }
@@ -1951,7 +1992,7 @@ function lightPaletteHTML() {
   h += `<p class="note">끄면 바깥처럼 지붕이 없어서 해가 벽 위로 넘어와요. 벽·물건의 그림자는 둘 다 엔진이 계산해요(바닥·벽·물건·사람 위로 떨어짐).</p>`;
   h += `<div class="btns"><button data-act="lightPreview" class="${lightPreview ? 'on' : ''}">조명 미리보기 ${lightPreview ? '켬' : '끔'}</button></div>`;
   h += `<div class="row"><span>미리보기 시간대</span><div class="btns">${SUN_PHASES.map((p, i) => `<button data-act="previewPhase" data-p="${i + 1}" class="${previewPhase === i + 1 ? 'on' : ''}">${esc(p.label)}</button>`).join('')}</div></div>`;
-  h += `<p class="note">미리보기는 고른 시간대의 해로 그려요: 해의 방향·높이·색, 벽과 바닥 물건이 드리우는 그림자(바닥·벽·물건·사람 위로 떨어져요), 창문 구멍으로 드는 햇빛. 사람은 그림자를 받기만 하고 드리우지 않아요. 게임보다 거칠게 계산해요(그림자 칸 ${SHADOW.texel} 대 4).</p>`;
+  h += `<p class="note">미리보기는 고른 시간대의 해로 그려요: 해의 방향·높이·색, 벽과 바닥에 놓는 물건이 드리우는 그림자(바닥·벽·물건·사람 위로 떨어져요), 창문 구멍으로 드는 햇빛. 사람은 그림자를 받기만 하고 드리우지 않아요. 게임보다 거칠게 계산해요(그림자 칸 ${SHADOW.texel} 대 4).</p>`;
   h += `<p class="note">이 층 조명 ${f.lights.length}개 · 켜짐 ${lit}개.${lit > LIGHT_CAP ? ` <b style="color:#ffb3a8">폰 성능 때문에 게임은 한 화면에 ${LIGHT_CAP}개까지만 켜요(화면 가운데에서 먼 것부터 꺼짐).</b>` : ` 게임은 한 화면에 ${LIGHT_CAP}개까지 켜요.`}</p>`;
   return h;
 }
@@ -2075,16 +2116,20 @@ function renderAsset() {
   $('sideTitle').innerHTML = `<span class="badge">${KIND_KO[a.kind]} 이미지</span> ${esc(a.label)}`;
   let h = `<div class="preview"><img alt="" src="${a.data}"><div><b>${esc(a.label)}</b><div class="note">${a.w}×${a.h}px${a.temp ? ' · 임시 그림' : ''}<br>쓰는 곳 ${useCount(a.id)}곳</div></div></div>`;
   h += `<div class="row"><span>이름</span><input type="text" data-as="label" value="${esc(a.label)}"></div>`;
+  if (GROUPS[a.kind]) {
+    const g = groupOf(a);
+    h += `<div class="row"><span>소분류</span><div class="withadd"><select data-asgroup="pick">${groupNames(a.kind).map(n => `<option value="${esc(n)}" ${n === g ? 'selected' : ''}>${esc(n)}</option>`).join('')}<option value="" ${g === ETC_GROUP ? 'selected' : ''}>${ETC_GROUP}</option></select><button type="button" data-act="newGroup" data-id="${a.id}" aria-label="새 소분류 만들기" title="새 소분류 만들기">+</button></div></div>`;
+  }
   h += `<div class="row"><span>파일 이름</span><input type="text" data-as="file" value="${esc(a.file)}"></div>`;
   h += `<p class="note">파일 이름은 내보낼 때 <code>assets/art/${KIND_DIR[a.kind]}/${esc(a.file)}.png</code>가 돼요. 아트 계획의 이름 규칙(예: env_tile_concrete_a_01)을 쓰면 좋아요.</p>`;
   if (a.kind === 'wallitem') {
-    h += `<div class="h">벽 요소</div>`;
+    h += `<div class="h">벽에 붙이는 물건</div>`;
     h += `<div class="row"><span>창문</span><label><input type="checkbox" data-awindow="1" ${a.window ? 'checked' : ''}> 창문이에요 (그림 크기만큼 벽에 구멍이 나서 햇빛이 들어와요)</label></div>`;
     if (a.window && WINDOW_FRAME_PATTERN) {
-      h += a.opening ? `<div class="preview"><img alt="" src="${a.opening}"><div class="note">내보낼 때 <code>${esc(a.file)}_o.png</code>로 같이 나가요. 흰색 = 빛이 지나는 유리.</div></div>` : `<p class="note">창틀 무늬는 그림에서 자동으로 찾아요(밝은 쪽 절반 = 유리, 어두운 쪽 = 창틀·창살). 틀리면 같은 크기 PNG(흰색 = 유리, 검정 = 창틀)로 올려요.</p>`;
+      h += a.opening ? `<div class="preview"><img alt="" src="${a.opening}"><div class="note">내보낼 때 <code>${esc(a.file)}_o.png</code>로 같이 나가요. 흰색 = 빛이 지나는 유리, 검정·투명 = 창틀·창살.</div></div>` : `<p class="note">창틀 무늬는 그림에서 자동으로 찾아요(밝은 쪽 절반 = 유리, 어두운 쪽 = 창틀·창살). 틀리면 같은 크기 PNG(흰색 = 유리, 검정 = 창틀)로 올려요.</p>`;
       h += `<div class="btns"><button data-act="uploadOpening" data-id="${a.id}">${a.opening ? '열림 무늬 바꾸기' : '열림 무늬 올리기'}</button>${a.opening ? `<button data-act="delOpening" data-id="${a.id}" class="danger">열림 무늬 빼기</button>` : ''}</div>`;
     }
-    h += `<p class="note">왼쪽 아래 면 각도로 그려요: 위·아래 변이 왼쪽에서 오른쪽으로 ${TH()}:${TW()} 기울기로 내려가요. 오른쪽 아래 면에 붙이면 좌우반전돼요. 한 면의 가로는 ${TW() / 2}px예요. 창문이면 그림 전체를 창의 열린 부분으로 봐요.</p>`;
+    h += `<p class="note">왼쪽 아래 면 각도로 그려요: 위·아래 변이 왼쪽에서 오른쪽으로 ${TH()}:${TW()} 기울기로 내려가요. 오른쪽 아래 면에 붙이면 좌우반전돼요. 한 면의 가로는 ${TW() / 2}px예요. 창문이면 그림 크기만큼 벽에 구멍이 나고, 햇빛은 유리 자리로만 들어와요.</p>`;
   }
   if (a.kind === 'prop') {
     h += `<div class="h">그림자</div>`;
@@ -2141,6 +2186,7 @@ sBody.addEventListener('click', e => {
   if (act === 'convertBlocks') { pushUndo(); const r = convertBlocks(); sel = null; changed(); toast(`기둥 벽 ${r.cells}칸을 면 벽 ${r.edges}개로 바꿨어요 · 되돌리기 가능`); }
   if (act === 'deselect') { sel = null; renderSide(); dirty = true; }
   if (act === 'editAsset') { sel = { type: 'asset', id: t.dataset.id }; renderSide(); }
+  if (act === 'newGroup') openNewGroup(t.dataset.id);
   if (act === 'replaceImg') { uploadTarget = { replace: t.dataset.id }; $('upIn').multiple = false; $('upIn').click(); }
   if (act === 'delItem') { pushUndo(); F().items = F().items.filter(i => i.uid !== sel.uid); sel = null; changed(); }
   if (act === 'walkView') setWalkView(!walkView);
@@ -2166,7 +2212,7 @@ sBody.addEventListener('click', e => {
   if (act === 'delLight') { pushUndo(); F().lights = F().lights.filter(l => l.uid !== sel.uid); sel = null; changed(); }
   if (act === 'dupLight') { pushUndo(); const L = F().lights.find(l => l.uid === sel.uid); const n = { ...L, uid: lightUid(F()), x: L.x + 40, y: L.y + 20, id: L.id + '_copy' }; F().lights.push(n); sel = { type: 'light', uid: n.uid }; changed(); }
   if (act === 'uploadOpening') { uploadTarget = { opening: t.dataset.id }; $('upIn').multiple = false; $('upIn').click(); }
-  if (act === 'delOpening') { pushUndo(); delete asset(t.dataset.id).opening; openingMasks.clear(); changed(); }
+  if (act === 'delOpening') { pushUndo(); const a = asset(t.dataset.id); delete a.opening; a.openingRemoved = true; changed(); }   // the repo copy goes too, at the next commit
   if (act === 'uploadHeight') { uploadTarget = { height: t.dataset.id }; $('upIn').multiple = false; $('upIn').click(); }
   if (act === 'delHeight') { pushUndo(); delete asset(t.dataset.id).height; heightCanvases.clear(); changed(); }
   if (act === 'uploadNormal') { uploadTarget = { normal: t.dataset.id }; $('upIn').multiple = false; $('upIn').click(); }
@@ -2248,6 +2294,7 @@ sBody.addEventListener('change', e => {
   if (t.dataset.wi) { const f = F(), it = f.items.find(i => i.uid === sel.uid); pushUndo(); it[t.dataset.wi] = +t.value || 0; clampWallItem(f, it); syncWallItem(f, it); changed(); return; }
   if (t.dataset.floorroof) { pushUndo(); F().roof = t.checked; changed(); return; }
   if (t.dataset.ashadow) { const a = asset(sel.id); pushUndo(); a.shadow = t.checked; changed(); return; }
+  if (t.dataset.asgroup) { setGroup(asset(sel.id), t.value); return; }
   if (t.dataset.as) { const a = asset(sel.id); pushUndo(); if (t.dataset.as === 'file') a.file = uniqueFile(slug(t.value) || a.file); else a.label = t.value || a.label; a.temp = t.dataset.as === 'file' ? a.temp : a.temp; changed(); return; }
   if (t.dataset.floor) { pushUndo(); const f = F(), k = t.dataset.floor; if (k === 'name') f.name = t.value || f.name; else f[k] = Math.max(4, Math.min(200, Math.round(+t.value) || f[k])); changed(); renderTabs(); }
 });
@@ -2257,7 +2304,7 @@ $('upIn').onchange = async e => {
   pushUndo();
   if (uploadTarget && uploadTarget.opening) {
     const a = asset(uploadTarget.opening), r = await toPng(await read(files[0])); if (!r) return toast('이미지를 읽지 못했어요');
-    a.opening = r.data; openingMasks.clear(); changed(); toast(r.w === a.w && r.h === a.h ? '열림 무늬를 붙였어요' : `열림 무늬 크기 ${r.w}×${r.h} · 그림 ${a.w}×${a.h}와 달라요`); return;
+    a.opening = r.data; delete a.openingRemoved; changed(); toast(r.w === a.w && r.h === a.h ? '열림 무늬를 붙였어요' : `열림 무늬 크기 ${r.w}×${r.h} · 그림 ${a.w}×${a.h}와 달라요`); return;
   }
   if (uploadTarget && uploadTarget.height) {
     const a = asset(uploadTarget.height), r = await toPng(await read(files[0])); if (!r) return toast('이미지를 읽지 못했어요');
@@ -2367,7 +2414,19 @@ $('lightBtn').onclick = () => setLightPreview(!lightPreview);
 $('walkBtn').onclick = () => setWalkView(!walkView);
 $('gridBtn').onclick = () => { showGrid = !showGrid; $('gridBtn').classList.toggle('on', showGrid); dirty = true; };
 $('zin').onclick = () => zoomAt(W / 2, H / 2, 1.3); $('zout').onclick = () => zoomAt(W / 2, H / 2, 1 / 1.3); $('zfit').onclick = fit;
+// story-241: '' or ETC_GROUP = no group; the group the picture already has adds no undo step.
+function setGroup(a, value) {
+  const name = value.trim(), next = name === ETC_GROUP ? '' : name;
+  if (next === String(a.group || '').trim()) return;
+  pushUndo(); if (next) a.group = next; else delete a.group; changed();
+}
 document.addEventListener('keydown', e => {
+  if (!modal.hidden && modal.classList.contains('top')) {   // story-241: the new sub-group popup keeps keys from the editor behind it
+    if (e.isComposing) return;
+    if (e.key === 'Escape') modal.hidden = true;
+    else if (e.key === 'Enter' && e.target.id === 'newGroupName') { e.preventDefault(); confirmNewGroup(); }
+    return;
+  }
   if (e.target.matches('input,select,textarea')) return;
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
   if (e.key === ' ') { panKey = true; e.preventDefault(); }
@@ -2384,7 +2443,18 @@ function changed() { dirty = true; geomRev++; renderSide(); renderTabs(); save()
 
 // ================= modal: menu / export =================
 const modal = $('modal'), mBody = $('modalBody');
-function openModal(t, h) { $('modalTitle').textContent = t; mBody.innerHTML = h; modal.hidden = false; }
+function openModal(t, h, top = false) { $('modalTitle').textContent = t; mBody.innerHTML = h; modal.classList.toggle('top', top); modal.hidden = false; }
+// story-241: top-aligned so a phone's on-screen keyboard does not cover 확인 / 취소.
+function openNewGroup(id) {
+  openModal('새 소분류', `<div class="row"><span>이름</span><input type="text" id="newGroupName" placeholder="새 소분류 이름" autocomplete="off" enterkeyhint="done"></div>
+    <div class="btns"><button data-m="groupOk" data-id="${esc(id)}" class="primary">확인</button><button data-m="groupCancel">취소</button></div>`, true);
+  $('newGroupName').focus();
+}
+function confirmNewGroup() {   // an empty name does nothing: the popup stays open
+  const input = $('newGroupName'), a = asset(mBody.querySelector('[data-m="groupOk"]').dataset.id);
+  if (!input.value.trim()) { input.focus(); return; }
+  modal.hidden = true; if (a) setGroup(a, input.value);
+}
 $('modalClose').onclick = () => modal.hidden = true;
 modal.onclick = e => { if (e.target === modal) modal.hidden = true; };
 $('menuBtn').onclick = () => openModal('메뉴', `
@@ -2400,7 +2470,7 @@ $('menuBtn').onclick = () => openModal('메뉴', `
     <button data-m="reset" class="danger">처음 예시로 되돌리기</button>
   </div>
   <div class="h">사용법</div>
-  <p class="note">• 칠하기: 팔레트에서 바닥이나 벽 타일을 고르고 맵을 문질러요. 사각 채우기는 끌어서 넓게.<br>• 사물·인물: 팔레트 '사물'·'인물' 탭에서 고르고, 선택·놓기 모드에서 빈 곳을 눌러 놓아요. 놓인 것은 끌어서 옮겨요.<br>• 이미지 바꾸기: 놓인 것이나 칸을 누르면 오른쪽(폰은 아래)에서 다른 그림으로 바꾸거나, ✎로 그 그림 자체를 새 PNG로 교체해요.<br>• 두 손가락이나 휠로 확대, 스페이스나 오른쪽 버튼 끌기로 화면 이동. 단축키 V·B·R·E.<br>• 작업은 이 브라우저에 자동 저장돼요. 다른 기기로 옮기려면 프로젝트 파일을 받아 열어요.</p>`);
+  <p class="note">• 칠하기: 팔레트에서 바닥이나 벽 그림을 고르고 맵을 문질러요. 사각 채우기는 끌어서 넓게.<br>• 사물·인물: 팔레트 '바닥에 놓는 물건'·'인물' 탭에서 고르고, 선택·놓기 모드에서 빈 곳을 눌러 놓아요. 놓인 것은 끌어서 옮겨요.<br>• 이미지 바꾸기: 놓인 것이나 칸을 누르면 오른쪽(폰은 아래)에서 다른 그림으로 바꾸거나, ✎로 그 그림 자체를 새 PNG로 교체해요.<br>• 두 손가락이나 휠로 확대, 스페이스나 오른쪽 버튼 끌기로 화면 이동. 단축키 V·B·R·E.<br>• 작업은 이 브라우저에 자동 저장돼요. 다른 기기로 옮기려면 프로젝트 파일을 받아 열어요.</p>`);
 mBody.addEventListener('change', e => {
   if (e.target.id === 'snapChk') snapItems = e.target.checked;
   if (e.target.id === 'tileSize') { const [w, h] = e.target.value.split('x').map(Number); setTileSize(w, h); }
@@ -2409,6 +2479,8 @@ mBody.addEventListener('click', async e => {
   const b = e.target.closest('[data-m]'); if (!b) return;
   const m = b.dataset.m;
   if (m === 'addRoom') { const err = addRoom($('roomName').value, $('roomSlug').value, $('roomParent').value); if (err) { $('roomStatus').textContent = err; return; } modal.hidden = true; toast('빈 방을 만들었어요. 칠하기로 바닥과 벽을 그려요'); return; }
+  if (m === 'groupOk') confirmNewGroup();
+  if (m === 'groupCancel') modal.hidden = true;
   if (m === 'saveProj') saveFile(`맵에디터-${P.name}.json`, JSON.stringify({ P }), b);
   if (m === 'openProj') $('projIn').click();
   if (m === 'reset') { if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = '정말요? 지금 작업이 사라져요'; return; } seedProject(); await measureAll(); undoStack = []; redoStack = []; cur = 0; sel = null; modal.hidden = true; renderTabs(); changed(); fit(); }
@@ -2513,6 +2585,7 @@ async function ghCommit(c, files, message, onStep) {
   const tree = [];
   for (let i = 0; i < files.length; i++) {
     const f = files[i]; onStep && onStep(`파일 올리는 중 ${i + 1}/${files.length}`);
+    if (f.data === null) { tree.push({ path: f.name, mode: '100644', type: 'blob', sha: null }); continue; }   // delete
     const b = await ghApi(c, '/git/blobs', { method: 'POST', body: JSON.stringify({ content: typeof f.data === 'string' ? textToB64(f.data) : u8ToB64(f.data), encoding: 'base64' }) });
     tree.push({ path: f.name, mode: '100644', type: 'blob', sha: b.sha });
   }
@@ -2658,6 +2731,7 @@ async function syncArt(c, tree, Pj, onStep) {
     for (const [suf, key] of ART_FIELDS) {
       const path = base + suf + '.png', rsha = files.get(path); if (!rsha) continue;
       const local = a[key], lsha = local ? dataSha(local) : null, tag = suf || 'png';
+      if (key === 'opening' && a.openingRemoved && !local) { if (a.repo[tag] && a.repo[tag] !== rsha) rep.conflicts.push(path); continue; }   // taken off here: not pulled back
       if (lsha === rsha) { a.repo[tag] = rsha; continue; }
       if (!local || !a.repo[tag] || lsha === a.repo[tag]) {
         jobs.push(async () => {
@@ -2751,10 +2825,20 @@ async function prepareCommit(c, withProject, onStep) {
   const files = exportFiles().filter(f => !f.name.startsWith('editor/'));
   if (withProject) files.push({ name: projPath(), data: slimProject() });
   const send = files.filter(f => repoSha.get(f.name) !== gitSha(f.data));
-  return { files: send, skipped: files.length - send.length, repoSha };
+  const skipped = files.length - send.length;
+  send.push(...removedOpenings(repoSha));
+  return { files: send, skipped, repoSha };
+}
+// Openings taken off in the editor that the repo still holds: { name, data: null } = delete the file.
+function removedOpenings(repoSha) {
+  const out = [];
+  for (const a of P.assets) if (KIND_DIR[a.kind] && a.openingRemoved && !a.opening)
+    for (const name of [artBase(a) + '_o.png', artBase(a) + '_o.png.import']) if (repoSha.has(name)) out.push({ name, data: null });
+  return out;
 }
 function afterCommit(files, repoSha) {   // the repo now holds these bytes: remember them as synced
-  const now = new Map(repoSha); for (const f of files) now.set(f.name, gitSha(f.data));
+  const now = new Map(repoSha); for (const f of files) if (f.data === null) now.delete(f.name); else now.set(f.name, gitSha(f.data));
+  for (const a of P.assets) if (a.openingRemoved && KIND_DIR[a.kind] && !now.has(artBase(a) + '_o.png')) { delete a.openingRemoved; if (a.repo) delete a.repo._o; }
   for (const a of P.assets) {
     if (!KIND_DIR[a.kind] || !a.file) continue; a.repo = a.repo || {};
     for (const [suf, key] of ART_FIELDS) { const sh = now.get(artBase(a) + suf + '.png'); if (a[key] && sh && sh === dataSha(a[key])) a.repo[suf || 'png'] = sh; }
@@ -2903,8 +2987,8 @@ function readmeText() {
   const sp = spritePeople(); if (!sp.length) L.push('- 이번 내보내기에는 8방향 그림이 없어요.');
   for (const pid of sp) { const s = sprOf(pid); L.push(`- ${personName(pid)} (${pid})${sprIdOk(pid) ? '' : ' — id에 쓸 수 없는 글자가 있어 내보내지 않았어요'}: ${DIRS.filter(d => sprHas(s, d)).map(d => `${d}(서기 ${s.dirs[d].idle.length}, 걷기 ${s.dirs[d].walk.length})`).join(', ')} · 서기 ${gdFloat(s.idle_fps)}fps · 걷기 ${gdFloat(s.walk_fps)}fps`); }
   L.push('');
-  L.push('## 좌표 규칙', `- 칸 (x, y)의 중심 = ((x−y)·${TW() / 2} + ${TW() / 2}, (x+y)·${TH() / 2} + ${TH() / 2}). Godot \`TileMapLayer.map_to_local\`과 같아요.`, '- Sprite2D의 position은 발 위치(이미지 아래 가운데). offset = (0, −높이/2).', '- 사물·인물 노드 metadata: id, kind(prop/person), display_name. 인물은 facing도.', '- 벽 요소(창문·간판 등) 노드: kind="wall_item", wall_cell(붙은 벽 칸), face(sw=왼쪽 아래 면, se=오른쪽 아래 면, se는 좌우반전), height(그림 아래 변의 바닥에서 높이 px), window(창문 여부). position은 그림 가운데 아래 변이 벽면에 닿는 점. 게임은 이 그림을 그 벽 칸과 같이 그리고, 해가 드는 창문(se 면, 앞이 방 바닥, 벽 뒤가 바깥)으로 바닥에 햇빛을 눕혀요.', '');
-  L.push('## 맵 종류: 층과 방 (story-118)', '- 루트 노드 metadata/map_kind = "floor" 또는 "room", metadata/floor_label = 맵 이름. 방은 metadata/parent_floor = 속한 층 키(floorN)도 있어요. 방 키는 room_<영문>.', '- 문 노드(Sprite2D): metadata/kind = "door", id(맵 안에서 유일), target_map(상대 맵 키), target_door(상대 문 id), arrival(Vector2, 이 문으로 들어올 때 기자가 설 평면 좌표 = 문 앞 칸 가운데, 칸 (x, y) → ((x+0.5)·64, (y+0.5)·64)). 벽 요소와 같이 wall_cell·face·height도 있어요.', '');
+  L.push('## 좌표 규칙', `- 칸 (x, y)의 중심 = ((x−y)·${TW() / 2} + ${TW() / 2}, (x+y)·${TH() / 2} + ${TH() / 2}). Godot \`TileMapLayer.map_to_local\`과 같아요.`, '- Sprite2D의 position은 발 위치(이미지 아래 가운데). offset = (0, −높이/2).', '- 사물·인물 노드 metadata: id, kind(prop/person), display_name. 인물은 facing도.', '- 벽에 붙이는 물건(창문·간판 등) 노드: kind="wall_item", wall_cell(붙은 벽 칸), face(sw=왼쪽 아래 면, se=오른쪽 아래 면, se는 좌우반전), height(그림 아래 변의 바닥에서 높이 px), window(창문 여부). position은 그림 가운데 아래 변이 벽면에 닿는 점. 게임은 이 그림을 그 벽 칸과 같이 그리고, 해가 드는 창문(se 면, 앞이 방 바닥, 벽 뒤가 바깥)으로 바닥에 햇빛을 눕혀요.', '');
+  L.push('## 맵 종류: 층과 방 (story-118)', '- 루트 노드 metadata/map_kind = "floor" 또는 "room", metadata/floor_label = 맵 이름. 방은 metadata/parent_floor = 속한 층 키(floorN)도 있어요. 방 키는 room_<영문>.', '- 문 노드(Sprite2D): metadata/kind = "door", id(맵 안에서 유일), target_map(상대 맵 키), target_door(상대 문 id), arrival(Vector2, 이 문으로 들어올 때 기자가 설 평면 좌표 = 문 앞 칸 가운데, 칸 (x, y) → ((x+0.5)·64, (y+0.5)·64)). 벽에 붙이는 물건과 같이 wall_cell·face·height도 있어요.', '');
   L.push('## 이동 영역 (story-117)', '- 걸을 수 있는 칸 = Ground에 타일이 있고 Walls에 타일이 없는 칸. 막는 물건 발밑과 인물(NPC)이 선 칸은 막혀요.', '- 물건 Sprite2D: metadata/blocks(bool, 기본 true), metadata/foot_cells(Array[Vector2i]). 작은 칸(평면 16px)으로 칠한 막는 모양이고, 발 위치가 든 작은 칸이 (0, 0)이에요. 빈 배열은 아무것도 막지 않아요.', '');
   L.push('## 개발 세션에서 할 일', '- 지금 게임 필드(`src/field/`)는 이 씬을 아직 읽지 않아요. FieldData의 사각형 좌표 대신 이 씬을 그리도록 연결해야 해요.',  '- metadata/id를 기존 사물·인물 id(대사·증거 데이터)와 맞춰 연결하세요.', '');
   for (const f of P.floors) {
@@ -2998,7 +3082,7 @@ $('exportBtn').onclick = () => {
   } else if (loaded) {
     toast('지난번 작업을 불러왔어요');
   }
-  window.__ed = { get P() { return P; }, gitSha, slimProject, prepareCommit, ghSyncNow, syncArt, get lastSync() { return lastSync; }, spriteUnchanged: pid => spriteUnchanged(sprOf(pid)), sunOf, sunBake: () => sunBake(F(), sunOf(previewPhase)), screenToPlan, planToScreen, convertWallTile, faceAt: (x, y) => faceAt(F(), { x, y }), placeWallItem: (x, y) => { brush.wallitem = assetsOf('wallitem')[0]?.id; placeWallItem({ x, y }); return F().items[F().items.length - 1]; }, addAsset: a => { const n = { id: nextId('a', P.assets), temp: true, ...a }; P.assets.push(n); return n; }, makeWindow, setBrush: (k, id) => { brush[k] = id; }, setPreviewPhase: ph => { previewPhase = ph; dirty = true; }, exportFiles, sceneText, tilesetText, spriteFiles, resolveDir: (pid, d) => resolveDir(sprOf(pid), d), undo, redo, cellCenter, setMode, setLayer, placeItem: (k, x, y) => placeItem(k, { x, y }), F,
+  window.__ed = { get P() { return P; }, windowGlass, gitSha, slimProject, prepareCommit, ghSyncNow, syncArt, get lastSync() { return lastSync; }, spriteUnchanged: pid => spriteUnchanged(sprOf(pid)), sunOf, sunBake: () => sunBake(F(), sunOf(previewPhase)), screenToPlan, planToScreen, convertWallTile, faceAt: (x, y) => faceAt(F(), { x, y }), placeWallItem: (x, y) => { brush.wallitem = assetsOf('wallitem')[0]?.id; placeWallItem({ x, y }); return F().items[F().items.length - 1]; }, addAsset: a => { const n = { id: nextId('a', P.assets), temp: true, ...a }; P.assets.push(n); return n; }, makeWindow, setBrush: (k, id) => { brush[k] = id; }, setPreviewPhase: ph => { previewPhase = ph; dirty = true; }, exportFiles, sceneText, tilesetText, spriteFiles, resolveDir: (pid, d) => resolveDir(sprOf(pid), d), undo, redo, cellCenter, setMode, setLayer, placeItem: (k, x, y) => placeItem(k, { x, y }), F,
     convertBlocks, placeLight: (preset, x, y) => { lightBrush = preset; placeLight({ x, y }); return F().lights[F().lights.length - 1]; }, setLightPreview, setFloor: i => { cur = i; sel = null; renderTabs(); renderSide(); fit(); }, fit, loadProject: async o => { P = o.P; upgradeProject(); await measureAll(); cur = 0; sel = null; renderTabs(); renderSide(); fit(); }, selectItem: uid => { sel = { type: 'item', uid }; renderSide(); dirty = true; },
     walkInfo: () => { const w = walkInfo(F()); return { walk: [...w.walk], blocked: [...w.blocked], warns: mapWarnings(F()).map(x => x.text) }; }, footprintCells, footCell, footSubCells, setWalkView, centerOn: (x, y) => { view.ox = W / 2 - x * view.s; view.oy = H / 2 - y * view.s; dirty = true; }, toScreen: (x, y) => ({ x: view.ox + x * view.s, y: view.oy + y * view.s }), cur: () => cur, addRoom, linkDoors, createDoorOn, moveItemToMap, mapWarnings, doorLinkProblem, renderTabs };
 })();
