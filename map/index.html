@@ -195,18 +195,19 @@ const LIGHT_TEX_PATH = 'res://assets/art/light/lamp_falloff.png';
 const FALLOFF = { size: 256, wobble: 0.2, cell: 11, core: 0.55, seed: 7 };
 // The sun of each time phase: FieldLightTuning (assets/data/field/field_light_tuning.tres). Keep in step.
 // azimuth: plan degrees the sun travels (0 = plan +x, screen lower right; 90 = plan +y, lower left);
-// elevation: degrees above the horizon; colour and energy multiply the floor's key light.
+// elevation: degrees above the horizon; colour and energy multiply the floor's key light
+// (energy 0 = night: no sun, sunbeams or cast shadows). lift, dim, tint: phase_ambient_lift, _dim, _tint.
 const SUN_PHASES = [
-  { label: '1 · 09:00', azimuth: 32, elevation: 26, color: '#f5faff', energy: 0.9, lift: 0.62 },
-  { label: '2 · 12:30', azimuth: 45, elevation: 46, color: '#fffcf2', energy: 1.0, lift: 0.7 },
-  { label: '3 · 15:00', azimuth: 58, elevation: 30, color: '#ffe8bf', energy: 0.88, lift: 0.55 },
-  { label: '4 · 18:00', azimuth: 72, elevation: 10, color: '#ff8f5c', energy: 0.55, lift: 0.3 },
+  { label: '1 · 09:00', azimuth: 45, elevation: 46, color: '#fffcf2', energy: 1.0, lift: 0.48 },
+  { label: '2 · 12:30', azimuth: 58, elevation: 30, color: '#ffe8bf', energy: 0.88, lift: 0.36 },
+  { label: '3 · 15:00', azimuth: 72, elevation: 10, color: '#ff8f5c', energy: 0.55, lift: 0.15 },
+  { label: '4 · 18:00', azimuth: 72, elevation: 10, color: '#8ca6e6', energy: 0, lift: 0, dim: 0.7, tint: [0.85, 0.92, 1.1] },   // night: no sun
 ];
 // FieldLightTuning.daylight_ambient: the colour a phase's lift (phase_ambient_lift) blends the floor's ambient toward.
 const DAYLIGHT_AMBIENT = '#f2f0e8';
 function ambientFor(f, sun) {   // FieldLighting.ambient_for_phase
   const a = hexRgb(f.ambient || '#ffffff'), d = hexRgb(DAYLIGHT_AMBIENT), t = Math.min(1, Math.max(0, sun.lift || 0));
-  return '#' + a.map((v, i) => Math.round(v + (d[i] - v) * t).toString(16).padStart(2, '0')).join('');
+  return '#' + a.map((v, i) => Math.round(Math.min(255, (v + (d[i] - v) * t) * (sun.dim ?? 1) * (sun.tint ? sun.tint[i] : 1))).toString(16).padStart(2, '0')).join('');
 }
 // Sun shadows (SunShadowBake, canvas_sun_bake): a height map of the floor in the plan (walls,
 // window openings, props, the roof), marched toward the sun. The editor bakes coarser than the
@@ -1122,7 +1123,7 @@ function drawLightPreview(f, ws) {
   const g = lightCanvas.getContext('2d');
   g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'source-over'; const sun = sunOf(previewPhase), [sr, sg, sb] = hexRgb(sun.color);
   g.fillStyle = ambientFor(f, sun); g.fillRect(0, 0, lightCanvas.width, lightCanvas.height);
-  { const [kr0, kg0, kb0] = hexRgb(f.keyColor), ke = Math.max(0, +f.keyEnergy || 0) * sun.energy;   // the key light × the phase's sun, where the sun reaches
+  if (sun.energy > 0) { const [kr0, kg0, kb0] = hexRgb(f.keyColor), ke = Math.max(0, +f.keyEnergy || 0) * sun.energy;   // the key light × the phase's sun, where the sun reaches
     const kr = kr0 * sr / 255 * ke, kg = kg0 * sg / 255 * ke, kb = kb0 * sb / 255 * ke;
     g.globalCompositeOperation = 'lighter'; g.imageSmoothingEnabled = false; g.drawImage(sunLayer(f, ws, sun, [kr, kg, kb]), 0, 0, lightCanvas.width, lightCanvas.height); }
   g.globalCompositeOperation = 'lighter';
@@ -1138,8 +1139,7 @@ function drawLightPreview(f, ws) {
     }
   }
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'multiply'; ctx.drawImage(lightCanvas, 0, 0); ctx.restore();
-  drawSilhouettes(f, sun);
-  drawShafts(f, sun);
+  if (sun.energy > 0) { drawSilhouettes(f, sun); drawShafts(f, sun); }
 }
 // Silhouette shadows (SunSilhouetteShadows): each person's and casting prop's picture, sheared onto the floor
 // along the sun (at most SILHOUETTE.maxThrow px per px of height), only where the bare floor is sunlit,
