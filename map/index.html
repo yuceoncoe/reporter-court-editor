@@ -20,6 +20,7 @@ button:active{transform:translateY(1px)}
 button.on{background:var(--paper);color:var(--ink);border-color:var(--paper)}
 button.primary{background:var(--pin);border-color:var(--pin);color:#fff}
 button.danger{border-color:#7a2a22;color:#ffb3a8}
+button[data-act]:disabled{opacity:.4;cursor:default}
 select,input[type=text],input[type=number]{background:var(--ink);border:1px solid var(--line);border-radius:6px;padding:6px 8px;font-size:16px;width:100%}
 #app{display:flex;flex-direction:column;height:100%}
 header,#tools{display:flex;gap:6px;align-items:center;padding:7px 10px;background:var(--ink2);border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:none}
@@ -526,16 +527,25 @@ const roomSlug = s => (s || '').toLowerCase().replace(/[^a-z0-9_]+/g, '_').repla
 const ROOM_DEFAULT_SIZE = 16;
 
 // ================= walkable area (story-117 "파일 규약") =================
-// A cell is walkable when the Ground layer has a tile there, the Walls layer has none, no blocking
-// prop's footprint covers it and no placed person stands on it. A prop blocks unless it.blocks === false;
-// its footprint (it.footprint {w, h}, default 1×1, cells) is centred on its feet point (see footprintCells).
-// Connectivity is 4-neighbour: the game's pathfinder only cuts a corner when both side cells are free
-// (AStarGrid2D DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES), so two cells touching at a corner only are not joined.
-const FOOTPRINT_MAX = 12;
+// Ground and walls work by cell; a blocking prop blocks small cells (story-238 "파일 약속"). A prop blocks
+// unless it.blocks === false. Its shape (["dx,dy", …], relative to the small cell its feet are in) is the first
+// of: it.footCells (painted on this prop), it.footprint (saved before story-238), asset.footCells (the picture's
+// default shape, story-239), the 1×1 map cell the feet are in. Own and default shapes follow the prop's flip and
+// size: it.footAt {flip, scale} is what it.footCells were made at (absent: the prop's current ones). A cell is walkable when the player's foot box, with the feet at the cell centre, touches nothing.
+// Reachability runs on the game's route grid: one point per small cell, free when the foot box fits there,
+// joined to its 4 neighbours (AStarGrid2D DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES: no corner cutting).
+const FOOT_SUB = 4;                        // small cells per cell side (FieldWalkArea.SMALL_PER_CELL)
+const SUB = PLAN_CELL / FOOT_SUB;          // plan units per small cell = FieldData.path_cell_size
+const FEET_SNAP = 0.01;                    // FieldWalkArea.FEET_SNAP
+// The next four must match the game (see README, 이동 영역).
+const PLAYER_FOOT = { w: 30, h: 16 };      // FieldData.player_foot_size
+const FOOT_MARGIN = 1;                     // FieldPathfinder.MARGIN
+const INTERACT_REACH = 40;                 // FieldData.interact_reach
+const EDGE_THICKNESS = 8;                  // IsoProjection.edge_thickness
+const BRUSH_SIZES = [1, 2, 4];             // foot painting: brush side in small cells
 const N4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const itemBlocks = it => it.blocks !== false;
-const clampFp = v => Math.max(1, Math.min(FOOTPRINT_MAX, Math.round(+v) || 1));
-function itemFootprint(it) { const fp = it.footprint || {}; return { w: clampFp(fp.w), h: clampFp(fp.h) }; }
+function itemFootprint(it) { const fp = it.footprint || {}; return { w: Math.max(1, Math.round(+fp.w) || 1), h: Math.max(1, Math.round(+fp.h) || 1) }; }   // props saved before story-238
 function footCell(it) { const p = screenToPlan(it.x, it.y); return { x: Math.floor(p.x / PLAN_CELL), y: Math.floor(p.y / PLAN_CELL) }; }   // = Ground.local_to_map(position)
 // Coordinator contract (2026-12-14, shared with the game): the footprint is a plan rect of w×h cells CENTRED
 // on the feet point projected to plan; a cell is blocked when its centre lies inside. Edges: left < centre <= right
@@ -547,6 +557,40 @@ function footprintCells(it) {
     const cx = (x + 0.5) * S, cy = (y + 0.5) * S; if (cx > x0 && cx <= x1 && cy > y0 && cy <= y1) out.push({ x, y });
   }
   return out;
+}
+// The small cell the feet are in: (0, 0) of it.footCells.
+function footOrigin(it) { const p = screenToPlan(it.x, it.y); return { x: Math.floor((p.x + FEET_SNAP) / SUB), y: Math.floor((p.y + FEET_SNAP) / SUB) }; }
+const sortedKeys = keys => [...keys].sort((a, b) => unkey(a).y - unkey(b).y || unkey(a).x - unkey(b).x);
+// A shape saved as footprint {w, h} (before story-238): the cells footprintCells gives, split into small cells.
+function legacyFootCells(it) {
+  const o = footOrigin(it), out = [];
+  for (const c of footprintCells(it)) for (let j = 0; j < FOOT_SUB; j++) for (let i = 0; i < FOOT_SUB; i++) out.push(key({ x: c.x * FOOT_SUB + i - o.x, y: c.y * FOOT_SUB + j - o.y }));
+  return sortedKeys(out);
+}
+// Where the shape in use comes from: 'own', 'art' (the picture's default) or 'cell' (neither: the feet cell).
+const footSource = it => Array.isArray(it.footCells) || it.footprint ? 'own' : Array.isArray(asset(it.asset)?.footCells) ? 'art' : 'cell';
+// A picture's default shape is kept for the picture unflipped at 100%, a prop's own shape for it.footAt. The stored
+// cells are never resampled by a flip or size change, so going back gives the same cells. fitCells scales a shape by k about the
+// corner of the feet's small cell (a target cell is in when its centre falls in a source cell) and mirrors it
+// with the picture: left-right on screen swaps plan x and y.
+function fitCells(keys, flip, k) {
+  const src = new Set(keys), out = [];
+  if (!src.size) return out;
+  const c = keys.map(unkey), xs = c.map(p => p.x), ys = c.map(p => p.y);
+  for (let y = Math.floor(Math.min(...ys) * k) - 1; y < Math.ceil((Math.max(...ys) + 1) * k); y++) for (let x = Math.floor(Math.min(...xs) * k) - 1; x < Math.ceil((Math.max(...xs) + 1) * k); x++) {
+    if (src.has(key({ x: Math.floor((x + 0.5) / k + 1e-9), y: Math.floor((y + 0.5) / k + 1e-9) }))) out.push(key(flip ? { x: y, y: x } : { x, y }));
+  }
+  return sortedKeys(out);
+}
+function footOffsets(it) {
+  const at = it.footAt;
+  if (Array.isArray(it.footCells)) return at ? fitCells(it.footCells, !!at.flip !== !!it.flip, (it.scale || 1) / (at.scale || 1)) : it.footCells;
+  return footSource(it) === 'art' ? fitCells(asset(it.asset).footCells, it.flip, it.scale || 1) : legacyFootCells(it);
+}
+function footSubCells(it) { const o = footOrigin(it); return footOffsets(it).map(k => { const c = unkey(k); return { x: o.x + c.x, y: o.y + c.y }; }); }
+// A prop saved with a footprint gets it as its own shape when a project opens, so that moving it takes the shape along.
+function ensureFootCells() {
+  for (const f of P.floors) for (const it of f.items) if (asset(it.asset)?.kind === 'prop' && it.footprint && !Array.isArray(it.footCells)) { it.footCells = legacyFootCells(it); delete it.footprint; }
 }
 const planOfCell = c => ({ x: (c.x + 0.5) * PLAN_CELL, y: (c.y + 0.5) * PLAN_CELL });
 // Stairs: ground tiles whose picture is a stair (file or label says stair / 계단). The editor has no stairs element;
@@ -593,24 +637,72 @@ function doorLinkProblem(f, it) {
   if (f.items.filter(i => isDoor(i) && i.id === it.id).length > 1) return `이 맵에 id ${it.id}인 문이 여럿이에요`;
   return '';
 }
-// The map's walkable cells, their 4-neighbour regions and the reachability warnings.
+// Plan rect around whole grid squares of the given size.
+function squaresRect(cells, size) {
+  const xs = cells.map(c => c.x), ys = cells.map(c => c.y), x0 = Math.min(...xs), y0 = Math.min(...ys);
+  return { x: x0 * size, y: y0 * size, w: (Math.max(...xs) + 1 - x0) * size, h: (Math.max(...ys) + 1 - y0) * size };
+}
+// True when the segment a → b passes through rect r.
+function segmentHitsRect(a, b, r) {
+  let t0 = 0, t1 = 1;
+  for (const [from, d, lo, hi] of [[a.x, b.x - a.x, r.x, r.x + r.w], [a.y, b.y - a.y, r.y, r.y + r.h]]) {
+    if (!d) { if (from < lo || from > hi) return false; continue; }
+    const u = (lo - from) / d, v = (hi - from) / d; t0 = Math.max(t0, Math.min(u, v)); t1 = Math.min(t1, Math.max(u, v));
+  }
+  return t0 <= t1;
+}
+// The game's blockers on small cells (FieldWalkArea.blocker_rects) and whether the player's feet fit at a plan point.
+function footGrid(f, people) {
+  let cols = 1, rows = 1;   // the game's map ends where the ground ends
+  for (const k of Object.keys(f.ground)) { const c = unkey(k); cols = Math.max(cols, c.x + 1); rows = Math.max(rows, c.y + 1); }
+  const w = cols * FOOT_SUB, h = rows * FOOT_SUB, solid = new Uint8Array(w * h);
+  const fill = (x, y) => { if (x >= 0 && y >= 0 && x < w && y < h) solid[y * w + x] = 1; };
+  for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
+    const k = x + ',' + y;
+    if (k in f.ground && !(k in f.walls) && !people.has(k)) continue;
+    for (let j = 0; j < FOOT_SUB; j++) for (let i = 0; i < FOOT_SUB; i++) fill(x * FOOT_SUB + i, y * FOOT_SUB + j);
+  }
+  for (const it of f.items) if (asset(it.asset)?.kind === 'prop' && itemBlocks(it)) for (const c of footSubCells(it)) fill(c.x, c.y);
+  // face walls: the strip inside the named cell (FieldEdgeWalls.strip); walking is also stopped just before it (closed)
+  const strips = [], closed = [], S = PLAN_CELL, T = EDGE_THICKNESS;
+  for (const ek of Object.keys(f.edges || {})) {
+    const e = unedge(ek), sw = e.face === 'sw';
+    const r = sw ? { x: e.x * S, y: (e.y + 1) * S - T, w: S, h: T } : { x: (e.x + 1) * S - T, y: e.y * S, w: T, h: S };
+    strips.push(r); closed.push(sw ? { ...r, x: r.x - T, w: r.w + T } : { ...r, y: r.y - T, h: r.h + T });
+  }
+  const fits = (x, y) => {
+    const l = x - PLAYER_FOOT.w / 2 - FOOT_MARGIN, r = x + PLAYER_FOOT.w / 2 + FOOT_MARGIN, t = y - PLAYER_FOOT.h - FOOT_MARGIN, b = y + FOOT_MARGIN;
+    if (l < 0 || t < 0 || r > cols * S || b > rows * S) return false;
+    for (let j = Math.floor(t / SUB); j < Math.ceil(b / SUB); j++) for (let i = Math.floor(l / SUB); i < Math.ceil(r / SUB); i++) if (solid[j * w + i]) return false;
+    return !closed.some(s => l < s.x + s.w && r > s.x && t < s.y + s.h && b > s.y);
+  };
+  return { w, h, fits, strips };
+}
+// The map's walkable cells, the regions of the route grid and the reachability warnings.
 // The reference region holds the most start points (stairs tiles, door arrival cells); with none, the biggest region.
 function walkInfo(f) {
-  const blk = new Map();   // cell key -> the item blocking it
-  for (const it of f.items) {
-    const a = asset(it.asset); if (!a) continue;
-    if (a.kind === 'person') { const k = key(footCell(it)); if (!blk.has(k)) blk.set(k, it); }
-    else if (a.kind === 'prop' && itemBlocks(it)) for (const c of footprintCells(it)) { const k = key(c); if (!blk.has(k)) blk.set(k, it); }
-  }
-  const walk = new Set(), blocked = new Set();
-  for (const k of Object.keys(f.ground)) (k in f.walls || blk.has(k) ? blocked : walk).add(k);
-  for (const k of Object.keys(f.walls)) blocked.add(k);
-  const comp = new Map(), sizes = [];
-  for (const k0 of walk) {
-    if (comp.has(k0)) continue; const id = sizes.length, st = [k0]; let n = 0; comp.set(k0, id);
-    while (st.length) { const c = unkey(st.pop()); n++; for (const [dx, dy] of N4) { const nk = (c.x + dx) + ',' + (c.y + dy); if (walk.has(nk) && !comp.has(nk) && !edgeBetween(f, c, dx, dy)) { comp.set(nk, id); st.push(nk); } } }
+  const people = new Set(f.items.filter(it => asset(it.asset)?.kind === 'person').map(it => key(footCell(it))));
+  const { w, h, fits, strips } = footGrid(f, people);
+  const at = i => ({ x: (i % w + 0.5) * SUB, y: (Math.floor(i / w) + 0.5) * SUB });
+  const comp = new Int32Array(w * h).fill(-1), free = new Uint8Array(w * h), sizes = [];
+  for (let i = 0; i < w * h; i++) { const p = at(i); if (fits(p.x, p.y)) free[i] = 1; }
+  for (let i0 = 0; i0 < w * h; i0++) {
+    if (!free[i0] || comp[i0] >= 0) continue; const id = sizes.length, st = [i0]; let n = 0; comp[i0] = id;
+    while (st.length) {
+      const i = st.pop(), x = i % w; n++;
+      for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) if (j >= 0 && j < w * h && free[j] && comp[j] < 0) { comp[j] = id; st.push(j); }
+    }
     sizes.push(n);
   }
+  const walk = new Set(), blocked = new Set();
+  for (const k of Object.keys(f.ground)) { const c = planOfCell(unkey(k)); (!(k in f.walls) && !people.has(k) && fits(c.x, c.y) ? walk : blocked).add(k); }
+  for (const k of Object.keys(f.walls)) blocked.add(k);
+  // The regions of a walkable cell: those of the route points around its centre.
+  const regions = k => {
+    const c = unkey(k), mid = FOOT_SUB / 2, out = [];
+    for (const dy of [-1, 0]) for (const dx of [-1, 0]) { const i = (c.y * FOOT_SUB + mid + dy) * w + c.x * FOOT_SUB + mid + dx; if (comp[i] >= 0) out.push(comp[i]); }
+    return out;
+  };
   // stairs, grouped into runs of touching stair tiles
   const stairKeys = Object.keys(f.ground).filter(k => isStairAsset(asset(f.ground[k]))), stairSet = new Set(stairKeys), seen = new Set(), stairs = [];
   for (const k0 of stairKeys) {
@@ -620,17 +712,26 @@ function walkInfo(f) {
   }
   const doors = f.items.filter(isDoor).map(it => ({ it, cell: wallItemOk(f, it) ? doorArrivalCell(it) : null }));
   const seeds = [];
-  for (const g of stairs) for (const k of g) if (walk.has(k)) seeds.push(comp.get(k));
-  for (const d of doors) if (d.cell && walk.has(key(d.cell))) seeds.push(comp.get(key(d.cell)));
+  for (const g of stairs) for (const k of g) if (walk.has(k)) seeds.push(...regions(k).slice(0, 1));
+  for (const d of doors) if (d.cell && walk.has(key(d.cell))) seeds.push(...regions(key(d.cell)).slice(0, 1));
   let ref = -1;
   if (seeds.length) { const cnt = new Map(); for (const s of seeds) cnt.set(s, (cnt.get(s) || 0) + 1); ref = [...cnt.keys()].sort((a, b) => cnt.get(b) - cnt.get(a) || sizes[b] - sizes[a])[0]; }
   else if (sizes.length) ref = sizes.indexOf(Math.max(...sizes));
-  const reached = k => ref >= 0 && comp.get(k) === ref;
-  const touches = (cells, self) => cells.some(c => (self && reached(key(c))) || N4.some(([dx, dy]) => !edgeBetween(f, c, dx, dy) && reached((c.x + dx) + ',' + (c.y + dy))));
-  const warns = [], at = c => `칸 ${c.x},${c.y}`;
+  const reached = k => ref >= 0 && walk.has(k) && regions(k).includes(ref);
+  // A route point of the reference region within reach of the rect, with no face wall in between (FieldScene._walk_to_target).
+  const approachable = r => {
+    const lo = v => Math.max(0, Math.floor((v - INTERACT_REACH) / SUB)), hi = (v, n) => Math.min(n - 1, Math.ceil((v + INTERACT_REACH) / SUB));
+    for (let j = lo(r.y); j <= hi(r.y + r.h, h); j++) for (let i = lo(r.x); i <= hi(r.x + r.w, w); i++) {
+      if (ref < 0 || comp[j * w + i] !== ref) continue;
+      const p = at(j * w + i), q = { x: Math.max(r.x, Math.min(r.x + r.w, p.x)), y: Math.max(r.y, Math.min(r.y + r.h, p.y)) };
+      if (Math.hypot(p.x - q.x, p.y - q.y) <= INTERACT_REACH && !strips.some(s => segmentHitsRect(p, q, s))) return true;
+    }
+    return false;
+  };
+  const warns = [], where = c => `칸 ${c.x},${c.y}`;
   if (!walk.size) warns.push({ text: '걸을 수 있는 칸이 없어요 (바닥층 타일을 칠해요)' });
   for (const g of stairs) {
-    const c = unkey(g[0]), name = `계단 ${at(c)}${g.length > 1 ? ` 외 ${g.length - 1}칸` : ''}`;
+    const c = unkey(g[0]), name = `계단 ${where(c)}${g.length > 1 ? ` 외 ${g.length - 1}칸` : ''}`;
     if (!g.some(k => walk.has(k))) warns.push({ text: `${name}이 막혀 있어요 (벽·물건·인물)`, cell: c });
     else if (!g.some(reached)) warns.push({ text: `${name}에 걸어서 닿을 수 없어요`, cell: c });
   }
@@ -642,14 +743,15 @@ function walkInfo(f) {
   }
   for (const it of f.items) {
     const a = asset(it.asset); if (!a || (a.kind !== 'prop' && a.kind !== 'person')) continue;
-    const person = a.kind === 'person', cells = person ? [footCell(it)] : footprintCells(it);
-    if (!touches(cells, !person && !itemBlocks(it))) warns.push({ text: `${person ? '인물' : '물건'} ${it.name || it.id} (${it.id}): 걸어서 옆에 설 칸이 없어요`, uid: it.uid });
+    const person = a.kind === 'person', small = person ? [] : footSubCells(it);
+    const rect = small.length ? squaresRect(small, SUB) : squaresRect([footCell(it)], PLAN_CELL);
+    if (!approachable(rect)) warns.push({ text: `${person ? '인물' : '물건'} ${it.name || it.id} (${it.id}): 걸어서 옆에 설 칸이 없어요`, uid: it.uid });
   }
-  return { walk, blocked, comp, ref, reached, blk, doors, stairs, warns, start: seeds.length ? 'points' : 'largest' };
+  return { walk, blocked, people, reached, doors, stairs, warns, start: seeds.length ? 'points' : 'largest' };
 }
 // Every warning of one map: walkable area plus the links of its doors.
-function mapWarnings(f) {
-  const w = walkInfo(f).warns.slice();
+function mapWarnings(f, wi = walkInfo(f)) {
+  const w = wi.warns.slice();
   for (const it of f.items) if (isDoor(it)) { const p = doorLinkProblem(f, it); if (p) w.push({ text: `문 ${it.id}: ${p}`, uid: it.uid }); }
   return w;
 }
@@ -815,8 +917,10 @@ function seedProject() {
 
 // ================= persistence =================
 function idb() { return new Promise((res, rej) => { const r = indexedDB.open(DB_NAME, 1); r.onupgradeneeded = () => r.result.createObjectStore(DB_STORE); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
-// Projects from before story-118 have no door picture: add the placeholder one so doors can be placed.
-function ensureDoorAsset() {
+// Brings an opened project up to date: footprint shapes as small cells (story-238), and the placeholder
+// door picture projects from before story-118 lack, so doors can be placed.
+function upgradeProject() {
+  ensureFootCells();
   if (P.assets.some(isDoorAsset)) return;
   P.assets.push({ id: nextId('a', P.assets), kind: 'wallitem', label: '문', file: uniqueFile('tmp_wallitem_door'), data: makeDoor(44, 80), temp: true, door: true });
 }
@@ -1035,6 +1139,7 @@ function draw() {
   ws.sort((a, b) => a.y - b.y).forEach(o => o.draw());
   if (lightPreview) drawLightPreview(f, ws);
   if (walkView) drawWalkOverlay(f);
+  if (footItem()) drawFootPaint(footItem());
   if (lightPreview || layer === 'light') for (const L of f.lights) drawLightMarker(L, sel && sel.type === 'light' && sel.uid === L.uid);
   // rect preview
   if (gest && gest.mode === 'rect' && gest.c1 && layer === 'walls') { for (const ek of rectEdges(gest.c0, gest.c1)) outlineEdge(ek, '#ffdb40', 4 * px); }
@@ -1048,17 +1153,39 @@ function draw() {
   if (sel && sel.type === 'item') { const it = f.items.find(i => i.uid === sel.uid); if (it) { const r = itemRect(it); ctx.strokeStyle = '#ffdb40'; ctx.lineWidth = 2.5 * px; ctx.strokeRect(r.x - 3 * px, r.y - 3 * px, r.w + 6 * px, r.h + 6 * px); ctx.fillStyle = '#ffdb40'; ctx.beginPath(); ctx.arc(it.x, it.y, 5 * px, 0, 7); ctx.fill(); } }
   ctx.restore();
 }
-// story-117: walkable cells green, unreachable walkable cells amber, painted but blocked cells red;
-// blocking footprints outlined, door arrival cells marked blue, warned things ringed.
+function smallPath(c) {
+  const x = c.x * SUB, y = c.y * SUB, q = [[x, y], [x + SUB, y], [x + SUB, y + SUB], [x, y + SUB]].map(([a, b]) => planToScreen(a, b));
+  ctx.beginPath(); q.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.closePath();
+}
+// The painted shape over the picture, on a small-cell grid around it, and the brush under the pointer (story-238).
+function drawFootPaint(it) {
+  const px = 1 / view.s, r = itemRect(it), cells = footSubCells(it);
+  const pts = [[r.x, r.y], [r.x + r.w, r.y], [r.x, r.y + r.h], [r.x + r.w, r.y + r.h]].map(([x, y]) => screenToPlan(x, y)).map(p => ({ x: Math.floor(p.x / SUB), y: Math.floor(p.y / SUB) })).concat(cells);
+  const xs = pts.map(c => c.x), ys = pts.map(c => c.y);
+  const x0 = Math.min(...xs) - FOOT_SUB, x1 = Math.max(...xs) + FOOT_SUB + 1, y0 = Math.min(...ys) - FOOT_SUB, y1 = Math.max(...ys) + FOOT_SUB + 1;
+  ctx.fillStyle = 'rgba(225,60,50,.55)';
+  for (const c of cells) { smallPath(c); ctx.fill(); }
+  const line = (a, b, major) => { ctx.strokeStyle = major ? 'rgba(255,255,255,.55)' : 'rgba(255,255,255,.22)'; ctx.lineWidth = (major ? 1.4 : 1) * px; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); };
+  for (let x = x0; x <= x1; x++) line(planToScreen(x * SUB, y0 * SUB), planToScreen(x * SUB, y1 * SUB), x % FOOT_SUB === 0);
+  for (let y = y0; y <= y1; y++) line(planToScreen(x0 * SUB, y * SUB), planToScreen(x1 * SUB, y * SUB), y % FOOT_SUB === 0);
+  if (footHover) for (const c of brushCells(footHover)) { smallPath(c); ctx.strokeStyle = footErase ? '#ff6a5a' : '#ffdb40'; ctx.lineWidth = 2 * px; ctx.stroke(); }
+  ctx.fillStyle = '#ffdb40'; ctx.beginPath(); ctx.arc(it.x, it.y, 4 * px, 0, 7); ctx.fill();
+}
+// story-117: walkable cells green, unreachable walkable cells amber, wall and person cells red;
+// props' shapes as red small cells (not blocking: white outlines), door arrival cells blue, warned things ringed.
 function drawWalkOverlay(f) {
   const wi = walkInfo(f), px = 1 / view.s;
   for (const k of wi.walk) { diamondPathC(unkey(k)); ctx.fillStyle = wi.reached(k) ? 'rgba(70,200,110,.38)' : 'rgba(240,175,40,.5)'; ctx.fill(); }
-  for (const k of wi.blocked) { diamondPathC(unkey(k)); ctx.fillStyle = 'rgba(225,60,50,.42)'; ctx.fill(); }
+  for (const k of wi.blocked) { if (k in f.ground && !(k in f.walls) && !wi.people.has(k)) continue; diamondPathC(unkey(k)); ctx.fillStyle = 'rgba(225,60,50,.42)'; ctx.fill(); }
   for (const it of f.items) {
     const a = asset(it.asset); if (!a || (a.kind !== 'prop' && a.kind !== 'person')) continue;
-    const cells = a.kind === 'person' ? [footCell(it)] : footprintCells(it), block = a.kind === 'person' || itemBlocks(it);
-    for (const c of cells) outlineCell(c, block ? '#ff8a7a' : 'rgba(255,255,255,.55)', (block ? 2 : 1.2) * px);
-    const fc = footCell(it), p = cellCenter(fc.x, fc.y); ctx.fillStyle = block ? '#ff8a7a' : '#ffffff'; ctx.beginPath(); ctx.arc(p.x, p.y, 3 * px, 0, 7); ctx.fill();
+    const block = a.kind === 'person' || itemBlocks(it);
+    if (a.kind === 'person') outlineCell(footCell(it), '#ff8a7a', 2 * px);
+    else for (const c of footSubCells(it)) {
+      smallPath(c);
+      if (block) { ctx.fillStyle = 'rgba(225,60,50,.6)'; ctx.fill(); } else { ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.lineWidth = px; ctx.stroke(); }
+    }
+    ctx.fillStyle = block ? '#ff8a7a' : '#ffffff'; ctx.beginPath(); ctx.arc(it.x, it.y, 3 * px, 0, 7); ctx.fill();
   }
   ctx.font = `700 ${11 * px}px ${getComputedStyle(document.body).fontFamily}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   for (const d of wi.doors) {
@@ -1067,7 +1194,7 @@ function drawWalkOverlay(f) {
     const t = `${d.it.id} 도착${d.it.arrival ? ' (직접)' : ''}`, tw = ctx.measureText(t).width;
     ctx.fillStyle = 'rgba(20,50,90,.9)'; ctx.fillRect(p.x - tw / 2 - 4 * px, p.y - 8 * px, tw + 8 * px, 16 * px); ctx.fillStyle = '#dcefff'; ctx.fillText(t, p.x, p.y);
   }
-  for (const w of mapWarnings(f)) {
+  for (const w of mapWarnings(f, wi)) {
     const it = w.uid && f.items.find(i => i.uid === w.uid), c = w.cell;
     if (it) { const r = itemRect(it); ctx.strokeStyle = '#ff5a4a'; ctx.lineWidth = 3 * px; ctx.setLineDash([6 * px, 4 * px]); ctx.strokeRect(r.x - 5 * px, r.y - 5 * px, r.w + 10 * px, r.h + 10 * px); ctx.setLineDash([]); }
     else if (c) outlineCell(c, '#ff5a4a', 3.5 * px);
@@ -1355,6 +1482,85 @@ function placeItem(kind, m, quiet = false) {
   sel = { type: 'item', uid }; changed();
 }
 
+// ================= foot painting (story-238) =================
+let footPaint = null;        // 'map index/item uid' of the prop being painted
+let footErase = false, footBrush = BRUSH_SIZES[0], footHover = null;   // footHover: pointer, world coordinates
+const footKey = () => sel && sel.type === 'item' ? cur + '/' + sel.uid : null;
+function footItem() { return footPaint && footPaint === footKey() && layer === 'prop' ? F().items.find(i => i.uid === sel.uid) || null : null; }
+// The small cells under the brush centred on world point m.
+function brushCells(m) {
+  const p = screenToPlan(m.x, m.y), x0 = Math.round(p.x / SUB - footBrush / 2), y0 = Math.round(p.y / SUB - footBrush / 2), out = [];
+  for (let y = 0; y < footBrush; y++) for (let x = 0; x < footBrush; x++) out.push({ x: x0 + x, y: y0 + y });
+  return out;
+}
+const alphaCache = new Map();   // asset id -> { src, d }: the picture's pixels
+function pixelsOf(id) {
+  const a = asset(id), im = img(id); if (!im) return null;
+  let e = alphaCache.get(id);
+  if (!e || e.src !== a.data) {
+    const c = document.createElement('canvas'); c.width = a.w; c.height = a.h; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0);
+    e = { src: a.data, d: g.getImageData(0, 0, a.w, a.h).data }; alphaCache.set(id, e);
+  }
+  return e.d;
+}
+// Where this prop may get new cells (story-239): a test that is true when at least half of a small cell's floor
+// diamond, as drawn on the map, lies over opaque pixels of the prop's picture as shown. Sampled at COVER_N² points.
+const COVER_N = 8;
+function artCover(it) {
+  const a = asset(it.asset), d = pixelsOf(it.asset), s = it.scale || 1, dir = it.flip ? -1 : 1;
+  return c => {
+    if (!d) return false;
+    let n = 0;
+    for (let j = 0; j < COVER_N; j++) for (let i = 0; i < COVER_N; i++) {
+      const p = planToScreen((c.x + (i + 0.5) / COVER_N) * SUB, (c.y + (j + 0.5) / COVER_N) * SUB);
+      const u = Math.floor((p.x - it.x) * dir / s + a.w / 2), v = Math.floor(a.h - (it.y - p.y) / s);
+      if (u >= 0 && v >= 0 && u < a.w && v < a.h && d[(v * a.w + u) * 4 + 3] >= 128) n++;
+    }
+    return n * 2 >= COVER_N * COVER_N;
+  };
+}
+// Adds cells only where the picture is (artCover); erases anywhere. The first paint stroke that touches
+// the picture of a prop blocking its feet cell (footSource 'cell') drops the part of that block outside the picture.
+function paintFoot(it, m) {
+  const o = footOrigin(it), set = new Set(footOffsets(it)), covered = footErase ? null : artCover(it), first = !footErase && footSource(it) === 'cell'; let changedAny = false;
+  for (const c of brushCells(m)) {
+    const k = key({ x: c.x - o.x, y: c.y - o.y });
+    if (footErase === set.has(k) && (footErase || covered(c))) { footErase ? set.delete(k) : set.add(k); changedAny = true; }
+    else if (first && covered(c)) changedAny = true;
+  }
+  if (changedAny && first) for (const k of footOffsets(it)) { const c = unkey(k); if (!covered({ x: o.x + c.x, y: o.y + c.y })) set.delete(k); }
+  if (changedAny) setOwnFoot(it, sortedKeys(set));
+  return changedAny;
+}
+// Own cells as they are on the map now (made at the prop's current flip and size).
+function setOwnFoot(it, cells) { it.footCells = cells; delete it.footAt; delete it.footprint; }
+function dropOwnFoot(it) { delete it.footCells; delete it.footAt; delete it.footprint; }
+// The first shape from the picture as it is on the map (story-239): the lowest opaque pixel of every column is
+// taken to stand on the floor; these points and the back corner (least plan x, least plan y) close the area, and
+// the small cells whose centre is inside and that pass artCover are the shape. null while the picture is still loading.
+function autoFootCells(it) {
+  const a = asset(it.asset), d = pixelsOf(it.asset); if (!d) return null;
+  const s = it.scale || 1, pts = [], covered = artCover(it);
+  for (let u = 0; u < a.w; u++) {
+    let v = a.h - 1; while (v >= 0 && d[(v * a.w + u) * 4 + 3] < 128) v--;
+    if (v >= 0) pts.push(screenToPlan(it.x + (u + 0.5 - a.w / 2) * s * (it.flip ? -1 : 1), it.y - (a.h - v - 1) * s));
+  }
+  const xs = pts.map(p => p.x), ys = pts.map(p => p.y), x0 = Math.min(...xs), y0 = Math.min(...ys), x1 = Math.max(...xs), y1 = Math.max(...ys);
+  pts.push({ x: x0, y: y0 });
+  const inside = (x, y) => pts.reduce((odd, p, i) => { const q = pts[(i + 1) % pts.length]; return (p.y > y) !== (q.y > y) && x < p.x + (y - p.y) / (q.y - p.y) * (q.x - p.x) ? !odd : odd; }, false);
+  const o = footOrigin(it), out = [];
+  for (let y = Math.floor(y0 / SUB); y * SUB < y1; y++) for (let x = Math.floor(x0 / SUB); x * SUB < x1; x++) if (inside((x + 0.5) * SUB, (y + 0.5) * SUB) && covered({ x, y })) out.push(key({ x: x - o.x, y: y - o.y }));
+  return out;
+}
+// The shape in use becomes the picture's default. The prop then uses the default too, unless fitting it back to
+// this prop would not give the same cells (possible above 100%); then the prop keeps its own shape.
+function saveArtFoot(it) {
+  const now = sortedKeys(footOffsets(it)), a = asset(it.asset), s = it.scale || 1;
+  a.footCells = fitCells(now, it.flip, 1 / s);
+  if (fitCells(a.footCells, it.flip, s).join(' ') === now.join(' ')) dropOwnFoot(it); else if (!Array.isArray(it.footCells)) setOwnFoot(it, now);
+  return !it.footCells;
+}
+
 // ================= pointer =================
 const ptrs = new Map(); let gest = null, panKey = false;
 cv.addEventListener('pointerdown', e => {
@@ -1366,6 +1572,11 @@ cv.addEventListener('pointerdown', e => {
   if (ptrs.size > 2) return;
   const m = toWorld(e.offsetX, e.offsetY), c = cellAt(m.x, m.y);
   if (e.button === 1 || e.button === 2 || panKey) { gest = { mode: 'pan', sx: e.offsetX, sy: e.offsetY, ox: view.ox, oy: view.oy, moved: true }; return; }
+  if (footItem()) {
+    const s = snap(); gest = { mode: 'foot', stroke: s, changedAny: false, last: m }; footHover = m;
+    if (paintFoot(footItem(), m)) { pushUndoFrom(s); gest.changedAny = true; }
+    dirty = true; return;
+  }
   if (layer === 'light') {
     const L = hitLight(m);
     if (mode === 'erase') { if (L) { pushUndo(); F().lights = F().lights.filter(l => l.uid !== L.uid); if (sel && sel.uid === L.uid) sel = null; changed(); toast('조명을 지웠어요'); } return; }
@@ -1424,6 +1635,7 @@ cv.addEventListener('pointermove', e => {
   const hk = inBounds(F(), c) ? key(c) : null;
   if ((hover ? key(hover) : null) !== hk) { hover = hk ? c : null; dirty = true; }
   setHint(m, c);
+  if (footItem()) { footHover = m; dirty = true; }
   const he = layer === 'walls' && mode !== 'select' ? edgeAt(F(), m)?.key || null : null;
   if (he !== hoverEdge) { hoverEdge = he; dirty = true; }
   if (!ptrs.has(e.pointerId)) return;
@@ -1437,6 +1649,11 @@ cv.addEventListener('pointermove', e => {
     const a = gest.last, n = Math.max(1, Math.ceil(Math.hypot(m.x - a.x, m.y - a.y) / (TH() / 8))); gest.last = m;
     for (let i = 1; i <= n; i++) { const had = gest.changedAny; itemStep({ x: a.x + (m.x - a.x) * i / n, y: a.y + (m.y - a.y) * i / n }); if (!had && gest.changedAny) pushUndoFrom(gest.stroke); }
     dirty = true; return;
+  }
+  if (gest.mode === 'foot') {
+    const it = footItem(), a = gest.last, n = Math.max(1, Math.ceil(Math.hypot(m.x - a.x, m.y - a.y) / (SUB * TH() / PLAN_CELL / 2))); gest.last = m;   // steps finer than a small cell
+    for (let i = 1; it && i <= n; i++) if (paintFoot(it, { x: a.x + (m.x - a.x) * i / n, y: a.y + (m.y - a.y) * i / n })) { if (!gest.changedAny) pushUndoFrom(gest.stroke); gest.changedAny = true; dirty = true; }
+    return;
   }
   if (gest.mode === 'wall') {
     const a = gest.last, n = Math.max(1, Math.ceil(Math.hypot(m.x - a.x, m.y - a.y) / (TH() / 8))); gest.last = m;
@@ -1467,7 +1684,7 @@ cv.addEventListener('pointermove', e => {
 function endPtr(e) {
   ptrs.delete(e.pointerId); if (!gest) return;
   if (gest.mode === 'pinch') { if (!ptrs.size) gest = null; return; }
-  if (gest.mode === 'stroke' || gest.mode === 'wall') { if (gest.changedAny) changed(); }
+  if (gest.mode === 'stroke' || gest.mode === 'wall' || gest.mode === 'foot') { if (gest.changedAny) changed(); }
   if (gest.mode === 'items' && gest.changedAny) changed();
   if (gest.mode === 'rect') {
     const s = snap(); let any = false; if (layer === 'walls') { for (const ek of rectEdges(gest.c0, gest.c1)) if (setEdge(ek, false)) any = true; } else forRect(gest.c0, gest.c1, c => { if (setCell(c, false)) any = true; });
@@ -1478,7 +1695,7 @@ function endPtr(e) {
   gest = null;
 }
 cv.addEventListener('pointerup', endPtr); cv.addEventListener('pointercancel', endPtr);
-cv.addEventListener('pointerleave', () => { if (!gest) { hover = null; hoverEdge = null; dirty = true; } });
+cv.addEventListener('pointerleave', () => { if (!gest) { hover = null; hoverEdge = null; footHover = null; dirty = true; } });
 cv.addEventListener('contextmenu', e => e.preventDefault());
 cv.addEventListener('wheel', e => { e.preventDefault(); if (e.ctrlKey || !e.deltaX && Math.abs(e.deltaY) >= 40 || e.deltaMode) zoomAt(e.offsetX, e.offsetY, Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015))); else { view.ox -= e.deltaX; view.oy -= e.deltaY; dirty = true; } }, { passive: false });
 let snapItems = false, hoverEdge = null;
@@ -1614,7 +1831,7 @@ function setHint(m, c) {
     rect: `[${layerLabel}] 끌어서 사각형으로 채워요.`,
     erase: !isTileLayer(layer) ? `[${layerLabel}] 지울 ${layerLabel}을 눌러요.` : `[${layerLabel}] 누르거나 문질러 지워요.`,
   }[mode];
-  $('hint').textContent = (inb ? `칸 ${c.x},${c.y} · ` : '') + msg;
+  $('hint').textContent = (inb ? `칸 ${c.x},${c.y} · ` : '') + (footItem() ? `발밑 칠하기: ${footErase ? '누르거나 문질러 지워요' : '누르거나 문질러 칠해요. 그림에 반 이상 걸치는 칸만 칠해져요'}.` : msg);
 }
 
 // ================= side panel =================
@@ -1638,6 +1855,7 @@ function paletteHTML(kind, pickAttr) {
 }
 function renderSide() {
   if (sel && !selValid()) sel = null;
+  if (footPaint && footPaint !== footKey()) footPaint = null;
   if (sel && sel.type === 'item') return renderItem();
   if (sel && sel.type === 'light') return renderLight();
   if (sel && sel.type === 'cell') return renderCell();
@@ -1707,9 +1925,9 @@ function renderSide() {
 }
 // story-117/118: the map's walkable area summary and every warning (reachability and door links).
 function walkPanelHTML() {
-  const f = F(), wi = walkInfo(f), w = mapWarnings(f);
+  const f = F(), wi = walkInfo(f), w = mapWarnings(f, wi);
   let h = `<div class="h">이동 영역·문 점검 ${w.length ? `<span class="badge warn">⚠ ${w.length}</span>` : '<span class="badge">문제 없음</span>'}</div>`;
-  h += `<p class="note">걸을 수 있는 칸 ${wi.walk.size} · 막힌 칸 ${wi.blocked.size}. 기준: ${wi.start === 'points' ? '계단 칸·문 도착 칸이 가장 많이 모인 영역' : '계단·문이 없어 가장 큰 걸을 수 있는 영역'} (4방향 이웃).</p>`;
+  h += `<p class="note">걸을 수 있는 칸 ${wi.walk.size} · 막힌 칸 ${wi.blocked.size}. 기준: ${wi.start === 'points' ? '계단 칸·문 도착 칸이 가장 많이 모인 영역' : '계단·문이 없어 가장 큰 걸을 수 있는 영역'} (작은 칸 길의 4방향, 게임의 길찾기와 같아요).</p>`;
   if (w.length) h += `<ul class="warnlist">${w.map(x => `<li ${x.uid ? `data-warnsel="${esc(x.uid)}"` : ''}>${esc(x.text)}</li>`).join('')}</ul>`;
   const others = P.floors.filter(m => m !== f).map(m => [m, mapWarnings(m).length]).filter(([, n]) => n);
   if (others.length) h += `<p class="note">다른 맵 경고: ${others.map(([m, n]) => `${esc(mapLabel(m))} ${n}개`).join(' · ')}</p>`;
@@ -1804,11 +2022,18 @@ function renderItem() {
   h += `<div class="row"><span>크기</span><select data-it="scale">${[0.25, 0.5, 0.75, 1, 1.25, 1.5, 2].map(v => `<option value="${v}" ${+it.scale === v ? 'selected' : ''}>${v * 100}%</option>`).join('')}${[0.25, 0.5, 0.75, 1, 1.25, 1.5, 2].includes(+it.scale) ? '' : `<option selected value="${it.scale}">${Math.round(it.scale * 100)}%</option>`}</select></div>`;
   h += `<div class="row"><span>방향</span><label><input type="checkbox" data-it="flip" ${it.flip ? 'checked' : ''}> 좌우 반전</label></div>`;
   if (kind === 'prop') {
-    const fp = itemFootprint(it), fc = footCell(it);
+    const painting = footPaint === footKey(), source = footSource(it), hasArt = Array.isArray(a?.footCells);
     h += `<div class="h">이동 막기</div>`;
-    h += `<div class="row"><span>막음</span><label><input type="checkbox" data-it="blocks" ${itemBlocks(it) ? 'checked' : ''}> 기자가 이 물건 발밑 칸을 지나가지 못해요</label></div>`;
-    h += `<div class="row"><span>발밑 칸 수</span><div class="pair"><input type="number" data-fp="w" value="${fp.w}" min="1" max="${FOOTPRINT_MAX}" title="가로 (칸 x 방향, 화면 오른쪽 아래로)"><input type="number" data-fp="h" value="${fp.h}" min="1" max="${FOOTPRINT_MAX}" title="세로 (칸 y 방향, 화면 왼쪽 아래로)"></div></div>`;
-    h += `<p class="note">발 위치(노란 점)를 가운데로 가로×세로 칸만큼 막아요(칸 가운데가 그 사각형 안에 들면 막힘). 1×1이면 발 위치가 든 칸 ${fc.x},${fc.y}. '이동 영역 보기'로 확인해요.</p>`;
+    h += `<div class="row"><span>막음</span><label><input type="checkbox" data-it="blocks" ${itemBlocks(it) ? 'checked' : ''}> 기자가 칠한 발밑을 지나가지 못해요</label></div>`;
+    h += `<div class="row"><span>지금 모양</span><span data-footsource="${source}">${{ own: '이 물건만의 모양이에요', art: '그림 기본 모양이에요', cell: '발이 선 칸 하나예요 (그림 기본 모양 없음)' }[source]}</span></div>`;
+    h += `<div class="btns"><button data-act="footPaint" class="${painting ? 'on' : ''}">${painting ? '발밑 칠하기 끝내기' : '발밑 칠하기'}</button></div>`;
+    if (painting) {
+      h += `<div class="row"><span>도구</span><div class="pair"><button data-act="footDraw" class="${footErase ? '' : 'on'}">칠하기</button><button data-act="footErase" class="${footErase ? 'on' : ''}">지우기</button></div></div>`;
+      h += `<div class="row"><span>붓</span><div class="pair" style="grid-template-columns:repeat(${BRUSH_SIZES.length},1fr)">${BRUSH_SIZES.map(n => `<button data-act="footBrush" data-n="${n}" class="${footBrush === n ? 'on' : ''}">${n}×${n}</button>`).join('')}</div></div>`;
+      h += `<div class="btns"><button data-act="footAuto">그림에서 칠하기</button><button data-act="footClear" class="danger">모두 지우기</button></div>`;
+      h += `<div class="btns"><button data-act="footSaveArt" ${source === 'art' ? 'disabled' : ''}>그림 기본 모양으로 저장</button><button data-act="footRevert" ${source === 'own' && hasArt ? '' : 'disabled'}>그림 기본 모양으로 되돌리기</button></div>`;
+    }
+    h += `<p class="note">칠한 작은 칸(한 칸의 ${FOOT_SUB}분의 1 너비) ${footOffsets(it).length}개를 막아요. ${source === 'cell' ? '물건을 옮기면 발이 선 칸을 따라 막아요' : '물건을 옮기거나 좌우 반전·크기를 바꾸면 모양도 따라가요'}. 되돌리기는 Ctrl/⌘+Z예요.${itemBlocks(it) ? '' : ' 지금은 막음이 꺼져 있어 막지 않아요.'}</p>`;
     h += `<div class="row"><span>놓인 맵</span><select data-itemmap="1">${P.floors.map((fl, fi) => `<option value="${fi}" ${fi === cur ? 'selected' : ''}>${esc(mapLabel(fl))}</option>`).join('')}</select></div>`;
   }
   h += `<div class="btns"><button data-act="dupItem">복제</button><button data-act="delItem" class="danger">삭제</button><button data-act="deselect">닫기</button></div>`;
@@ -1919,6 +2144,13 @@ sBody.addEventListener('click', e => {
   if (act === 'replaceImg') { uploadTarget = { replace: t.dataset.id }; $('upIn').multiple = false; $('upIn').click(); }
   if (act === 'delItem') { pushUndo(); F().items = F().items.filter(i => i.uid !== sel.uid); sel = null; changed(); }
   if (act === 'walkView') setWalkView(!walkView);
+  if (act === 'footPaint') { footPaint = footPaint === footKey() ? null : footKey(); footHover = null; renderSide(); dirty = true; }
+  if (act === 'footDraw' || act === 'footErase') { footErase = act === 'footErase'; renderSide(); dirty = true; }
+  if (act === 'footBrush') { footBrush = +t.dataset.n; renderSide(); dirty = true; }
+  if (act === 'footAuto') { const it = F().items.find(i => i.uid === sel.uid), cells = autoFootCells(it); if (cells && !cells.length) toast('그림 아래에 칠할 칸이 없어 모양을 그대로 뒀어요'); else if (cells) { pushUndo(); setOwnFoot(it, cells); changed(); } }
+  if (act === 'footSaveArt') { const it = F().items.find(i => i.uid === sel.uid); pushUndo(); const uses = saveArtFoot(it); changed(); toast(uses ? '그림 기본 모양으로 저장했어요' : '그림 기본 모양으로 저장했어요 · 이 물건은 지금 모양을 그대로 둬요'); }
+  if (act === 'footRevert') { const it = F().items.find(i => i.uid === sel.uid); pushUndo(); dropOwnFoot(it); changed(); }
+  if (act === 'footClear') { const it = F().items.find(i => i.uid === sel.uid); if (footOffsets(it).length || it.footCells?.length) { pushUndo(); setOwnFoot(it, []); changed(); } }
   if (act === 'doorAutoArrival') { const it = F().items.find(i => i.uid === sel.uid); pushUndo(); delete it.arrival; changed(); }
   if (act === 'gotoDoor') { const it = F().items.find(i => i.uid === sel.uid), r = doorRef(it.target_map, it.target_door); if (r) { cur = P.floors.indexOf(r.m); sel = { type: 'item', uid: r.d.uid }; renderTabs(); renderSide(); fit(); updateWalkBadge(); save(); } }
   if (act === 'delRoom') {
@@ -1967,10 +2199,10 @@ sBody.addEventListener('change', e => {
       const p = it.target_map && doorRef(it.target_map, it.target_door); if (p && p.d.target_map === F().key && p.d.target_door === it.id) p.d.target_door = nid;
       it.id = nid; changed(); return;
     }
+    if ((k === 'flip' || k === 'scale') && Array.isArray(it.footCells) && !it.footAt) it.footAt = { flip: !!it.flip, scale: it.scale || 1 };
     if (k === 'blocks') it.blocks = t.checked; else if (k === 'flip') it.flip = t.checked; else if (k === 'x' || k === 'y' || k === 'scale') it[k] = +t.value; else it[k] = k === 'id' ? slug(t.value) || it.id : t.value;
     changed(); return;
   }
-  if (t.dataset.fp) { const it = F().items.find(i => i.uid === sel.uid); pushUndo(); it.footprint = { ...itemFootprint(it), [t.dataset.fp]: clampFp(t.value) }; changed(); return; }
   if (t.dataset.itemmap) { moveItemToMap(sel.uid, +t.value); return; }
   if (t.dataset.room) {
     const f = F(); if (!isRoom(f)) return;
@@ -2140,7 +2372,7 @@ document.addEventListener('keydown', e => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
   if (e.key === ' ') { panKey = true; e.preventDefault(); }
   if (e.key === ' ') return;
-  const k = { v: 'select', b: 'paint', r: 'rect', e: 'erase' }[e.key.toLowerCase()]; if (k && !e.metaKey && !e.ctrlKey) setMode(k);
+  const k = { v: 'select', b: 'paint', r: 'rect', e: 'erase' }[e.key.toLowerCase()]; if (k && !e.metaKey && !e.ctrlKey && !(k === 'erase' && footItem())) setMode(k);   // story-238: the item eraser would drop the prop being painted
   if ((e.key === 'Delete' || e.key === 'Backspace') && sel && sel.type === 'light') { pushUndo(); F().lights = F().lights.filter(l => l.uid !== sel.uid); sel = null; changed(); return; }
   if (e.key.toLowerCase() === 'l' && !e.metaKey && !e.ctrlKey) { setLightPreview(!lightPreview); return; }
   if (e.key.toLowerCase() === 'w' && !e.metaKey && !e.ctrlKey) { setWalkView(!walkView); return; }
@@ -2211,14 +2443,14 @@ mBody.addEventListener('click', async e => {
   }
   if (m === 'ghLoad') {
     const c = ghReadForm(), st = $('ghStatus'); ghSaveCfg(c, $('ghRemember').checked); b.disabled = true; st.style.color = ''; st.textContent = '불러오는 중…';
-    try { const o = await ghLoadProject(c, t => st.textContent = t); if (!o.P || !o.P.floors) throw new Error('프로젝트 파일 모양이 아니에요.'); pushUndo(); P = o.P; ensureDoorAsset(); await measureAll(); cur = 0; sel = null; for (const k in brush) brush[k] = assetsOf(k)[0]?.id || null; modal.hidden = true; renderTabs(); changed(); fit(); toast('GitHub에서 불러왔어요 · ' + syncSummary(lastSync)); }
+    try { const o = await ghLoadProject(c, t => st.textContent = t); if (!o.P || !o.P.floors) throw new Error('프로젝트 파일 모양이 아니에요.'); pushUndo(); P = o.P; upgradeProject(); await measureAll(); cur = 0; sel = null; for (const k in brush) brush[k] = assetsOf(k)[0]?.id || null; modal.hidden = true; renderTabs(); changed(); fit(); toast('GitHub에서 불러왔어요 · ' + syncSummary(lastSync)); }
     catch (err) { st.style.color = '#ff8a7a'; st.textContent = err.message; }
     b.disabled = false;
   }
 });
 $('projIn').onchange = async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-  try { const o = JSON.parse(await f.text()); if (!o.P || !o.P.floors) throw 0; pushUndo(); P = o.P; ensureDoorAsset(); await measureAll(); cur = 0; sel = null; for (const k in brush) brush[k] = assetsOf(k)[0]?.id || null; modal.hidden = true; renderTabs(); changed(); fit(); toast('프로젝트를 열었어요'); }
+  try { const o = JSON.parse(await f.text()); if (!o.P || !o.P.floors) throw 0; pushUndo(); P = o.P; upgradeProject(); await measureAll(); cur = 0; sel = null; for (const k in brush) brush[k] = assetsOf(k)[0]?.id || null; modal.hidden = true; renderTabs(); changed(); fit(); toast('프로젝트를 열었어요'); }
   catch (_) { toast('이 에디터의 프로젝트 파일이 아니에요'); }
 };
 function setTileSize(w, h) {
@@ -2515,7 +2747,7 @@ async function prepareCommit(c, withProject, onStep) {
     throw new Error('그사이 다른 곳에서 맵(프로젝트 파일)이 바뀌었어요. 이대로 커밋하면 그 변경을 덮어써요. 메뉴의 "GitHub에서 프로젝트 불러오기"로 최신 맵을 받거나, 덮어써도 되면 커밋하기를 한 번 더 누르세요.');
   }
   lastSync = await syncArt(c, tree, P, onStep);
-  ensureDoorAsset(); await measureAll(); changed();
+  upgradeProject(); await measureAll(); changed();
   const files = exportFiles().filter(f => !f.name.startsWith('editor/'));
   if (withProject) files.push({ name: projPath(), data: slimProject() });
   const send = files.filter(f => repoSha.get(f.name) !== gitSha(f.data));
@@ -2537,7 +2769,7 @@ function afterCommit(files, repoSha) {   // the repo now holds these bytes: reme
 async function ghSyncNow(c, onStep) {
   const tree = await ghTree(c);
   lastSync = await syncArt(c, tree, P, onStep);
-  ensureDoorAsset(); await measureAll(); renderTabs(); changed();
+  upgradeProject(); await measureAll(); renderTabs(); changed();
   return lastSync;
 }
 function ghFormHTML(forCommit) {
@@ -2628,7 +2860,7 @@ function sceneText(f) {
     if (it.flip) out.push('flip_h = true');
     out.push(`offset = Vector2(0, ${-a.h / 2})`, `metadata/id = ${JSON.stringify(it.id)}`, `metadata/kind = ${JSON.stringify(a.kind)}`, `metadata/display_name = ${JSON.stringify(it.name)}`);
     if (a.kind === 'person') out.push(`metadata/facing = "${DIRS.includes(it.facing) ? it.facing : FACING_DEFAULT}"`);   // story-113
-    if (a.kind === 'prop') { const fp = itemFootprint(it); out.push(`metadata/blocks = ${itemBlocks(it) ? 'true' : 'false'}`, `metadata/footprint = Vector2i(${fp.w}, ${fp.h})`); }   // story-117
+    if (a.kind === 'prop') out.push(`metadata/blocks = ${itemBlocks(it) ? 'true' : 'false'}`, `metadata/foot_cells = Array[Vector2i]([${footOffsets(it).map(k => { const c = unkey(k); return `Vector2i(${c.x}, ${c.y})`; }).join(', ')}])`);   // story-117, 238
     out.push(`metadata/casts_shadow = ${castsShadow(a) ? 'true' : 'false'}`);   // SunShadowBake: props cast, people never
     out.push('');
   }
@@ -2673,11 +2905,11 @@ function readmeText() {
   L.push('');
   L.push('## 좌표 규칙', `- 칸 (x, y)의 중심 = ((x−y)·${TW() / 2} + ${TW() / 2}, (x+y)·${TH() / 2} + ${TH() / 2}). Godot \`TileMapLayer.map_to_local\`과 같아요.`, '- Sprite2D의 position은 발 위치(이미지 아래 가운데). offset = (0, −높이/2).', '- 사물·인물 노드 metadata: id, kind(prop/person), display_name. 인물은 facing도.', '- 벽 요소(창문·간판 등) 노드: kind="wall_item", wall_cell(붙은 벽 칸), face(sw=왼쪽 아래 면, se=오른쪽 아래 면, se는 좌우반전), height(그림 아래 변의 바닥에서 높이 px), window(창문 여부). position은 그림 가운데 아래 변이 벽면에 닿는 점. 게임은 이 그림을 그 벽 칸과 같이 그리고, 해가 드는 창문(se 면, 앞이 방 바닥, 벽 뒤가 바깥)으로 바닥에 햇빛을 눕혀요.', '');
   L.push('## 맵 종류: 층과 방 (story-118)', '- 루트 노드 metadata/map_kind = "floor" 또는 "room", metadata/floor_label = 맵 이름. 방은 metadata/parent_floor = 속한 층 키(floorN)도 있어요. 방 키는 room_<영문>.', '- 문 노드(Sprite2D): metadata/kind = "door", id(맵 안에서 유일), target_map(상대 맵 키), target_door(상대 문 id), arrival(Vector2, 이 문으로 들어올 때 기자가 설 평면 좌표 = 문 앞 칸 가운데, 칸 (x, y) → ((x+0.5)·64, (y+0.5)·64)). 벽 요소와 같이 wall_cell·face·height도 있어요.', '');
-  L.push('## 이동 영역 (story-117)', '- 걸을 수 있는 칸 = Ground에 타일이 있고 Walls에 타일이 없는 칸. 막는 물건 발밑과 인물(NPC)이 선 칸은 막혀요.', '- 물건 Sprite2D: metadata/blocks(bool, 기본 true), metadata/footprint(Vector2i, 칸 수, 기본 (1, 1)). 발 위치를 평면으로 옮긴 점을 가운데로 한 가로×세로 칸 사각형 안에 칸 가운데가 들면 막힘.', '');
+  L.push('## 이동 영역 (story-117)', '- 걸을 수 있는 칸 = Ground에 타일이 있고 Walls에 타일이 없는 칸. 막는 물건 발밑과 인물(NPC)이 선 칸은 막혀요.', '- 물건 Sprite2D: metadata/blocks(bool, 기본 true), metadata/foot_cells(Array[Vector2i]). 작은 칸(평면 16px)으로 칠한 막는 모양이고, 발 위치가 든 작은 칸이 (0, 0)이에요. 빈 배열은 아무것도 막지 않아요.', '');
   L.push('## 개발 세션에서 할 일', '- 지금 게임 필드(`src/field/`)는 이 씬을 아직 읽지 않아요. FieldData의 사각형 좌표 대신 이 씬을 그리도록 연결해야 해요.',  '- metadata/id를 기존 사물·인물 id(대사·증거 데이터)와 맞춰 연결하세요.', '');
   for (const f of P.floors) {
     L.push(`### ${f.name} (${f.key}${isRoom(f) ? `, 방 · 속한 층 ${f.parent}` : ''})`, `- 바닥 ${Object.keys(f.ground).length}칸, 벽 ${Object.keys(f.walls).length}칸`);
-    f.items.forEach(i => { const k = asset(i.asset)?.kind, door = isDoor(i); L.push(`- ${door ? `문 "${i.name}"` : `${KIND_KO[k] || ''} ${i.name}`} (id: ${i.id}) ${door ? `→ ${i.target_map || '(없음)'}/${i.target_door || '(없음)'}` : `발 위치 (${i.x}, ${i.y})`}${+i.scale !== 1 ? ' 크기 ' + i.scale : ''}${i.flip && !door ? ' 좌우반전' : ''}${k === 'person' ? ` 방향 ${DIRS.includes(i.facing) ? i.facing : FACING_DEFAULT}` : ''}${k === 'prop' ? ` ${itemBlocks(i) ? '막음' : '안 막음'} ${itemFootprint(i).w}×${itemFootprint(i).h}` : ''}`); });
+    f.items.forEach(i => { const k = asset(i.asset)?.kind, door = isDoor(i); L.push(`- ${door ? `문 "${i.name}"` : `${KIND_KO[k] || ''} ${i.name}`} (id: ${i.id}) ${door ? `→ ${i.target_map || '(없음)'}/${i.target_door || '(없음)'}` : `발 위치 (${i.x}, ${i.y})`}${+i.scale !== 1 ? ' 크기 ' + i.scale : ''}${i.flip && !door ? ' 좌우반전' : ''}${k === 'person' ? ` 방향 ${DIRS.includes(i.facing) ? i.facing : FACING_DEFAULT}` : ''}${k === 'prop' ? ` ${itemBlocks(i) ? '막음' : '안 막음'} 작은 칸 ${footOffsets(i).length}개` : ''}`); });
     const w = mapWarnings(f); if (w.length) { L.push(`- 경고 ${w.length}개:`); w.forEach(x => L.push(`  - ${x.text}`)); }
     L.push('');
   }
@@ -2743,7 +2975,7 @@ $('exportBtn').onclick = () => {
   let loaded = null; try { const s = await dbGet('project'); if (s) loaded = JSON.parse(s); } catch (_) { }
   if (loaded && loaded.P) { P = loaded.P; brush = loaded.brush || brush; cur = Math.min(loaded.cur || 0, P.floors.length - 1); }
   else seedProject();
-  ensureDoorAsset(); await measureAll();
+  upgradeProject(); await measureAll();
   setLayer('prop'); setMode('select');
   renderTabs(); renderSide(); fit(); loop();
   const cfg = ghCfg();
@@ -2753,7 +2985,7 @@ $('exportBtn').onclick = () => {
       const remote = await ghLoadProject(cfg, t => toast(t));
       if (remote && remote.P && remote.P.floors && remote.P.floors.length) {
         P = remote.P;
-        ensureDoorAsset(); await measureAll();
+        upgradeProject(); await measureAll();
         cur = Math.min(cur, P.floors.length - 1);
         sel = null;
         for (const k in brush) brush[k] = assetsOf(k)[0]?.id || null;
@@ -2767,8 +2999,8 @@ $('exportBtn').onclick = () => {
     toast('지난번 작업을 불러왔어요');
   }
   window.__ed = { get P() { return P; }, gitSha, slimProject, prepareCommit, ghSyncNow, syncArt, get lastSync() { return lastSync; }, spriteUnchanged: pid => spriteUnchanged(sprOf(pid)), sunOf, sunBake: () => sunBake(F(), sunOf(previewPhase)), screenToPlan, planToScreen, convertWallTile, faceAt: (x, y) => faceAt(F(), { x, y }), placeWallItem: (x, y) => { brush.wallitem = assetsOf('wallitem')[0]?.id; placeWallItem({ x, y }); return F().items[F().items.length - 1]; }, addAsset: a => { const n = { id: nextId('a', P.assets), temp: true, ...a }; P.assets.push(n); return n; }, makeWindow, setBrush: (k, id) => { brush[k] = id; }, setPreviewPhase: ph => { previewPhase = ph; dirty = true; }, exportFiles, sceneText, tilesetText, spriteFiles, resolveDir: (pid, d) => resolveDir(sprOf(pid), d), undo, redo, cellCenter, setMode, setLayer, placeItem: (k, x, y) => placeItem(k, { x, y }), F,
-    convertBlocks, placeLight: (preset, x, y) => { lightBrush = preset; placeLight({ x, y }); return F().lights[F().lights.length - 1]; }, setLightPreview, setFloor: i => { cur = i; sel = null; renderTabs(); renderSide(); fit(); }, fit, loadProject: async o => { P = o.P; ensureDoorAsset(); await measureAll(); cur = 0; sel = null; renderTabs(); renderSide(); fit(); }, selectItem: uid => { sel = { type: 'item', uid }; renderSide(); dirty = true; },
-    walkInfo: () => { const w = walkInfo(F()); return { walk: [...w.walk], blocked: [...w.blocked], warns: mapWarnings(F()).map(x => x.text) }; }, footprintCells, footCell, setWalkView, centerOn: (x, y) => { view.ox = W / 2 - x * view.s; view.oy = H / 2 - y * view.s; dirty = true; }, toScreen: (x, y) => ({ x: view.ox + x * view.s, y: view.oy + y * view.s }), cur: () => cur, addRoom, linkDoors, createDoorOn, moveItemToMap, mapWarnings, doorLinkProblem, renderTabs };
+    convertBlocks, placeLight: (preset, x, y) => { lightBrush = preset; placeLight({ x, y }); return F().lights[F().lights.length - 1]; }, setLightPreview, setFloor: i => { cur = i; sel = null; renderTabs(); renderSide(); fit(); }, fit, loadProject: async o => { P = o.P; upgradeProject(); await measureAll(); cur = 0; sel = null; renderTabs(); renderSide(); fit(); }, selectItem: uid => { sel = { type: 'item', uid }; renderSide(); dirty = true; },
+    walkInfo: () => { const w = walkInfo(F()); return { walk: [...w.walk], blocked: [...w.blocked], warns: mapWarnings(F()).map(x => x.text) }; }, footprintCells, footCell, footSubCells, setWalkView, centerOn: (x, y) => { view.ox = W / 2 - x * view.s; view.oy = H / 2 - y * view.s; dirty = true; }, toScreen: (x, y) => ({ x: view.ox + x * view.s, y: view.oy + y * view.s }), cur: () => cur, addRoom, linkDoors, createDoorOn, moveItemToMap, mapWarnings, doorLinkProblem, renderTabs };
 })();
 }
 </script>
