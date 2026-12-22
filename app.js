@@ -6359,7 +6359,7 @@
     frag.appendChild(
       el("div", { class: "card", style: "margin-top:20px;" }, [
         el("div", { class: "card-header" }, [
-          el("h3", { class: "card-title", text: "사진을 내밀 때와 면담을 끝낼 때의 안내" }),
+          el("h3", { class: "card-title", text: "사진을 살펴보고 내밀 때, 면담을 끝낼 때의 안내" }),
         ]),
         el("div", { class: "card-body" }, [
           createTextField({
@@ -6392,6 +6392,46 @@
             prop: "exit_evidence_line",
             label: "면담을 끝낼지 묻는 말 (exit_evidence_line)",
             original: pr.tuning.exit_evidence_line,
+            multiline: false,
+          }),
+          createTextField({
+            file: pr.file,
+            section: "__resource__",
+            prop: "loupe_hint_line",
+            label: "사진 살펴보기 안내 (loupe_hint_line)",
+            original: pr.tuning.loupe_hint_line,
+            multiline: false,
+          }),
+          createTextField({
+            file: pr.file,
+            section: "__resource__",
+            prop: "loupe_miss_line",
+            label: "핵심 부분이 없는 곳을 짚었을 때 (loupe_miss_line)",
+            original: pr.tuning.loupe_miss_line,
+            multiline: false,
+          }),
+          createTextField({
+            file: pr.file,
+            section: "__resource__",
+            prop: "loupe_point_hint_line",
+            label: "면담에서 지점 짚기 안내 (loupe_point_hint_line)",
+            original: pr.tuning.loupe_point_hint_line,
+            multiline: false,
+          }),
+          createTextField({
+            file: pr.file,
+            section: "__resource__",
+            prop: "loupe_unset_line",
+            label: "지점을 아직 안 짚었을 때 표시 (loupe_unset_line)",
+            original: pr.tuning.loupe_unset_line,
+            multiline: false,
+          }),
+          createTextField({
+            file: pr.file,
+            section: "__resource__",
+            prop: "loupe_set_line",
+            label: "지점을 짚었을 때 표시 (loupe_set_line)",
+            original: pr.tuning.loupe_set_line,
             multiline: false,
           }),
         ]),

@@ -1191,6 +1191,11 @@ window.TresCore = (() => {
         original_photo_hint_line: res.getString("original_photo_hint_line"),
         exit_confirm_line: res.getString("exit_confirm_line"),
         exit_evidence_line: res.getString("exit_evidence_line"),
+        loupe_hint_line: res.getString("loupe_hint_line"),
+        loupe_miss_line: res.getString("loupe_miss_line"),
+        loupe_point_hint_line: res.getString("loupe_point_hint_line"),
+        loupe_unset_line: res.getString("loupe_unset_line"),
+        loupe_set_line: res.getString("loupe_set_line"),
       };
       parseGdSubRefs(res.getRaw("photos")).forEach((setId) => {
         const setSec = prDoc.getSubResource(setId);
@@ -1350,7 +1355,8 @@ window.TresCore = (() => {
       for (const w of front_page.words) mark(front_page.file, w.sub_id, "text");
       for (const af of [...front_page.aftermaths, ...front_page.default_aftermaths]) mark(front_page.file, af.sub_id, "text");
     }
-    for (const k of ["reask_line", "original_photo_hint_line", "exit_confirm_line", "exit_evidence_line"]) {
+    for (const k of ["reask_line", "original_photo_hint_line", "exit_confirm_line", "exit_evidence_line",
+      "loupe_hint_line", "loupe_miss_line", "loupe_point_hint_line", "loupe_unset_line", "loupe_set_line"]) {
       mark(photo_regions.file, "__resource__", k);
     }
     for (const ph of photo_regions.photos) {
@@ -2701,6 +2707,11 @@ window.TresCore = (() => {
       ["original_photo_hint_line", "원본사진 힌트"],
       ["exit_confirm_line", "미확인 종료경고"],
       ["exit_evidence_line", "면담종료 확인"],
+      ["loupe_hint_line", "사진 살펴보기 안내"],
+      ["loupe_miss_line", "빈 곳 짚음"],
+      ["loupe_point_hint_line", "지점 짚기 안내"],
+      ["loupe_unset_line", "지점 안 짚음 표시"],
+      ["loupe_set_line", "지점 짚음 표시"],
     ]) {
       add("사진메모", pr.file, "__resource__", k, "", lbl, pr.tuning[k] || "");
     }
