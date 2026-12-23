@@ -871,10 +871,12 @@ window.TresCore = (() => {
     }
 
     const tlRel = fieldFiles.find((p) => (fileMap.get(p) || "").includes('script_class="FieldTimeline"')) || "assets/data/field/timeline.tres";
-    const timeline = { file: tlRel, phases: [], cutscenes: [] };
+    const timeline = { file: tlRel, phases: [], cutscenes: [], final_lines: [], final_lines_shake: [] };
     const tlDoc = getDoc(tlRel);
     if (tlDoc) {
       const res = tlDoc.getResource();
+      timeline.final_lines = res.getStringArray("final_lines")[0] || [];
+      timeline.final_lines_shake = res.getIntArray("final_lines_shake");
       parseGdSubRefs(res.getRaw("phases")).forEach((pid) => {
         const sec = tlDoc.getSubResource(pid);
         if (sec) {
@@ -937,6 +939,7 @@ window.TresCore = (() => {
       ["소지품", boardRel, "recorder_pause_text", "재생 중인 녹음을 멈추는 버튼", false],
       ["소지품", boardRel, "recorder_unheard_text", "아직 듣지 않은 녹음의 안내", false],
       ["소지품", boardRel, "empty_photo_text", "사진첩 탭이 비었을 때", false],
+      ["원고지 버튼", startFloor && startFloor.file, "write_manuscript_text", "현장 화면 오른쪽 아래 버튼 (다음 시간대로)", false],
       ["사건 발생", startFloor && startFloor.file, "scream_text", "비명", false],
       ["사진 찍기", photoRel, "prompt_focus", "찍을 때 안내 (단계마다 따로 정하지 않으면)", false],
       ["사진 찍기", photoRel, "success_line", "잘 찍었을 때 (사진마다 따로 정하지 않으면)", true],
@@ -1348,7 +1351,7 @@ window.TresCore = (() => {
       msCandidates.find((p) => (fileMap.get(p) || "").includes('script_class="ManuscriptData"')) ||
       msCandidates[0] ||
       "assets/data/manuscript/eunha_manuscript.tres";
-    const manuscript = { file: msRel, exists: false, blanks_per_paragraph: 3, wrong_count_text: "틀린 칸이 {n}개 있다.", no_wrong_text: "틀린 칸이 없다.", paragraphs: [] };
+    const manuscript = { file: msRel, exists: false, blanks_per_paragraph: 3, wrong_count_text: "틀린 칸이 {n}개 있다.", no_wrong_text: "틀린 칸이 없다.", look_around_text: "", next_text: "", paragraphs: [] };
     const msDoc = getDoc(msRel);
     if (msDoc) {
       manuscript.exists = true;
@@ -1356,6 +1359,8 @@ window.TresCore = (() => {
       manuscript.blanks_per_paragraph = res.getInt("blanks_per_paragraph", 3);
       manuscript.wrong_count_text = res.getString("wrong_count_text", "틀린 칸이 {n}개 있다.");
       manuscript.no_wrong_text = res.getString("no_wrong_text", "틀린 칸이 없다.");
+      manuscript.look_around_text = res.getString("look_around_text");
+      manuscript.next_text = res.getString("next_text");
       manuscript.paragraphs = parseGdSubRefs(res.getRaw("paragraphs"))
         .map((pid) => {
           const psec = msDoc.getSubResource(pid);
@@ -1570,6 +1575,7 @@ window.TresCore = (() => {
     for (const ph of timeline.phases) {
       for (const k of ["time_label", "transition_lines", "card_line"]) mark(timeline.file, ph.sub_id, k);
     }
+    mark(timeline.file, "__resource__", "final_lines");
     for (const cs of timeline.cutscenes) {
       for (const k of ["speaker", "lines", "photo_card_caption"]) mark(timeline.file, cs.sub_id, k);
     }
@@ -1644,7 +1650,7 @@ window.TresCore = (() => {
       }
     }
     if (manuscript.exists) {
-      for (const k of ["wrong_count_text", "no_wrong_text"]) mark(manuscript.file, "__resource__", k);
+      for (const k of ["wrong_count_text", "no_wrong_text", "look_around_text", "next_text"]) mark(manuscript.file, "__resource__", k);
       for (const para of manuscript.paragraphs) {
         mark(manuscript.file, para.sub_id, "template");
         for (const ch of para.chips) mark(manuscript.file, ch.sub_id, "text");
@@ -2953,6 +2959,7 @@ window.TresCore = (() => {
       add("현장-시간대", tl.file, ph.sub_id, "time_label", "", `시간대(${ph.sub_id}) 이름`, ph.time_label);
       add("현장-시간대", tl.file, ph.sub_id, "card_line", "", `시간대(${ph.sub_id}) 문구`, ph.card_line);
     }
+    (tl.final_lines || []).forEach((l, i) => add("현장-시간대", tl.file, "__resource__", "final_lines", String(i), `마지막 원고지 뒤 독백[${i + 1}]`, l, "string_array"));
     for (const cs of tl.cutscenes) {
       add("현장-장면", tl.file, cs.sub_id, "speaker", "", `장면(${cs.sub_id}) 화자`, cs.speaker);
       cs.lines.forEach((l, i) => add("현장-장면", tl.file, cs.sub_id, "lines", String(i), `장면(${cs.sub_id}) 대사[${i + 1}]`, l, "string_array"));
@@ -3033,6 +3040,8 @@ window.TresCore = (() => {
       const ms = data.manuscript;
       add("원고지", ms.file, "__resource__", "wrong_count_text", "", "원고지 틀린 칸 개수 문구", ms.wrong_count_text);
       add("원고지", ms.file, "__resource__", "no_wrong_text", "", "원고지 틀린 칸 없음 문구", ms.no_wrong_text);
+      add("원고지", ms.file, "__resource__", "look_around_text", "", "원고지 화면의 현장으로 돌아가는 버튼", ms.look_around_text);
+      add("원고지", ms.file, "__resource__", "next_text", "", "원고지 화면의 다음 시간대 버튼", ms.next_text);
       for (const para of ms.paragraphs) {
         add("원고지", ms.file, para.sub_id, "template", "", `원고지(${para.id}) 본문`, para.template);
         para.chips.forEach((ch) => add("원고지", ms.file, ch.sub_id, "text", "", `원고지(${para.id}) 낱말(${ch.id})`, ch.text));

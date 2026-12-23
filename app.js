@@ -2537,6 +2537,28 @@
           ])
         );
       }
+      if (matchesSearch(tl.final_lines, "마지막 원고지 뒤 독백")) {
+        frag.appendChild(
+          el("div", { class: "card" }, [
+            el("div", { class: "card-header" }, [
+              el("div", { class: "card-title-group" }, [
+                el("span", { class: "tag tag-warn", text: "시간대" }),
+                el("h3", { class: "card-title", text: "마지막 원고지 뒤 (비명 직전)" }),
+              ]),
+            ]),
+            el("div", { class: "card-body" }, [
+              createArrayField({
+                file: tl.file,
+                section: "__resource__",
+                prop: "final_lines",
+                label: "마지막 원고지를 마친 뒤 기자 독백 (final_lines)",
+                original: tl.final_lines || [],
+                shake: tl.final_lines_shake,
+              }),
+            ]),
+          ])
+        );
+      }
       for (const cs of tl.cutscenes) {
         if (!matchesSearch(cs.speaker, cs.lines, cs.photo_card_caption, cs.sub_id)) continue;
         frag.appendChild(
@@ -7776,7 +7798,7 @@
     frag.appendChild(el("div", { class: "section-header" }, [
       el("div", {}, [
         el("h2", { text: "원고지" }),
-        el("p", { class: "section-desc", text: "시간대가 바뀔 때마다 기자가 채우는 초고예요. 문장 속 {b1}, {b2}, {b3} 자리에 빈칸이 순서대로 들어가요." }),
+        el("p", { class: "section-desc", text: "시간대를 마칠 때 기자가 채우는 초고예요. 문장 속 {b1}, {b2}, {b3} 자리에 빈칸이 순서대로 들어가요." }),
       ]),
     ]));
 
@@ -7785,6 +7807,8 @@
         createNumberField({ file: ms.file, section: "__resource__", prop: "blanks_per_paragraph", label: "문단당 빈칸 수 (blanks_per_paragraph)", original: ms.blanks_per_paragraph ?? 3, min: 1, max: 6 }),
         createTextField({ file: ms.file, section: "__resource__", prop: "wrong_count_text", label: "[기록 확인] 틀린 칸이 있을 때 — {n} 자리에 개수가 들어가요 (wrong_count_text)", original: ms.wrong_count_text, multiline: false }),
         createTextField({ file: ms.file, section: "__resource__", prop: "no_wrong_text", label: "[기록 확인] 틀린 칸이 없을 때 (no_wrong_text)", original: ms.no_wrong_text, multiline: false }),
+        createTextField({ file: ms.file, section: "__resource__", prop: "look_around_text", label: "현장으로 돌아가는 버튼 (look_around_text)", original: ms.look_around_text, multiline: false }),
+        createTextField({ file: ms.file, section: "__resource__", prop: "next_text", label: "다음 시간대로 가는 버튼 — 빈칸을 다 채우면 켜져요 (next_text)", original: ms.next_text, multiline: false }),
       ]),
     ]));
 
@@ -8918,6 +8942,7 @@
       text(tl.file, ph.sub_id, "time_label", ph.time_label, "시간대 이름", where, tlNav);
       lines(tl.file, ph.sub_id, "transition_lines", ph.transition_lines, "시간대 전환 전 독백", where, tlNav, true);
     }
+    lines(tl.file, "__resource__", "final_lines", tl.final_lines, "마지막 원고지 뒤 독백", "시간대 · 비명 직전", tlNav, true);
     for (const cs of tl.cutscenes) {
       const where = `장면 · ${cs.sub_id}`;
       text(tl.file, cs.sub_id, "speaker", cs.speaker, "말하는 사람", where, tlNav);
@@ -9075,6 +9100,8 @@
       const nav = at("manuscript");
       text(ms.file, "__resource__", "wrong_count_text", ms.wrong_count_text, "틀린 칸 개수 문구", "원고지", nav);
       text(ms.file, "__resource__", "no_wrong_text", ms.no_wrong_text, "틀린 칸 없음 문구", "원고지", nav);
+      text(ms.file, "__resource__", "look_around_text", ms.look_around_text, "현장으로 돌아가는 버튼", "원고지", nav);
+      text(ms.file, "__resource__", "next_text", ms.next_text, "다음 시간대 버튼", "원고지", nav);
       for (const para of ms.paragraphs) {
         const where = `원고지 · ${para.id}`;
         text(ms.file, para.sub_id, "template", para.template, "원고 문장", where, nav);
