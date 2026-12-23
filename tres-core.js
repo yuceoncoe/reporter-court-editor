@@ -434,6 +434,15 @@ window.TresCore = (() => {
       return m ? m[1].split(",").map((v) => parseInt(v, 10)).filter((v) => !Number.isNaN(v)) : [];
     }
 
+    // 글 속성 여러 개의 표시를 한 번에: {line_shake: true, ...} / {lines_shake: [0, 2], ...}
+    getShakeFlags(...props) {
+      return Object.fromEntries(props.map((p) => [`${p}_shake`, this.getBool(`${p}_shake`)]));
+    }
+
+    getShakeLines(...props) {
+      return Object.fromEntries(props.map((p) => [`${p}_shake`, this.getIntArray(`${p}_shake`)]));
+    }
+
     getStringArray(key) {
       const raw = this.getRaw(key);
       return raw === null ? [[], "PackedStringArray"] : parseGdStringArray(raw);
@@ -1013,6 +1022,8 @@ window.TresCore = (() => {
                         success_line: wsec.getString("success_line"),
                         detective_line: wsec.getString("detective_line"),
                         reporter_lines: wsec.getStringArray("reporter_lines")[0],
+                        ...wsec.getShakeFlags("success_line", "detective_line"),
+                        ...wsec.getShakeLines("reporter_lines"),
                       };
                     })
                     .filter(Boolean);
@@ -1026,6 +1037,8 @@ window.TresCore = (() => {
                     present_clue_id: fsec.getStringName("present_clue_id"),
                     present_reporter_lines: fsec.getStringArray("present_reporter_lines")[0],
                     present_success_line: fsec.getString("present_success_line"),
+                    ...fsec.getShakeFlags("prompt_line", "witness_prompt", "same_clue_line", "present_success_line"),
+                    ...fsec.getShakeLines("present_reporter_lines"),
                     suspect_scores: fsec.getScoreDict("suspect_scores"),
                     witnesses,
                   };
@@ -1044,6 +1057,8 @@ window.TresCore = (() => {
                     success_line: qsec.getString("success_line"),
                     detective_line: qsec.getString("detective_line"),
                     reporter_lines: qsec.getStringArray("reporter_lines")[0],
+                    ...qsec.getShakeFlags("text", "success_line", "detective_line"),
+                    ...qsec.getShakeLines("reporter_lines"),
                   };
                 })
                 .filter(Boolean);
@@ -1056,6 +1071,7 @@ window.TresCore = (() => {
                 suspect_scores: csec.getScoreDict("suspect_scores"),
                 follow_up,
                 quiz_prompt: csec.getString("quiz_prompt"),
+                ...csec.getShakeFlags("reaction_line", "quiz_prompt"),
                 quiz_options,
                 is_quiz: quiz_options.length > 0,
                 clause_id: csec.getStringName("clause_id"),
@@ -1092,6 +1108,7 @@ window.TresCore = (() => {
             blocks_advance_until_resolved: ssec.getBool("blocks_advance_until_resolved", false),
             blocks_advance_line: ssec.getString("blocks_advance_line"),
             has_blocks_advance_line: ssec.getRaw("blocks_advance_line") !== null,
+            ...ssec.getShakeFlags("line", "fallback_line", "ask_again_line", "skip_answer", "blocks_advance_line"),
             requires_broken_stage: ssec.getInt("requires_broken_stage", -1),
             withheld_at_attitude: ssec.getInt("withheld_at_attitude", 0),
             clauses,
@@ -1109,6 +1126,7 @@ window.TresCore = (() => {
             id: chsec.getStringName("id", chid),
             question: chsec.getString("question"),
             answer_line: chsec.getString("answer_line"),
+            ...chsec.getShakeFlags("question", "answer_line"),
             available_after_statement_id: chsec.getStringName("available_after_statement_id"),
             reveal_statement_id: chsec.getStringName("reveal_statement_id"),
             suspect_scores: chsec.getScoreDict("suspect_scores"),
@@ -1140,6 +1158,7 @@ window.TresCore = (() => {
         near_miss_allowance: res.getInt("near_miss_allowance", 0),
         wrong_clause_line: res.getString("wrong_clause_line"),
         wrong_point_line: res.getString("wrong_point_line"),
+        ...res.getShakeFlags("wrong_reaction_line", "already_resolved_line", "closing_line", "wrong_clause_line", "wrong_point_line"),
         statements,
         choices,
       });
@@ -1151,6 +1170,7 @@ window.TresCore = (() => {
     if (attDoc) {
       const attRes = attDoc.getResource();
       attitude.accusation_line = attRes.getString("accusation_line");
+      attitude.accusation_line_shake = attRes.getBool("accusation_line_shake");
       attitude.withhold_level = attRes.getInt("withhold_level", 4);
       // 태도 단계(1~5): 파일에 적힌 순서
       attitude.levels = attDoc.sections
@@ -1160,6 +1180,7 @@ window.TresCore = (() => {
           level_name: sec.getString("level_name"),
           wrong_line: sec.getString("wrong_line"),
           repeat_line: sec.getString("repeat_line"),
+          ...sec.getShakeFlags("wrong_line", "repeat_line"),
         }));
     }
 
@@ -1195,6 +1216,8 @@ window.TresCore = (() => {
           correct_line: sec.getString("correct_line"),
           wrong_line: sec.getString("wrong_line"),
           correct_clue_ids: scanQuotedStrings(sec.getRaw("correct_clue_ids") || ""),
+          ...sec.getShakeFlags("testimony_text", "prosecutor_line_broken", "fallback_prosecutor_line_broken", "prosecutor_line_standing", "correct_line", "wrong_line"),
+          ...sec.getShakeLines("missing_lines", "missing_wrong_lines", "fallback_missing_lines"),
         });
       });
 
@@ -1466,6 +1489,7 @@ window.TresCore = (() => {
       photo_regions.tuning = {
         reask_line: res.getString("reask_line"),
         original_photo_hint_line: res.getString("original_photo_hint_line"),
+        ...res.getShakeFlags("reask_line", "original_photo_hint_line"),
         exit_confirm_line: res.getString("exit_confirm_line"),
         exit_evidence_line: res.getString("exit_evidence_line"),
         loupe_hint_line: res.getString("loupe_hint_line"),
@@ -1652,6 +1676,12 @@ window.TresCore = (() => {
       "digit_syllables", "short_pause_marks", // 녹음 재생의 읽기 규칙이라 고칠 문구가 아니다
     ]);
 
+    // 기타 문구에 있는 면담·법정 대사: [흔들림·진동] 체크가 붙어요
+    const SHAKE_EXTRAS = new Set([
+      "intro_line", "defense_rebuttal_line", "recess_skipped_line", "recess_no_more_line",
+      "blocked_line", "fallback_reaction_line",
+    ]);
+
     const extra_texts = [];
     const allTresPaths = Array.from(fileMap.keys())
       .filter((p) => p.startsWith("assets/data/") && p.endsWith(".tres"))
@@ -1675,7 +1705,9 @@ window.TresCore = (() => {
           if (rawVal.startsWith('"') && rawVal.endsWith('"')) {
             const val = parseGdString(rawVal);
             if (!val.trim()) continue;
-            fields.push({ prop, kind: "string", value: val });
+            const field = { prop, kind: "string", value: val };
+            if (SHAKE_EXTRAS.has(prop)) field.shake = sec.getBool(`${prop}_shake`);
+            fields.push(field);
           } else if (
             (rawVal.startsWith("PackedStringArray(") && rawVal.endsWith(")")) ||
             (rawVal.startsWith("Array[String]([") && rawVal.endsWith("])"))

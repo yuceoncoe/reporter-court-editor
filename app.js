@@ -1731,10 +1731,21 @@
   }
 
   // "/"로 끊을 자리를 표시하는 글 칸. 게임에 보이는 글(prop)과 표시한 글(mark)을 따로 저장해요.
-  function createCutField({ file, section, prop, label, original, mark, limit = LIMITS.dialogue }) {
+  // shake: createTextField와 같은 [흔들림·진동] 표시
+  function createCutField({ file, section, prop, label, original, mark, limit = LIMITS.dialogue, shake }) {
     const textNow = () => getFieldValue(file, section, prop, original || "");
     const markNow = () => getFieldValue(mark.file, mark.section, mark.prop, mark.original);
-    const isDirty = () => isFieldDirty(file, section, prop) || isFieldDirty(mark.file, mark.section, mark.prop);
+    const shakeProp = `${prop}_shake`;
+    const isDirty = () =>
+      isFieldDirty(file, section, prop) || isFieldDirty(mark.file, mark.section, mark.prop) || isFieldDirty(file, section, shakeProp);
+    const setShake = (on) => {
+      setFieldValue(file, section, shakeProp, on, shake, "flag");
+      paint();
+    };
+    const shakeCheck =
+      shake === undefined
+        ? null
+        : createShakeCheck(editKey(file, section, shakeProp), getFieldValue(file, section, shakeProp, shake), setShake);
     const shown = () => TresCore.textCuts.view(textNow(), markNow());
     const counter = el("span", {});
     const revertBtn = el("button", { class: "revert-btn", text: "↺ 되돌리기", type: "button" });
@@ -1745,6 +1756,7 @@
       el("div", { class: "field-label-bar" }, [fieldLabel(label), el("div", { class: "field-meta" }, [counter, revertBtn])]),
       input,
       el("div", { class: "cut-caption", text: "끊을 자리에 /를 넣어요. 게임에는 보이지 않아요. 글자 /를 쓰려면 //로 적어요. /가 없으면 문장 부호로 나뉘어요." }),
+      shakeCheck,
     ]);
     const paint = () => {
       const ci = formatCounter(textNow(), limit);
@@ -1766,6 +1778,10 @@
     revertBtn.addEventListener("click", () => {
       store(original || "", mark.original);
       input.value = shown();
+      if (shakeCheck) {
+        shakeCheck.querySelector("input").checked = shake;
+        setShake(shake);
+      }
     });
     paint();
     return row;
@@ -3211,6 +3227,7 @@
               prop: "accusation_line",
               label: "추궁하는 말 (accusation_line)",
               original: att.accusation_line,
+              shake: att.accusation_line_shake,
               multiline: true,
             }),
           ]),
@@ -3394,7 +3411,7 @@
           continue;
         }
         rows.push(
-          createTextField({ file: att.file, section: lv.sub_id, prop: levelProp, label: lv.level_name, original: lv[levelProp] })
+          createTextField({ file: att.file, section: lv.sub_id, prop: levelProp, label: lv.level_name, original: lv[levelProp], shake: lv[`${levelProp}_shake`] })
         );
       }
       const sessionField = createTextField({
@@ -3403,6 +3420,7 @@
         prop: sessionProp,
         label: own.length ? `${own.join(" · ")} — 이 면담에서만 쓰는 말` : "태도별 말이 없을 때 — 이 면담에서만 쓰는 말",
         original: sess[sessionProp],
+        shake: sess[`${sessionProp}_shake`],
       });
       const at = rows.indexOf(null);
       if (at >= 0) rows[at] = sessionField;
@@ -3430,6 +3448,7 @@
             prop: "wrong_clause_line",
             label: "증거는 맞고 구절이 틀렸을 때 (wrong_clause_line)",
             original: sess.wrong_clause_line || "",
+            shake: sess.wrong_clause_line_shake,
           }),
           createTextField({
             file: sess.file,
@@ -3437,6 +3456,7 @@
             prop: "wrong_point_line",
             label: "증거는 맞고 대목이 틀렸을 때 (wrong_point_line)",
             original: sess.wrong_point_line || "",
+            shake: sess.wrong_point_line_shake,
           }),
           createTextField({
             file: sess.file,
@@ -3444,6 +3464,7 @@
             prop: "closing_line",
             label: "면담을 끝낼 때 (closing_line)",
             original: sess.closing_line,
+            shake: sess.closing_line_shake,
           }),
           createSuspectScoreField({
             file: sess.file,
@@ -4092,7 +4113,8 @@
         ]);
 
       // 보기 하나(객관식 선택지 / 꼬리 질문 보기)를 한 줄 요약 + 펼쳐서 편집으로 그림
-      function renderAnswerOption(opt, { onDelete, kindLabel, hasDefaultWrongLine = true }) {
+      // isQuiz: 객관식 보기는 고르면 기자의 말로 뜨니 버튼 문구에도 [흔들림·진동] 체크가 있어요
+      function renderAnswerOption(opt, { onDelete, kindLabel, isQuiz: quizAnswer = false, hasDefaultWrongLine = true }) {
         const curCorrect = Boolean(getFieldValue(sess.file, opt.sub_id, "is_correct", opt.is_correct));
         const curText = getFieldValue(sess.file, opt.sub_id, "text", opt.text) || opt.id;
         const curRep = (getFieldValue(sess.file, opt.sub_id, "reporter_lines", opt.reporter_lines || []) || []).filter((t) => String(t || "").trim());
@@ -4132,6 +4154,7 @@
               prop: "text",
               label: `${kindLabel} 버튼 문구 (text)`,
               original: opt.text,
+              shake: quizAnswer ? Boolean(opt.text_shake) : undefined,
               multiline: false,
               limit: LIMITS.question,
             }),
@@ -4142,6 +4165,7 @@
                   prop: "reporter_lines",
                   label: "고른 뒤 기자가 덧붙이는 대사 (reporter_lines)",
                   original: opt.reporter_lines || [],
+                  shake: opt.reporter_lines_shake || [],
                 })
               : null,
             curCorrect
@@ -4151,6 +4175,7 @@
                   prop: "success_line",
                   label: "고르면 형사 답변 (success_line, 비워두면 ④ 반박 성공 시 형사 반응)",
                   original: opt.success_line || "",
+                  shake: Boolean(opt.success_line_shake),
                   placeholder: "예: 매점 아주머니라… 확인해 보겠소.",
                 })
               : createTextField({
@@ -4161,6 +4186,7 @@
                     ? "고르면 형사가 받아치는 대사 (detective_line, 비워두면 기본 오답 대사)"
                     : "고르면 형사가 받아치는 대사 (detective_line)",
                   original: opt.detective_line,
+                  shake: Boolean(opt.detective_line_shake),
                 }),
             createSuspectScoreField({
               file: sess.file,
@@ -4184,6 +4210,7 @@
         label: "형사가 하는 말 (line)",
         original: st.line,
         mark: { file: sess.file, section: st.sub_id, prop: "line_marked", kind: "string", original: st.line_marked || "" },
+        shake: Boolean(st.line_shake),
       });
       const brokenNotice = el("div", { class: "clause-broken-notice", role: "alert" });
       let redrawClauses = null;
@@ -4221,6 +4248,7 @@
                   label: "앞 증언이 버텼을 때 대신할 말 (fallback_line)",
                   original: st.fallback_line || "",
                   mark: { file: sess.file, section: st.sub_id, prop: "fallback_line_marked", kind: "string", original: st.fallback_line_marked || "" },
+                  shake: Boolean(st.fallback_line_shake),
                 })
               : null,
             createPiecePreview(() => liveStatement(sess, st).lines),
@@ -4232,6 +4260,7 @@
                   prop: "ask_again_line",
                   label: "형사가 되묻는 말 (ask_again_line)",
                   original: st.ask_again_line || "",
+                  shake: Boolean(st.ask_again_line_shake),
                   placeholder: "예: 그래서 그 시간에 어디 있었소? (비우면 되묻지 않아요)",
                 })
               : null,
@@ -4246,6 +4275,7 @@
                   prop: "skip_answer",
                   label: "기자의 넘어가기 답 (skip_answer)",
                   original: st.skip_answer || "",
+                  shake: Boolean(st.skip_answer_shake),
                   placeholder: "예: 잘 모르겠습니다. (비우면 [계속 듣기]가 나와요)",
                 })
               : null,
@@ -4281,6 +4311,7 @@
                   prop: "blocks_advance_line",
                   label: "넘어가려 할 때 형사가 막는 말 (blocks_advance_line)",
                   original: st.blocks_advance_line || "",
+                  shake: Boolean(st.blocks_advance_line_shake),
                   placeholder: "예: 이 부분은 확인하고 넘어가야 할 것 같소.",
                 })
               : null,
@@ -4448,6 +4479,7 @@
             prop: "quiz_prompt",
             label: "객관식 질문 (quiz_prompt, 비우면 형사 진술 그대로)",
             original: ch.quiz_prompt || "",
+            shake: Boolean(ch.quiz_prompt_shake),
             multiline: false,
             placeholder: "예: 이 상황에서 기자로서 어떻게 반박할까?",
           }),
@@ -4457,6 +4489,7 @@
           resolveChildren.push(
             renderAnswerOption(opt, {
               kindLabel: "보기",
+              isQuiz: true,
               onDelete: () => {
                 if (!confirm(`보기 "${opt.text}"를 삭제할까요?`)) return; armUndo("보기를 지웠어요.");
                 const idx = ch.quiz_options.indexOf(opt);
@@ -4684,6 +4717,7 @@
               prop: "prompt_line",
               label: "형사가 캐묻는 말 (prompt_line)",
               original: fu.prompt_line,
+              shake: Boolean(fu.prompt_line_shake),
             }),
             createSuspectScoreField({
               file: sess.file,
@@ -4739,6 +4773,7 @@
                   prop: "present_reporter_lines",
                   label: "증거를 더 낸 뒤 기자 대사 (present_reporter_lines)",
                   original: fu.present_reporter_lines || [],
+                  shake: fu.present_reporter_lines_shake || [],
                 })
               : null,
             fuMode === "evidence" || fuMode === "both"
@@ -4748,6 +4783,7 @@
                   prop: "present_success_line",
                   label: "증거를 더 낸 뒤 형사 반응 (present_success_line, 비워두면 ④의 반응 사용)",
                   original: fu.present_success_line || "",
+                  shake: Boolean(fu.present_success_line_shake),
                   placeholder: "예: 그 증거까지 있다면 확실하군.",
                 })
               : null,
@@ -4758,11 +4794,22 @@
                   prop: "same_clue_line",
                   label: "같은 증거를 또 내면 형사 반응 (same_clue_line)",
                   original: fu.same_clue_line,
+                  shake: Boolean(fu.same_clue_line_shake),
                   multiline: false,
                 })
               : null,
           ];
           if (fuMode !== "evidence") {
+            fuChildren.push(
+              createTextField({
+                file: sess.file,
+                section: fu.sub_id,
+                prop: "witness_prompt",
+                label: "보기 위에 뜨는 형사의 말 (witness_prompt, 비우면 안 나와요)",
+                original: fu.witness_prompt || "",
+                shake: Boolean(fu.witness_prompt_shake),
+              })
+            );
             fuChildren.push(el("div", { class: "fold-subhead", text: `보기 ${(fu.witnesses || []).length}개 — 눌러서 편집` }));
             for (const w of fu.witnesses || []) {
               fuChildren.push(
@@ -4853,6 +4900,7 @@
                 prop: "reaction_line",
                 label: "형사 반응 (reaction_line)",
                 original: ch.reaction_line,
+                shake: Boolean(ch.reaction_line_shake),
               }),
               el("div", {
                 class: "fold-hint",
@@ -4934,6 +4982,7 @@
               prop: "question",
               label: "기자 질문 버튼 (question)",
               original: cc.question,
+              shake: Boolean(cc.question_shake),
               multiline: false,
               limit: LIMITS.question,
             }),
@@ -4943,6 +4992,7 @@
               prop: "answer_line",
               label: "형사 답변 (answer_line)",
               original: cc.answer_line,
+              shake: Boolean(cc.answer_line_shake),
             }),
             createSelectField({
               file: sess.file,
@@ -5168,6 +5218,7 @@
             prop: "question",
             label: "기자 질문 버튼 (question)",
             original: ch.question,
+            shake: Boolean(ch.question_shake),
             multiline: false,
             limit: LIMITS.question,
           }),
@@ -5177,6 +5228,7 @@
             prop: "answer_line",
             label: "형사 답변 (answer_line)",
             original: ch.answer_line,
+            shake: Boolean(ch.answer_line_shake),
           }),
           createSelectField({
             file: sess.file,
@@ -5900,6 +5952,7 @@
               prop: "testimony_text",
               label: "증인 증언 (testimony_text)",
               original: st.testimony_text,
+              shake: Boolean(st.testimony_text_shake),
             }),
             createTextField({
               file: court.file,
@@ -5907,6 +5960,7 @@
               prop: "prosecutor_line_broken",
               label: "검사의 반박 — 증거가 다 있을 때 (prosecutor_line_broken)",
               original: st.prosecutor_line_broken,
+              shake: Boolean(st.prosecutor_line_broken_shake),
               limit: LIMITS.description,
             }),
             createSelectField({
@@ -5930,6 +5984,7 @@
               prop: "fallback_prosecutor_line_broken",
               label: "먼저 무너져야 할 증언이 버텼을 때 검사의 반박 (fallback_prosecutor_line_broken)",
               original: st.fallback_prosecutor_line_broken || "",
+              shake: Boolean(st.fallback_prosecutor_line_broken_shake),
               limit: LIMITS.description,
             }),
             (() => {
@@ -5941,8 +5996,9 @@
               const curMiss = [...getFieldValue(court.file, st.sub_id, "missing_lines", origMiss)];
               const curMissWrong = [...getFieldValue(court.file, st.sub_id, "missing_wrong_lines", origMissWrong)];
               const curFbMiss = [...getFieldValue(court.file, st.sub_id, "fallback_missing_lines", origFbMiss)];
-              const setArrAt = (prop, arr, orig, idx, val) => {
-                const next = [...arr];
+              // 표를 그린 뒤 다른 칸을 고쳤을 수 있으니 지금 값에서 시작해요
+              const setArrAt = (prop, orig, idx, val) => {
+                const next = [...getFieldValue(court.file, st.sub_id, prop, orig)];
                 while (next.length < clueIds.length) next.push("");
                 next[idx] = val;
                 setFieldValue(court.file, st.sub_id, prop, next, orig, "string_array", "Array[String]");
@@ -5950,8 +6006,15 @@
               const makeCellInput = (prop, arr, orig, idx, ph) => {
                 const ta = el("textarea", { class: "field-input", rows: 2, placeholder: ph, style: "font-size:12px;" });
                 ta.value = arr[idx] || "";
-                ta.addEventListener("change", () => setArrAt(prop, arr, orig, idx, ta.value));
-                return ta;
+                ta.addEventListener("change", () => setArrAt(prop, orig, idx, ta.value));
+                const shakeProp = `${prop}_shake`;
+                const origMarks = st[shakeProp] || [];
+                const marksNow = () => getFieldValue(court.file, st.sub_id, shakeProp, origMarks);
+                const shakeCheck = createShakeCheck(`${editKey(court.file, st.sub_id, shakeProp)}|${idx}`, marksNow().includes(idx), (on) => {
+                  const others = marksNow().filter((i) => i !== idx);
+                  setFieldValue(court.file, st.sub_id, shakeProp, (on ? [...others, idx] : others).sort((a, b) => a - b), origMarks, "int_array");
+                });
+                return [ta, shakeCheck];
               };
               return el("div", { class: "sub-block", style: "background:#faf6ee;" }, [
                 el("div", { class: "field-label", style: "margin-bottom:4px;", text: "증거가 빠졌을 때의 대사 (증거마다 한 줄)" }),
@@ -5967,9 +6030,9 @@
                   el("tbody", {}, clueIds.map((cid, idx) =>
                     el("tr", {}, [
                       el("td", {}, [el("span", { class: "tag tag-id", text: `#${idx} ${cid}` })]),
-                      el("td", {}, [makeCellInput("missing_lines", curMiss, origMiss, idx, "이 증거가 없을 때 검사의 말")]),
-                      el("td", {}, [makeCellInput("missing_wrong_lines", curMissWrong, origMissWrong, idx, "이 증거가 없을 때 증인의 반박")]),
-                      el("td", {}, [makeCellInput("fallback_missing_lines", curFbMiss, origFbMiss, idx, "앞 증언이 버텼을 때 대신할 말")]),
+                      el("td", {}, makeCellInput("missing_lines", curMiss, origMiss, idx, "이 증거가 없을 때 검사의 말")),
+                      el("td", {}, makeCellInput("missing_wrong_lines", curMissWrong, origMissWrong, idx, "이 증거가 없을 때 증인의 반박")),
+                      el("td", {}, makeCellInput("fallback_missing_lines", curFbMiss, origFbMiss, idx, "앞 증언이 버텼을 때 대신할 말")),
                     ])
                   )),
                 ]),
@@ -5981,6 +6044,7 @@
               prop: "prosecutor_line_standing",
               label: "검사의 말 — 증거가 부족할 때 (prosecutor_line_standing)",
               original: st.prosecutor_line_standing,
+              shake: Boolean(st.prosecutor_line_standing_shake),
             }),
             createTextField({
               file: court.file,
@@ -5988,6 +6052,7 @@
               prop: "correct_line",
               label: "증인이 무너질 때 하는 말 (correct_line)",
               original: st.correct_line,
+              shake: Boolean(st.correct_line_shake),
             }),
             createTextField({
               file: court.file,
@@ -5995,6 +6060,7 @@
               prop: "wrong_line",
               label: "증인이 버틸 때 하는 말 (wrong_line)",
               original: st.wrong_line,
+              shake: Boolean(st.wrong_line_shake),
             }),
           ]),
         ]);
@@ -6998,6 +7064,7 @@
             prop: "reask_line",
             label: "핵심 부분을 안 짚었을 때 되묻는 말 (reask_line)",
             original: pr.tuning.reask_line,
+            shake: Boolean(pr.tuning.reask_line_shake),
             multiline: false,
           }),
           createTextField({
@@ -7006,6 +7073,7 @@
             prop: "original_photo_hint_line",
             label: "원본 사진을 냈을 때 힌트 (original_photo_hint_line)",
             original: pr.tuning.original_photo_hint_line,
+            shake: Boolean(pr.tuning.original_photo_hint_line_shake),
             multiline: false,
           }),
           createTextField({
@@ -7447,6 +7515,7 @@
                 original: f.value,
                 multiline: !isShort,
                 limit: isShort ? LIMITS.short : LIMITS.dialogue,
+                shake: f.shake,
               })
             );
           }
