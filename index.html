@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>대사 편집기</title>
-  <link rel="stylesheet" href="./style.css?v=7afe884" />
+  <link rel="stylesheet" href="./style.css?v=ad52ce7" />
 </head>
 <body>
   <header class="topbar">
@@ -17,7 +17,7 @@
     </div>
 
     <div class="topbar-search">
-      <input type="search" id="global-search" name="editor-filter-query" placeholder="지금 화면에서 찾기" autocomplete="new-password" readonly onfocus="this.removeAttribute('readonly')" />
+      <input type="search" id="global-search" name="editor-filter-query" placeholder="모든 화면에서 찾기" autocomplete="new-password" readonly onfocus="this.removeAttribute('readonly')" />
       <span id="search-count" class="search-count"></span>
     </div>
 
@@ -28,15 +28,21 @@
       <button class="btn btn-ghost" id="btn-import-csv" title="고친 CSV 파일을 불러와 한꺼번에 반영">CSV 가져오기</button>
       <input type="file" id="csv-file-input" accept=".csv,text/csv" hidden />
       <button class="btn btn-ghost" id="btn-backups" title="이전에 저장한 기록 보기">백업·기록</button>
-      <button class="btn btn-secondary" id="btn-diff" disabled>
-        변경사항 <span class="badge" id="dirty-count">0</span>
-      </button>
-      <button class="btn btn-primary" id="btn-save" disabled title="Cmd/Ctrl + S">저장하기</button>
+      <div class="save-dock">
+        <button class="btn btn-secondary" id="btn-diff" disabled>
+          변경사항 <span class="badge" id="dirty-count">0</span>
+        </button>
+        <button class="btn btn-primary" id="btn-save" disabled title="Cmd/Ctrl + S">저장하기</button>
+      </div>
     </div>
   </header>
 
   <div class="layout">
     <aside class="sidebar">
+      <div class="nav-bar">
+        <button type="button" class="btn btn-ghost" id="btn-nav-toggle" aria-expanded="false" aria-controls="nav-tabs">☰ 화면 고르기 ▾</button>
+        <button type="button" class="btn btn-ghost" id="btn-nav-search" aria-label="찾기">🔍</button>
+      </div>
       <nav class="nav-list" id="nav-tabs" aria-label="편집할 화면">
       </nav>
 
@@ -163,9 +169,9 @@
 
   <div class="toast-container" id="toast-container"></div>
 
-  <script src="./tres-core.js?v=7afe884"></script>
-  <script src="./storage.js?v=7afe884"></script>
-  <script src="./photo-preview.js?v=7afe884"></script>
-  <script src="./app.js?v=7afe884"></script>
+  <script src="./tres-core.js?v=ad52ce7"></script>
+  <script src="./storage.js?v=ad52ce7"></script>
+  <script src="./photo-preview.js?v=ad52ce7"></script>
+  <script src="./app.js?v=ad52ce7"></script>
 </body>
 </html>

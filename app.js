@@ -1274,19 +1274,77 @@
     return wrapper;
   }
 
+  // 새 증거는 한 화면에서 종류·이름을 고른다. id는 알아서 채우고, 원하면 바꾼다.
+  const NEW_CLUE_KINDS = [
+    [2, "📷 사진", "photo"],
+    [3, "👤 인물", "person"],
+    [4, "🎙 녹음", "cassette"],
+    [5, "📝 메모", "memo"],
+    [0, "🔎 물증", "evidence"],
+    [1, "💬 증언", "testimony"],
+  ];
+
+  function nextClueId(prefix) {
+    let n = 1;
+    while (state.data.clues.some((c) => c.id === `${prefix}_new_${n}`)) n++;
+    return `${prefix}_new_${n}`;
+  }
+
   function promptNewClue() {
-    const rawId = prompt("새 증거의 id를 써 주세요 (영문/숫자/밑줄, 예: ev14_receipt):");
-    if (!rawId || !rawId.trim()) return;
-    const id = rawId.trim().replace(/[^A-Za-z0-9_]/g, "_");
-    if (state.data.clues.some((c) => c.id === id)) {
-      showToast(`이미 있는 증거 id예요: ${id}`, "err");
-      return;
-    }
-    const name = prompt("게임에 보일 증거 이름을 써 주세요 (예: 상가 영수증):", id);
-    if (name === null) return;
-    const kindStr = prompt("증거 종류의 번호를 써 주세요:\n0: 물증\n1: 증언\n2: 사진\n3: 인물\n4: 녹음\n5: 메모", "0");
-    if (kindStr === null) return;
-    const kind = Math.max(0, Math.min(5, parseInt(kindStr, 10) || 0));
+    const current = NEW_CLUE_KINDS.find(([, , prefix]) => prefix === state.clueFilter) || NEW_CLUE_KINDS[0];
+    let kind = current[0];
+    let idTouched = false;
+    const nameInput = el("input", { type: "text", class: "field-input", placeholder: "예: 상가 영수증" });
+    const idInput = el("input", { type: "text", class: "field-input", value: nextClueId(current[2]) });
+    idInput.addEventListener("input", () => (idTouched = true));
+    const kindBar = el("div", { class: "pill-bar" });
+    const drawKinds = () =>
+      kindBar.replaceChildren(
+        ...NEW_CLUE_KINDS.map(([value, label, prefix]) =>
+          el("button", {
+            type: "button",
+            class: `pill${kind === value ? " active" : ""}`,
+            text: label,
+            onClick: () => {
+              kind = value;
+              if (!idTouched) idInput.value = nextClueId(prefix);
+              drawKinds();
+            },
+          })
+        )
+      );
+    drawKinds();
+    const close = () => backdrop.remove();
+    const create = () => {
+      const id = idInput.value.trim().replace(/[^A-Za-z0-9_]/g, "_");
+      const name = nameInput.value.trim();
+      if (!name) return showToast("게임에 보일 이름을 써 주세요.", "err");
+      if (!id) return showToast("id를 써 주세요.", "err");
+      if (state.data.clues.some((c) => c.id === id)) return showToast(`이미 있는 id예요: ${id}`, "err");
+      close();
+      addNewClue(id, name, kind);
+    };
+    const backdrop = el("div", { class: "modal-backdrop" }, [
+      el("div", { class: "modal" }, [
+        el("div", { class: "modal-header" }, [el("h2", { text: "새 증거 추가" }), el("button", { type: "button", class: "icon-btn", text: "✕", onClick: close })]),
+        el("div", { class: "modal-body new-clue-body" }, [
+          el("span", { class: "field-label", text: "종류" }),
+          kindBar,
+          el("label", {}, [el("span", { class: "field-label", text: "게임에 보이는 이름" }), nameInput]),
+          el("details", {}, [el("summary", { text: "id 바꾸기 (영문·숫자·밑줄)" }), idInput]),
+        ]),
+        el("div", { class: "modal-footer" }, [
+          el("div", { class: "spacer" }),
+          el("button", { type: "button", class: "btn btn-ghost", text: "취소", onClick: close }),
+          el("button", { type: "button", class: "btn btn-primary", text: "만들기", onClick: create }),
+        ]),
+      ]),
+    ]);
+    document.body.appendChild(backdrop);
+    nameInput.focus();
+  }
+
+  function addNewClue(id, name, kind) {
     const labels = getClueKindLabels();
     const file = `assets/data/clues/${id}.tres`;
     const newClue = {
@@ -1295,7 +1353,7 @@
       id,
       kind,
       kind_label: labels[kind] || "물증",
-      display_name: name.trim() || id,
+      display_name: name,
       description: "",
       photo_caption: "",
       person_note: "",
@@ -1308,7 +1366,13 @@
     state.newClues.push(newClue);
     state.data.clues.unshift(newClue);
     updateDirtyUI();
+    state.activeTab = "clues";
+    state.clueFilter = clueCategoryOf(newClue);
+    state.uiOpen.set(`card:clue:${id}`, true);
+    clearSearch();
     renderWorkspace();
+    window.scrollTo(0, 0);
+    $("#workspace").scrollTop = 0;
     showToast(`새 증거 "${newClue.display_name}" 추가됨 (저장하기를 눌러 반영하세요)`, "ok");
   }
 
@@ -1355,6 +1419,7 @@
     multiline = true,
     limit = LIMITS.dialogue,
     placeholder = "",
+    mirror = null, // { prop, original }: 같은 글을 함께 써 넣을 다른 칸
   }) {
     const current = getFieldValue(file, section, prop, original);
     const dirty = isFieldDirty(file, section, prop);
@@ -1391,6 +1456,7 @@
 
     const sync = (val) => {
       setFieldValue(file, section, prop, val, original, "string");
+      if (mirror) setFieldValue(file, section, mirror.prop, val, mirror.original, "string");
       const nowDirty = isFieldDirty(file, section, prop);
       row.classList.toggle("field-dirty", nowDirty);
       revertBtn.style.display = nowDirty ? "" : "none";
@@ -1702,7 +1768,7 @@
                 el("div", { class: "rec-row" }, [
                   el("span", { class: "rec-name", text: it.name }),
                   el("span", { class: "rec-desc", text: it.desc }),
-                  el("span", { class: `tag ${it.recNote === "증거용 녹음" ? "tag-ev" : "tag-id"}`, text: it.id ? `${it.recNote ? `${it.recNote} · ` : ""}${it.id}` : "id 없음" }),
+                  it.recNote ? el("span", { class: `tag ${it.recNote === "증거용 녹음" ? "tag-ev" : "tag-id"}`, text: it.recNote, title: it.id }) : null,
                 ])
               ),
           ]),
@@ -1719,11 +1785,16 @@
     }
 
     const kindLabels = getClueKindLabels();
-    const kindOptions = Object.entries(kindLabels).map(([k, v]) => ({ value: Number(k), label: `${v} (${k})` }));
+    const kindOptions = Object.entries(kindLabels).map(([k, v]) => ({ value: Number(k), label: v }));
 
     for (const clue of clues) {
       const curKind = Number(getFieldValue(clue.file, "__resource__", "kind", clue.kind));
       const tagClass = curKind === 2 ? "tag-photo" : curKind === 3 ? "tag-person" : "tag-ev";
+      // 인물의 설명과 카드 메모가 같으면 한 칸만 보여 주고 함께 저장한다
+      const personAsOne =
+        curKind === 3 &&
+        getFieldValue(clue.file, "__resource__", "description", clue.description) ===
+          getFieldValue(clue.file, "__resource__", "person_note", clue.person_note);
       const fields = el("div", { style: "display:flex; flex-direction:column; gap:10px;" }, [
         createSelectField({
           file: clue.file,
@@ -1748,10 +1819,11 @@
           file: clue.file,
           section: "__resource__",
           prop: "description",
-          label: "설명 (description)",
+          label: personAsOne ? "인물 소개 (카드와 상세 화면에 함께 써요)" : "설명 (description)",
           original: clue.description,
           multiline: true,
-          limit: LIMITS.description,
+          limit: personAsOne ? LIMITS.short : LIMITS.description,
+          mirror: personAsOne ? { prop: "person_note", original: clue.person_note } : null,
         }),
       ]);
 
@@ -1768,7 +1840,7 @@
           })
         );
       }
-      if (curKind === 3) {
+      if (curKind === 3 && !personAsOne) {
         fields.appendChild(
           createTextField({
             file: clue.file,
@@ -1814,15 +1886,13 @@
           : fields;
 
       frag.appendChild(
-        el("div", { class: "card" }, [
+        el("div", { class: "card", dataset: { cardKey: `clue:${clue.id}` } }, [
           el("div", { class: "card-header" }, [
             el("div", { class: "card-title-group" }, [
               el("span", { class: `tag ${tagClass}`, text: kindLabels[curKind] || clue.kind_label }),
-              el("h3", { class: "card-title", text: clue.display_name || clue.id }),
-              el("span", { class: "tag tag-id", text: clue.id }),
+              el("h3", { class: "card-title", text: clue.display_name || clue.id, title: clue.id }),
               clue.photo_url ? el("span", { class: "tag tag-person", text: "올린 이미지" }) : null,
             ]),
-            el("span", { style: "font-size:11px; color:var(--ink-muted);", text: clue.filename }),
           ]),
           el("div", { class: "card-body" }, [bodyContent]),
         ])
@@ -2098,8 +2168,7 @@
             el("div", { class: "card-header" }, [
               el("div", { class: "card-title-group" }, [
                 el("span", { class: "tag tag-warn", text: "시간대" }),
-                el("h3", { class: "card-title", text: ph.time_label }),
-                el("span", { class: "tag tag-id", text: ph.sub_id }),
+                el("h3", { class: "card-title", text: ph.time_label, title: ph.sub_id }),
               ]),
             ]),
             el("div", { class: "card-body" }, [
@@ -2365,8 +2434,7 @@
             el("div", { class: "card-header" }, [
               el("div", { class: "card-title-group" }, [
                 el("span", { class: "tag tag-person", text: "인물" }),
-                el("h3", { class: "card-title", text: p.display_name }),
-                el("span", { class: "tag tag-id", text: p.id }),
+                el("h3", { class: "card-title", text: p.display_name, title: p.id }),
               ]),
               el("span", {
                 style: "font-size:11px; color:var(--ink-muted);",
@@ -2460,8 +2528,7 @@
             el("div", { class: "card-header" }, [
               el("div", { class: "card-title-group" }, [
                 el("span", { class: "tag", text: "사물" }),
-                el("h3", { class: "card-title", text: obj.display_name }),
-                el("span", { class: "tag tag-id", text: obj.id }),
+                el("h3", { class: "card-title", text: obj.display_name, title: obj.id }),
               ]),
             ]),
             body,
@@ -6700,7 +6767,9 @@
   // -------------------------------------------------------------------------
   function renderExtraTextsTab() {
     const frag = document.createDocumentFragment();
-    const extraFiles = state.data.extra_texts || [];
+    const extraFiles = (state.data.extra_texts || [])
+      .map((f) => ({ ...f, sections: (f.sections || []).map((s) => ({ ...s, fields: (s.fields || []).filter((x) => !isHiddenExtra(x)) })).filter((s) => s.fields.length) }))
+      .filter((f) => f.sections.length);
     const totalFields = extraFiles.reduce(
       (acc, f) => acc + (f.sections || []).reduce((sAcc, s) => sAcc + (s.fields || []).length, 0),
       0
@@ -6728,7 +6797,7 @@
 
     let renderedCount = 0;
     for (const fileEntry of extraFiles) {
-      const shortFile = fileEntry.file.replace(/^assets\/data\//, "");
+      const shortFile = extraFileName(fileEntry.file);
       const matchingSections = [];
       for (const sec of fileEntry.sections || []) {
         const matchingFields = (sec.fields || []).filter((f) =>
@@ -6750,7 +6819,8 @@
 
       const body = el("div", { class: "card-body" });
       for (const sec of matchingSections) {
-        const secLabel = sec.section === "__resource__" ? "파일 기본 정보" : `항목: ${sec.section}`;
+        const named = sec.fields.find((x) => x.prop === "level_name" || x.prop === "display_name");
+        const secLabel = sec.section === "__resource__" ? "기본 문구" : named ? String(named.value) : `묶음 ${matchingSections.indexOf(sec) + 1}`;
         const secBox = el("div", { class: "sub-block" }, [
           el("div", { class: "sub-block-header" }, [
             el("strong", { text: secLabel }),
@@ -6765,7 +6835,7 @@
                 file: fileEntry.file,
                 section: sec.section,
                 prop: f.prop,
-                label: f.prop,
+                label: extraFieldName(f.prop),
                 original: f.value,
                 arrayKind: f.array_kind || "PackedStringArray",
                 limit: LIMITS.dialogue,
@@ -6778,7 +6848,7 @@
                 file: fileEntry.file,
                 section: sec.section,
                 prop: f.prop,
-                label: f.prop,
+                label: extraFieldName(f.prop),
                 original: f.value,
                 multiline: !isShort,
                 limit: isShort ? LIMITS.short : LIMITS.dialogue,
@@ -6793,7 +6863,6 @@
         el("div", { class: "card" }, [
           el("div", { class: "card-header" }, [
             el("div", { class: "card-title-row" }, [
-              el("span", { class: "badge badge-accent", text: "자동 감지" }),
               el("span", { class: "card-title", text: shortFile }),
             ]),
             el("span", { class: "card-subtitle", text: `${fileFieldCount}개 항목` }),
@@ -7519,7 +7588,7 @@
       const rd = d.rediscovery;
       store.push({ icon: "🔁", label: "다시 볼 기록", count: rd.points.length + rd.items.length + rd.keywords.length, tab: "rediscovery" });
     }
-    const extraCount = (d.extra_texts || []).reduce((n, f) => n + (f.sections || []).reduce((m, s) => m + (s.fields || []).length, 0), 0);
+    const extraCount = (d.extra_texts || []).reduce((n, f) => n + (f.sections || []).reduce((m, s) => m + (s.fields || []).filter((x) => !isHiddenExtra(x)).length, 0), 0);
     store.push({ icon: "✨", label: "기타 문구", count: extraCount, tab: "extra_texts" });
     return [
       { label: "이야기 순서", items: story },
@@ -7559,9 +7628,18 @@
       ])
     );
     nav.scrollLeft = left;
+    const active = nav.querySelector(".nav-item.active .nav-label");
+    const toggle = $("#btn-nav-toggle");
+    if (toggle) toggle.textContent = `☰ ${active ? active.textContent : "화면 고르기"} ▾`;
+  }
+
+  function setNavOpen(open) {
+    $(".sidebar").classList.toggle("is-open", open);
+    $("#btn-nav-toggle").setAttribute("aria-expanded", open ? "true" : "false");
   }
 
   function openNavItem(it) {
+    setNavOpen(false);
     if (it.tab === "interviews") state.interviewSubTab = it.sub;
     if (it.tab === "court") {
       state.courtSubTab = it.sub;
@@ -7573,10 +7651,173 @@
 
   function switchTab(tab) {
     state.activeTab = tab;
+    if (state.search.trim()) clearSearch();
     renderWorkspace();
-    const ws = $("#workspace");
-    if (ws) ws.scrollTop = 0;
-    window.scrollTo(0, 0);
+  }
+
+  function clearSearch() {
+    state.search = "";
+    const inp = $("#global-search");
+    if (inp) inp.value = "";
+    $("#search-count").textContent = "";
+  }
+
+  // 화면마다 보던 위치를 기억한다
+  const viewScroll = new Map();
+  let lastViewKey = "";
+
+  function currentViewKey() {
+    if (state.search.trim()) return "search";
+    const t = state.activeTab;
+    const sub =
+      t === "clues" ? state.clueFilter
+      : t === "field" ? `${state.fieldSubTab}/${state.fieldKindFilter}`
+      : t === "interviews" ? state.interviewSubTab
+      : t === "court" ? `${state.courtSubTab}/${state.courtRound}`
+      : "";
+    return `${t}:${sub}`;
+  }
+
+  // ---- 카드 접기: 카드가 3개 이상인 화면은 접어 두고, 누른 것만 펼친다
+  function cardKey(card) {
+    const own = card.dataset.cardKey;
+    if (own) return `card:${own}`;
+    const title = card.querySelector(":scope > .card-header .card-title");
+    return `card:${currentViewKey()}:${title ? title.textContent : ""}`;
+  }
+
+  function setCardOpen(card, open) {
+    card.classList.toggle("is-collapsed", !open);
+    const head = card.querySelector(":scope > .card-header");
+    if (head) head.setAttribute("aria-expanded", open ? "true" : "false");
+    state.uiOpen.set(cardKey(card), open);
+  }
+
+  function setupCardFolding(ws) {
+    const cards = $$(":scope > .card", ws).filter(
+      (c) => c.querySelector(":scope > .card-header .card-title") && c.querySelector(":scope > .card-body")
+    );
+    if (cards.length < 3) return;
+    for (const card of cards) {
+      const head = card.querySelector(":scope > .card-header");
+      const open = isUiOpen(cardKey(card), false);
+      card.classList.add("is-foldable");
+      card.classList.toggle("is-collapsed", !open);
+      head.setAttribute("role", "button");
+      head.setAttribute("tabindex", "0");
+      head.setAttribute("aria-expanded", open ? "true" : "false");
+      const toggle = (e) => {
+        if (e.target !== head && e.target.closest("button, input, textarea, select, a, label")) return;
+        setCardOpen(card, card.classList.contains("is-collapsed"));
+      };
+      head.addEventListener("click", toggle);
+      head.addEventListener("keydown", (e) => {
+        if (e.target === head && (e.key === "Enter" || e.key === " ")) {
+          e.preventDefault();
+          toggle(e);
+        }
+      });
+    }
+    const allButton = (text, open) =>
+      el("button", { type: "button", class: "btn btn-ghost btn-sm", text, onClick: () => cards.forEach((c) => setCardOpen(c, open)) });
+    ws.insertBefore(el("div", { class: "fold-all-bar" }, [allButton("모두 펼치기", true), allButton("모두 접기", false)]), cards[0]);
+  }
+
+  // ---- 전체 검색: 모든 화면의 글에서 찾아 그 칸으로 바로 간다
+  function collectAllTexts() {
+    const d = state.data;
+    const out = new Map();
+    const visit = (key, name, where, nav, value) => {
+      const v = String(value ?? "");
+      if (!v.trim() || out.has(key)) return;
+      // 결과에는 영어 id 대신 사람이 읽는 이름만
+      const clue = nav.tab === "clues" ? d.clues.find((c) => key.startsWith(`${c.file}|`)) : null;
+      const place = clue
+        ? `증거·인물 · ${getFieldValue(clue.file, "__resource__", "display_name", clue.display_name)}`
+        : where.replace(/ · (상태|대목|낱말)? ?[a-z][A-Za-z0-9_]*(?= · |$)/g, "");
+      out.set(key, { key, name, where: place, nav, value: v });
+    };
+    findRequiredTextProblems(null, visit);
+    const more = (file, section, prop, orig, name, where, nav) =>
+      visit(editKey(file, section, prop), name, where, nav, getFieldValue(file, section, prop, orig));
+    const moreLines = (file, section, prop, orig, name, where, nav) =>
+      (getFieldValue(file, section, prop, orig || []) || []).forEach((line, i) =>
+        visit(`${editKey(file, section, prop)}|${i}`, name, where, nav, line)
+      );
+    for (const c of d.clues) {
+      const where = `증거·인물 · ${getFieldValue(c.file, "__resource__", "display_name", c.display_name)}`;
+      const nav = { tab: "clues", clueFilter: clueCategoryOf(c) };
+      for (const [prop, name] of [["photo_caption", "사진 아래 손글씨"], ["person_note", "인물 카드 한 줄 메모"], ["transcript_line", "녹음에 담긴 말"], ["memo_text", "목격 메모 본문"]]) {
+        more(c.file, "__resource__", prop, c[prop], name, where, nav);
+      }
+    }
+    for (const st of d.opening.steps) {
+      more(d.opening.file, st.sub_id, "note", st.note, "연출 메모", `오프닝 · #${st.index}`, { tab: "opening", selectedOpeningSubId: st.sub_id, dialogueViewMode: "node" });
+    }
+    for (const fl of d.field.floors) {
+      const nav = { tab: "field", fieldSubTab: fl.floor_id, fieldKindFilter: "all" };
+      for (const o of fl.objects) {
+        const where = `${fl.floor_label} · ${o.display_name || o.id}`;
+        for (const sh of shotsForObject(o)) {
+          const file = d.photo_shots.file;
+          for (const st of sh.stages) more(file, st.sub_id, "label", st.label, "찍을 때 뜨는 이름", where, nav);
+          more(file, sh.sub_id, "success_line", sh.success_line, "잘 찍었을 때", where, nav);
+        }
+      }
+    }
+    for (const cs of d.field.timeline.cutscenes) {
+      more(d.field.timeline.file, cs.sub_id, "photo_card_caption", cs.photo_card_caption, "촬영 카드에 적힌 글", `장면 · ${cs.speaker}`, { tab: "field", fieldSubTab: "timeline" });
+    }
+    for (const entry of d.extra_texts || []) {
+      for (const sec of entry.sections || []) {
+        for (const f of sec.fields || []) {
+          if (!EXTRA_OPTIONAL_PROPS.has(f.prop) || isHiddenExtra(f)) continue;
+          const where = `기타 문구 · ${extraFileName(entry.file)}`;
+          const nav = { tab: "extra_texts" };
+          if (f.kind === "string_array") moreLines(entry.file, sec.section, f.prop, f.value, extraFieldName(f.prop), where, nav);
+          else more(entry.file, sec.section, f.prop, f.value, extraFieldName(f.prop), where, nav);
+        }
+      }
+    }
+    return Array.from(out.values());
+  }
+
+  const SEARCH_LIMIT = 80;
+
+  function renderSearchResults(query) {
+    const q = query.toLowerCase();
+    const hits = collectAllTexts().filter((t) => t.value.toLowerCase().includes(q));
+    $("#search-count").textContent = `${hits.length}건`;
+    const snippet = (v) => {
+      const i = v.toLowerCase().indexOf(q);
+      const from = Math.max(0, i - 30);
+      return [
+        `${from > 0 ? "…" : ""}${v.slice(from, i)}`,
+        el("mark", { text: v.slice(i, i + q.length) }),
+        `${v.slice(i + q.length, i + q.length + 60)}${v.length > i + q.length + 60 ? "…" : ""}`,
+      ];
+    };
+    return el("div", {}, [
+      el("div", { class: "search-head" }, [
+        el("span", { text: `모든 화면에서 "${query}" ${hits.length}건${hits.length > SEARCH_LIMIT ? ` (앞 ${SEARCH_LIMIT}건만 보여요)` : ""}` }),
+        el("button", {
+          type: "button",
+          class: "btn btn-ghost btn-sm",
+          text: "닫기 ✕",
+          onClick: () => {
+            clearSearch();
+            renderWorkspace();
+          },
+        }),
+      ]),
+      ...hits.slice(0, SEARCH_LIMIT).map((hit) =>
+        el("button", { type: "button", class: "search-hit", onClick: () => goToRequiredField({ key: hit.key.split("|").slice(0, 3).join("|"), nav: hit.nav, query: hit.value }) }, [
+          el("span", { class: "search-hit-where", text: `${hit.where} · ${hit.name}` }),
+          el("span", { class: "search-hit-text" }, snippet(hit.value)),
+        ])
+      ),
+      hits.length ? null : el("div", { class: "empty-state", text: "찾는 글이 없어요." }),
+    ]);
   }
 
   document.addEventListener("input", (e) => fitTextarea(e.target));
@@ -7607,27 +7848,19 @@
     $$(".node-canvas[data-scroll-key]", ws).forEach((c) => {
       state.nodeCanvasScroll.set(c.dataset.scrollKey, { left: c.scrollLeft, top: c.scrollTop });
     });
+    if (lastViewKey) viewScroll.set(lastViewKey, { ws: prevWsScrollTop, win: window.scrollY });
+    const viewKey = currentViewKey();
+    const viewChanged = viewKey !== lastViewKey;
+    lastViewKey = viewKey;
     ws.innerHTML = "";
     try {
       if (state.search.trim()) {
-        ws.appendChild(
-          el("div", {
-            style: "display:flex; align-items:center; justify-content:space-between; gap:10px; padding:8px 12px; margin-bottom:12px; background:var(--warn-soft); border:1px solid #f3d28e; border-radius:8px; font-size:13px;",
-          }, [
-            el("span", { text: `이 화면에서 검색 중: "${state.search.trim()}"` }),
-            el("button", {
-              class: "btn btn-ghost btn-sm",
-              text: "검색어 지우기 ✕",
-              onClick: () => {
-                state.search = "";
-                const inp = $("#global-search");
-                if (inp) inp.value = "";
-                $("#search-count").textContent = "";
-                renderWorkspace();
-              },
-            }),
-          ])
-        );
+        ws.appendChild(renderSearchResults(state.search.trim()));
+        if (viewChanged) {
+          ws.scrollTop = 0;
+          window.scrollTo(0, 0);
+        }
+        return;
       }
       if (
         state.data.clues.length === 0 &&
@@ -7685,7 +7918,14 @@
       $$(".node-canvas[data-scroll-key]", ws).forEach((c) => {
         if (typeof c._restoreScroll === "function") c._restoreScroll();
       });
-      ws.scrollTop = prevWsScrollTop;
+      setupCardFolding(ws);
+      if (viewChanged) {
+        const saved = viewScroll.get(viewKey) || { ws: 0, win: 0 };
+        ws.scrollTop = saved.ws;
+        window.scrollTo(0, saved.win);
+      } else {
+        ws.scrollTop = prevWsScrollTop;
+      }
       if (state.flashNodeSub) {
         const sub = state.flashNodeSub;
         state.flashNodeSub = null;
@@ -7804,6 +8044,16 @@
     empty_refill_notice_format: "필름 재지급 알림",
     chars_root: "인물 그림 폴더",
     wrong_clause_line: "구절이 틀렸을 때 되묻는 말",
+    success_line: "맞혔을 때 기자의 말",
+    fallback_reaction_line: "준비된 반응이 없을 때 형사의 말",
+    fallback_line: "준비된 답이 없을 때의 말",
+    empty_refill_line: "필름이 떨어졌다고 하면 하는 말",
+    recess_skipped_line: "휴정을 건너뛸 때의 말",
+    recess_no_more_line: "더 낼 자료가 없을 때의 말",
+    level_name: "태도 이름",
+    wrong_line: "틀린 증거를 냈을 때",
+    repeat_line: "같은 증거를 또 냈을 때",
+    floor_label: "층 이름",
     wrong_point_line: "대목이 틀렸을 때 되묻는 말",
     blocked_line: "선행 조건 전 반응",
     button_text: "설정 버튼 문구",
@@ -7818,6 +8068,24 @@
     confirm_cancel_text: "취소 버튼 문구",
     percent_format: "음량 표시 모양",
   };
+  const extraFieldName = (prop) => EXTRA_FIELD_NAMES[prop] || `${prop} 칸`;
+  const EXTRA_FILE_NAMES = {
+    "court/eunha_trial": "법정",
+    "field/eunha_floor1": "현장 1층",
+    "field/eunha_floor2": "현장 2층",
+    "field/eunha_floor3": "현장 3층",
+    "interviews/attitude_tuning": "형사의 태도별 말",
+    "interviews/detective_eunha_first": "형사 면담",
+    "interviews/recess_eunha_first": "1차 휴정 면담",
+    "interviews/recess_eunha_second": "2차 휴정 면담",
+    "settings/settings_tuning": "설정 창",
+  };
+  const extraFileName = (file) => {
+    const key = file.replace(/^assets\/data\//, "").replace(/\.tres$/, "");
+    return EXTRA_FILE_NAMES[key] || key;
+  };
+  // 파일 경로는 글이 아니라서 보여 주지 않는다 (바꾸면 그림이 깨짐)
+  const isHiddenExtra = (f) => typeof f.value === "string" && f.value.startsWith("res://");
   const EXTRA_OPTIONAL_PROPS = new Set([
     "success_line", "fallback_reaction_line", "fallback_line", "empty_refill_line",
     "recess_skipped_line", "recess_no_more_line", "level_name", "wrong_line", "repeat_line", "floor_label",
@@ -7832,7 +8100,7 @@
   ];
 
   // saved: CSV처럼 화면의 수정과 따로 저장할 때 쓰는 값 (Map: 열쇠 → 값). 없으면 화면의 지금 값.
-  function findRequiredTextProblems(saved = null) {
+  function findRequiredTextProblems(saved = null, visit = null) {
     const problems = [];
     const d = state.data;
     if (!d) return problems;
@@ -7844,7 +8112,9 @@
     const blank = (v) => !String(v ?? "").trim();
     const add = (key, name, where, nav, fallback = "") => problems.push({ key, name, where, nav, fallback });
     const text = (file, section, prop, orig, name, where, nav, fallback) => {
-      if (blank(get(file, section, prop, orig))) add(editKey(file, section, prop), name, where, nav, fallback);
+      const value = get(file, section, prop, orig);
+      if (visit) visit(editKey(file, section, prop), name, where, nav, value);
+      if (blank(value)) add(editKey(file, section, prop), name, where, nav, fallback);
     };
     // 여러 줄 칸: 빈 줄은 빈 대사창이 되므로 선택 칸이어도 막음. optional이면 줄이 하나도 없는 것은 괜찮음
     const lines = (file, section, prop, orig, name, where, nav, optional = false) => {
@@ -7852,6 +8122,7 @@
       const key = editKey(file, section, prop);
       if (!arr.length && !optional) add(key, name, where, nav);
       arr.forEach((line, i) => {
+        if (visit) visit(`${key}|${i}`, name, where, nav, line);
         if (blank(line)) add(`${key}|${i}`, `${name} ${i + 1}번째 줄`, where, nav);
       });
     };
@@ -8110,12 +8381,11 @@
 
     // 기타 문구
     for (const entry of d.extra_texts || []) {
-      const short = entry.file.replace(/^assets\/data\//, "");
       for (const sec of entry.sections || []) {
         for (const f of sec.fields || []) {
-          if (EXTRA_OPTIONAL_PROPS.has(f.prop)) continue;
-          const name = EXTRA_FIELD_NAMES[f.prop] || `${f.prop} 칸`;
-          const where = `기타 문구 · ${short}${sec.section === "__resource__" ? "" : ` · ${sec.section}`}`;
+          if (EXTRA_OPTIONAL_PROPS.has(f.prop) || isHiddenExtra(f)) continue;
+          const name = extraFieldName(f.prop);
+          const where = `기타 문구 · ${extraFileName(entry.file)}`;
           const nav = at("extra_texts");
           if (f.kind === "string_array") lines(entry.file, sec.section, f.prop, f.value, name, where, nav);
           else text(entry.file, sec.section, f.prop, f.value, name, where, nav);
@@ -8164,10 +8434,7 @@
   function goToRequiredField(problem) {
     closeModal("modal-diff");
     closeModal("modal-csv");
-    state.search = "";
-    const search = $("#global-search");
-    if (search) search.value = "";
-    $("#search-count").textContent = "";
+    clearSearch();
     const { tab, ...nav } = problem.nav;
     Object.assign(state, nav);
     state.activeTab = tab;
@@ -8180,6 +8447,9 @@
           refreshRequiredWarnings();
           let target = ws.querySelector(`[data-fkey="${CSS.escape(problem.key)}"]`);
           if (!target && problem.fallback) target = ws.querySelector(`[data-fold-key="${CSS.escape(problem.fallback)}"]`);
+          if (!target && problem.query) {
+            target = $$("textarea, input", ws).find((n) => n.value === problem.query) || null;
+          }
           if (!target) {
             showToast("그 칸을 화면에서 찾지 못했어요.", "err");
             return;
@@ -8191,6 +8461,8 @@
             state.uiOpen.set(fold.dataset.foldKey, true);
             fold = fold.parentElement.closest(".fold-section");
           }
+          const card = target.closest(".card.is-collapsed");
+          if (card) setCardOpen(card, true);
           fitTextareas(ws);
           target.scrollIntoView({ block: "center", inline: "nearest" });
           const input = target.matches("input, textarea, select") ? target : target.querySelector("textarea, input, button:not(.fold-head)");
@@ -8777,9 +9049,18 @@
   }
 
   function bindEvents() {
+    $("#btn-nav-toggle").addEventListener("click", () => setNavOpen(!$(".sidebar").classList.contains("is-open")));
+    $("#btn-nav-search").addEventListener("click", () => {
+      setNavOpen(false);
+      window.scrollTo(0, 0);
+      const inp = $("#global-search");
+      inp.removeAttribute("readonly");
+      inp.focus({ preventScroll: true });
+    });
+
     $("#global-search").addEventListener("input", (e) => {
       state.search = e.target.value;
-      $("#search-count").textContent = state.search.trim() ? "이 화면에서만" : "";
+      $("#search-count").textContent = "";
       renderWorkspace();
     });
 

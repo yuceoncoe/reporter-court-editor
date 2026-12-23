@@ -2353,3 +2353,56 @@ body.map-open { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) {
   .field-flash { animation: none; }
 }
+
+/* 저장 버튼 묶음: 넓은 화면에서는 상단바의 한 부분 */
+.save-dock { display: flex; gap: 8px; }
+.nav-bar { display: none; }
+
+/* 접을 수 있는 카드 */
+.card.is-foldable > .card-header { cursor: pointer; justify-content: flex-start; }
+.card.is-foldable > .card-header > :last-child:not(:first-child) { margin-left: auto; }
+.card.is-foldable > .card-header::before { content: "▾"; font-size: 14px; color: var(--ink-muted); }
+.card.is-foldable.is-collapsed > .card-header::before { content: "▸"; }
+.card.is-foldable > .card-header .card-title-group { flex: 1; min-width: 0; }
+.card.is-collapsed > .card-body { display: none; }
+.card.is-collapsed { margin-bottom: 8px; }
+.fold-all-bar { display: flex; justify-content: flex-end; gap: 8px; margin-bottom: 8px; }
+
+/* 전체 검색 결과 */
+.search-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; font-size: 13px; font-weight: 700; }
+.search-hit { display: flex; flex-direction: column; gap: 4px; width: 100%; text-align: left; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 6px; cursor: pointer; font: inherit; color: inherit; }
+.search-hit-where { font-size: 12px; color: var(--ink-muted); }
+.search-hit-text { font-size: 14px; line-height: 1.5; }
+
+.new-clue-body { display: flex; flex-direction: column; gap: 10px; }
+.new-clue-body label { display: flex; flex-direction: column; gap: 4px; }
+.new-clue-body summary { font-size: 13px; color: var(--ink-soft); cursor: pointer; margin-bottom: 6px; }
+.new-clue-body .field-input { width: 100%; }
+
+@media (max-width: 860px) {
+  /* 저장 버튼은 화면 아래에 항상 */
+  .topbar-actions { flex-wrap: wrap; overflow-x: visible; }
+  .save-dock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 50; padding: 8px 12px calc(8px + env(safe-area-inset-bottom)); background: #2b241f; }
+  .save-dock .btn { flex: 1; justify-content: center; min-height: 44px; font-size: 15px; }
+  .workspace { padding-bottom: 90px; }
+  .bottom-inspector { bottom: calc(61px + env(safe-area-inset-bottom)); }
+  .toast-container { bottom: calc(72px + env(safe-area-inset-bottom)); }
+
+  /* 화면 고르기: 옆으로 미는 탭 대신 펼치는 목록 */
+  .nav-bar { display: flex; gap: 8px; }
+  .nav-bar #btn-nav-toggle { flex: 1; justify-content: space-between; min-height: 40px; font-size: 14px; }
+  .nav-bar #btn-nav-search { min-width: 48px; min-height: 40px; justify-content: center; }
+  .sidebar .nav-list { display: none; }
+  .sidebar.is-open .nav-list { display: flex; flex-direction: column; overflow-x: visible; overflow-y: auto; max-height: 70vh; margin-top: 8px; }
+  .sidebar.is-open .nav-item { width: 100%; min-height: 44px; font-size: 15px; }
+  .sidebar.is-open .nav-item .nav-count { margin-left: auto; }
+  .sidebar.is-open .nav-child { padding-left: 24px; }
+  .sidebar.is-open .nav-group-label { align-self: flex-start; padding: 8px 4px 2px; }
+
+  /* 작은 버튼과 글씨 */
+  .btn-sm, .revert-btn, .pill { min-height: 36px; }
+  .icon-btn { min-width: 36px; min-height: 36px; }
+  select, .field-input, .field-textarea, textarea, input[type="text"], input[type="number"], input[type="search"] { font-size: 16px !important; }
+  .field-label { font-size: 13px; }
+  .field-meta, .field-meta * { font-size: 12px; }
+}
