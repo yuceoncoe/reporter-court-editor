@@ -2286,6 +2286,11 @@ body.map-open { overflow: hidden; }
 .rec-name { font-weight: 600; }
 .rec-desc { color: var(--ink-soft); }
 
+/* 필수 증거 체크 칸 (story 257) */
+.required-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.required-row .required-phase { width: auto; }
+.required-problem { flex-basis: 100%; font-size: 12px; font-weight: 700; color: var(--warn); background: var(--warn-soft); border: 1px solid #f3d28e; border-radius: 8px; padding: 8px 10px; }
+
 @media (max-width: 640px) {
   .ev-picker { height: 92vh; }
   .ev-picker-grid { grid-template-columns: 1fr; }

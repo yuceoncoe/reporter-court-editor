@@ -796,6 +796,7 @@ window.TresCore = (() => {
                 record_id: qsec.getStringName("record_id"),
                 clue_path: doc.resolveExtPath(qsec.getRaw("clue")),
                 first_phase: qsec.getInt("first_phase", 0),
+                last_phase: qsec.getInt("last_phase", 0),
                 required_clue: qsec.getStringName("required_clue"),
               };
             })
@@ -806,6 +807,9 @@ window.TresCore = (() => {
             display_name: psec.getString("display_name"),
             first_phase: psec.getInt("first_phase", 1),
             last_phase: psec.getInt("last_phase", 0),
+            appear_clue: psec.getStringName("appear_clue"),
+            return_clue: psec.getStringName("return_clue"),
+            intro_clue_path: doc.resolveExtPath(psec.getRaw("intro_clue")),
             greeting_lines: psec.getStringArray("greeting_lines")[0],
             leave_lines: psec.getStringArray("leave_lines")[0],
             greeting_lines_shake: psec.getIntArray("greeting_lines_shake"),
@@ -856,6 +860,7 @@ window.TresCore = (() => {
             empty_refill_line_shake: osec.getBool("empty_refill_line_shake"),
             has_empty_refill_line: osec.getRaw("empty_refill_line") !== null,
             clue_path: doc.resolveExtPath(osec.getRaw("clue")),
+            needs_photo: osec.getBool("needs_photo", false),
             phase_states,
           };
         })
@@ -886,6 +891,7 @@ window.TresCore = (() => {
             transition_lines: sec.getStringArray("transition_lines")[0],
             transition_lines_shake: sec.getIntArray("transition_lines_shake"),
             card_line: sec.getString("card_line"),
+            required_clues: scanQuotedStrings(sec.getRaw("required_clues") || ""),
           });
         }
       });
@@ -896,6 +902,7 @@ window.TresCore = (() => {
             sub_id: cid,
             phase: sec.getInt("phase", 1),
             floor_id: sec.getStringName("floor_id"),
+            clue_path: tlDoc.resolveExtPath(sec.getRaw("clue")),
             speaker: sec.getString("speaker"),
             lines: sec.getStringArray("lines")[0],
             lines_shake: sec.getIntArray("lines_shake"),
@@ -1676,7 +1683,7 @@ window.TresCore = (() => {
       "id", "script", "path", "uid", "resource_name", "floor_id", "region_id", "clue_id",
       "evidence_id", "record_id", "required_clue", "source_clue_id", "target_floor_id", "person_id",
       "reveal_statement_id", "available_after_statement_id", "variant_until_clue",
-      "return_clue", "appear_clue", "culprit_clue_id", "wrong_suspect_clue_id",
+      "return_clue", "appear_clue", "required_clues", "culprit_clue_id", "wrong_suspect_clue_id",
       "clause_id", "point_id", "correct_chip_id", "unlock_target", "paragraph_id", "axis",
       "line_marked", "fallback_line_marked", "correct_pieces", "correct_phrases",
       "digit_syllables", "short_pause_marks", // 녹음 재생의 읽기 규칙이라 고칠 문구가 아니다

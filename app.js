@@ -2030,6 +2030,182 @@
   // -------------------------------------------------------------------------
   // Tab Renderers
   // -------------------------------------------------------------------------
+  // -------------------------------------------------------------------------
+  // Story 257: 필수 증거 (시간대 데이터의 required_clues) 와 증거의 쓰임
+  // -------------------------------------------------------------------------
+  function requiredList(ph) {
+    return getFieldValue(state.data.field.timeline.file, ph.sub_id, "required_clues", ph.required_clues) || [];
+  }
+
+  // entries(한 증거를 적을 수 있는 이름들) 중 하나가 들어 있는 첫 시간대. 1부터, 없으면 0.
+  function requiredPhaseOf(entries) {
+    return state.data.field.timeline.phases.findIndex((ph) => requiredList(ph).some((e) => entries.includes(e))) + 1;
+  }
+
+  // number 시간대의 필수로 적어요. 0이면 필수에서 빼요. 원래 있던 순서는 그대로 둬요.
+  function setRequiredPhase(entries, number) {
+    const tl = state.data.field.timeline;
+    const entry = entries.find((e) => tl.phases.some((ph) => ph.required_clues.includes(e))) || entries[0];
+    tl.phases.forEach((ph, i) => {
+      const next = requiredList(ph).filter((e) => !entries.includes(e));
+      if (i + 1 === number) next.push(entry);
+      const orig = ph.required_clues;
+      const ordered = orig.filter((e) => next.includes(e)).concat(next.filter((e) => !orig.includes(e)));
+      setFieldValue(tl.file, ph.sub_id, "required_clues", ordered, orig, "string_name_array");
+    });
+  }
+
+  // 증거 id → 그 증거를 얻을 수 있는 가장 빠른 시간대 {phase, where, needs}. 없으면 얻을 수 없어요.
+  // 게임 규칙(field_progress.gd, field_scene.gd의 get_photo_shot_id)을 따라 계산해요.
+  function getEvidenceAvailability() {
+    const { floors, timeline } = state.data.field;
+    const clueIdOf = new Map(state.data.clues.map((c) => [`res://${c.file}`, c.id]));
+    const shotClue = new Map(state.data.photo_shots.shots.map((s) => [s.object_id, clueIdOf.get(s.clue_path)]));
+    const found = new Map();
+    let changed = true;
+    let phase = 1;
+    const has = (id) => !id || found.has(id);
+    const give = (id, where, needs = []) => {
+      if (!id || found.has(id)) return;
+      found.set(id, { phase, where, needs: needs.filter(Boolean) });
+      changed = true;
+    };
+    const covers = (s) => phase >= s.first_phase && (!s.last_phase || phase <= s.last_phase);
+
+    const visitObject = (fl, o) => {
+      const where = `${getFieldValue(fl.file, o.sub_id, "display_name", o.display_name) || o.id} 조사`;
+      const ownClue = clueIdOf.get(getFieldValue(fl.file, o.sub_id, "clue", o.clue_path));
+      const investigate = (shotId, givesEvidence, needs) => {
+        if (givesEvidence) give(ownClue, where, needs);
+        if (o.needs_photo && shotId) give(shotClue.get(shotId), where, needs);
+      };
+      const hasEvidenceState = o.phase_states.some((s) => s.gives_evidence);
+      for (const s of o.phase_states.filter(covers)) {
+        if (has(s.required_clue)) {
+          const shotId = s.gives_evidence || s.photo_shot_id || !hasEvidenceState ? s.photo_shot_id || o.id : "";
+          investigate(shotId, s.gives_evidence, [s.required_clue]);
+        }
+        // 조건 없는 상태가 있으면 뒤의 상태는 쓰이지 않아요
+        if (!s.required_clue) return;
+      }
+      investigate(o.id, true, []);
+    };
+
+    const visitPerson = (fl, p) => {
+      if (phase < p.first_phase || !has(p.appear_clue)) return;
+      const needs = [p.appear_clue];
+      if (p.last_phase && phase > p.last_phase) {
+        if (!p.return_clue || !found.has(p.return_clue)) return;
+        needs.push(p.return_clue);
+      }
+      const name = getFieldValue(fl.file, p.sub_id, "display_name", p.display_name) || p.id;
+      give(clueIdOf.get(p.intro_clue_path), `${name}와 대화`, needs);
+      for (const q of p.questions) {
+        const open = (!q.first_phase || phase >= q.first_phase) && (!q.last_phase || phase <= q.last_phase);
+        if (!open || !has(q.required_clue)) continue;
+        const qNeeds = needs.concat(q.required_clue);
+        const where = `${name}에게 질문`;
+        give(getFieldValue(fl.file, q.sub_id, "evidence_id", q.evidence_id || ""), where, qNeeds);
+        give(`${p.id}/${q.id}`, where, qNeeds);
+        give(clueIdOf.get(getFieldValue(fl.file, q.sub_id, "clue", q.clue_path)), where, qNeeds);
+      }
+    };
+
+    for (; phase <= timeline.phases.length; phase++) {
+      changed = true;
+      while (changed) {
+        changed = false;
+        for (const fl of floors) {
+          fl.objects.forEach((o) => visitObject(fl, o));
+          fl.people.forEach((p) => visitPerson(fl, p));
+        }
+        for (const cs of timeline.cutscenes) {
+          if (cs.phase === phase) give(clueIdOf.get(cs.clue_path), `${cs.speaker} 장면`);
+        }
+      }
+    }
+    return found;
+  }
+
+  // 면담·법정의 정답 증거 → 증거 id별 쓰임. 잘라낸 증거(crop_)는 원본 사진에도 더해요.
+  function getEvidenceUsage() {
+    const used = new Map();
+    const add = (id, where) => {
+      if (!id) return;
+      if (!used.has(id)) used.set(id, new Set());
+      used.get(id).add(where);
+    };
+    for (const sess of state.data.interviews.sessions) {
+      for (const st of sess.statements) {
+        for (const ch of st.challenges) {
+          // 객관식 반박은 증거를 내지 않아요
+          if (!(ch.quiz_options || []).length) add(getFieldValue(sess.file, ch.sub_id, "clue_id", ch.clue_id), "면담");
+          const fu = ch.follow_up;
+          if (fu) add(getFieldValue(sess.file, fu.sub_id, "present_clue_id", fu.present_clue_id), "면담");
+        }
+      }
+    }
+    const court = state.data.court;
+    for (const st of court.stages) {
+      for (const id of getFieldValue(court.file, st.sub_id, "correct_clue_ids", st.correct_clue_ids) || []) add(id, "법정");
+    }
+    for (const [photoId, crops] of getCropEvidenceByPhoto()) {
+      for (const crop of crops) for (const where of used.get(crop.id) || []) add(photoId, where);
+    }
+    return used;
+  }
+
+  function usageTags(used, id) {
+    const where = used.get(id);
+    if (!where) return [el("span", { class: "tag", text: "안 쓰임" })];
+    return [
+      where.has("면담") ? el("span", { class: "tag tag-ev", text: "면담" }) : null,
+      where.has("법정") ? el("span", { class: "tag tag-photo", text: "법정" }) : null,
+    ];
+  }
+
+  // 필수인데 고른 시간대까지 얻을 수 없으면 이유를 돌려줘요. 괜찮으면 "".
+  function requiredProblem(entries, number, available) {
+    if (!number) return "";
+    const got = entries.map((e) => available.get(e)).filter(Boolean).sort((a, b) => a.phase - b.phase)[0];
+    if (got && got.phase <= number) return "";
+    const stuck = "이대로 저장하면 게임이 다음으로 넘어가지 않고 막혀요.";
+    if (!got) return `⚠ 어느 시간대에도 얻을 수 없어요. 얻는 곳이 없거나, 먼저 필요한 증거를 얻을 수 없어요. ${stuck}`;
+    const needs = got.needs.length ? ` 먼저 ${got.needs.map((id) => `“${evidenceNames([id])}”`).join(", ")} 증거가 있어야 해요.` : "";
+    return `⚠ ${phaseLabel(number)}까지는 얻을 수 없어요. 가장 빨라도 ${phaseLabel(got.phase)}부터예요 (${got.where}).${needs} ${stuck}`;
+  }
+
+  // 필수 증거 표시(제목 옆)와 체크 칸
+  function requiredControls(entries, available, fkey) {
+    const number = requiredPhaseOf(entries);
+    const problem = requiredProblem(entries, number, available);
+    const tag = number ? el("span", { class: "tag tag-warn", text: `${problem ? "⚠ " : ""}필수 · ${phaseLabel(number)}` }) : null;
+    const apply = (next) => {
+      setRequiredPhase(entries, next);
+      renderWorkspace();
+    };
+    const box = el("input", { type: "checkbox", checked: number > 0 });
+    box.dataset.fkey = fkey;
+    box.addEventListener("change", () => {
+      const got = entries.map((e) => available.get(e)).filter(Boolean).sort((a, b) => a.phase - b.phase)[0];
+      apply(box.checked ? (got ? got.phase : state.data.field.timeline.phases.length) : 0);
+    });
+    const select = number
+      ? el(
+          "select",
+          { class: "field-input required-phase", "aria-label": "어느 시간대까지 필요한지" },
+          state.data.field.timeline.phases.map((_, i) => el("option", { value: String(i + 1), text: `${phaseLabel(i + 1)}까지`, selected: i + 1 === number }))
+        )
+      : null;
+    if (select) select.addEventListener("change", () => apply(Number(select.value)));
+    const row = el("div", { class: "required-row" }, [
+      el("label", { class: "checkbox-row" }, [box, fieldLabel("필수 증거 (required_clues)")]),
+      select,
+      problem ? el("div", { class: "required-problem", role: "alert", text: problem }) : null,
+    ]);
+    return { tag, row };
+  }
+
   function renderCluesTab() {
     const frag = document.createDocumentFragment();
     frag.appendChild(
@@ -2038,7 +2214,7 @@
           el("h2", { text: "증거 · 인물" }),
           el("p", {
             class: "section-desc",
-            text: "소지품에 나오는 증거와 인물의 이름, 설명, 사진을 고치는 곳이에요. 여기서 만든 증거를 현장·면담·법정에서 골라 써요.",
+            text: "소지품에 나오는 증거와 인물의 이름, 설명, 사진을 고치는 곳이에요. 여기서 만든 증거를 현장·면담·법정에서 골라 써요. 필수 증거를 다 모아야 그 시간대의 [원고지 작성하기]가 켜져요.",
           }),
         ]),
         el("button", { class: "btn btn-primary", text: "+ 새 증거 추가", onClick: promptNewClue }),
@@ -2048,7 +2224,11 @@
     // 사진 · 인물 · 녹음 · 메모 (+ 쓰는 증거가 있을 때만 기타)
     const allClues = state.data.clues;
     const catCount = (cat) => allClues.filter((c) => clueCategoryOf(c) === cat).length;
-    const recorderOnly = getEvidenceCatalog().filter((it) => it.cat === "recording" && !allClues.some((c) => c.id === it.id));
+    const recordings = getFieldRecordings();
+    // 현장 질문에서 찾지 못한 녹음 id
+    const orphanRecs = getEvidenceCatalog().filter((it) => it.recNote === "연결 없음" && !allClues.some((c) => c.id === it.id));
+    const available = getEvidenceAvailability();
+    const used = getEvidenceUsage();
     const tabCats = ["photo", "person", "recording", "memo"].concat(catCount("other") > 0 ? ["other"] : []);
     if (!tabCats.includes(state.clueFilter)) state.clueFilter = "photo";
     frag.appendChild(
@@ -2057,7 +2237,7 @@
         { class: "pill-bar" },
         tabCats.map((cat) => {
           const info = evCatById.get(cat);
-          const n = catCount(cat) + (cat === "recording" ? recorderOnly.length : 0);
+          const n = catCount(cat) + (cat === "recording" ? recordings.length + orphanRecs.length : 0);
           return el("button", {
             class: `pill${state.clueFilter === cat ? " active" : ""}`,
             text: `${info.icon} ${info.label} ${n}`,
@@ -2076,41 +2256,58 @@
       return matchesSearch(c.id, c.display_name, c.description, c.photo_caption, c.person_note, c.filename, c.memo_text, c.transcript_line);
     });
 
-    // 녹음 탭: 현장 인물 질문에서 생기는 녹취(증거 파일이 따로 없는 것)도 같이 보여 줌
-    if (state.clueFilter === "recording" && recorderOnly.length) {
+    // 녹음 탭: 현장 인물 질문에서 생기는 녹음(증거 파일이 따로 없는 것)도 질문마다 한 장씩 보여 줌
+    const shownRecs = state.clueFilter === "recording" ? recordings.filter((r) => matchesSearch(r.presentId, r.personName, r.label, r.firstAnswer)) : [];
+    const shownOrphans = state.clueFilter === "recording" ? orphanRecs.filter((it) => matchesSearch(it.id)) : [];
+    if (shownRecs.length) {
       frag.appendChild(
-        el("div", { class: "card" }, [
+        el("div", {
+          class: "fold-hint",
+          text: "현장에서 인물에게 질문하면 모든 대화가 녹음기에 남아요. 면담·법정의 증거 고르기 → 🎙 녹음 탭에서 아무 대화나 고르면 제시용 녹음 id가 붙어 정답으로 쓸 수 있어요(현장 진행에는 영향 없음).",
+        })
+      );
+    }
+    for (const rec of shownRecs) {
+      const key = `${rec.person.id}/${rec.q.id}`;
+      const required = requiredControls([rec.evId, key].filter(Boolean), available, `required:${key}`);
+      frag.appendChild(
+        el("div", { class: "card", dataset: { cardKey: `rec:${key}` } }, [
           el("div", { class: "card-header" }, [
             el("div", { class: "card-title-group" }, [
-              el("span", { class: "tag tag-ev", text: "🎙 녹음기에 남는 대화" }),
-              el("h3", {
-                class: "card-title",
-                text: `현장 대화 ${recorderOnly.length}개 · 증거용 ${recorderOnly.filter((x) => x.recNote === "증거용 녹음").length} · 제시용 ${recorderOnly.filter((x) => x.recNote === "제시용 녹음").length}`,
-              }),
+              el("span", { class: "tag tag-ev", text: "녹음" }),
+              el("h3", { class: "card-title", text: `${rec.personName} · ${rec.label}`, title: rec.presentId || key }),
+              ...usageTags(used, rec.presentId),
+              required.tag,
             ]),
           ]),
           el("div", { class: "card-body" }, [
-            el("div", {
-              class: "fold-hint",
-              text: "현장에서 인물에게 질문하면 모든 대화가 녹음기에 남아요. 면담·법정의 증거 고르기 → 🎙 녹음 탭에서 아무 대화나 고르면 제시용 녹음 id가 붙어 정답으로 쓸 수 있어요(현장 진행에는 영향 없음).",
-            }),
-            ...recorderOnly
-              .filter((it) => matchesSearch(it.id, it.name, it.desc))
-              .map((it) =>
-                el("div", { class: "rec-row" }, [
-                  el("span", { class: "rec-name", text: it.name }),
-                  el("span", { class: "rec-desc", text: it.desc }),
-                  it.recNote ? el("span", { class: `tag ${it.recNote === "증거용 녹음" ? "tag-ev" : "tag-id"}`, text: it.recNote, title: it.id }) : null,
-                ])
-              ),
+            required.row,
+            el("div", { class: "rec-desc", text: rec.firstAnswer }),
+            rec.evId || rec.recId
+              ? el("div", {}, [el("span", { class: `tag ${rec.evId ? "tag-ev" : "tag-id"}`, text: rec.evId ? "증거용 녹음" : "제시용 녹음", title: rec.presentId })])
+              : null,
           ]),
+        ])
+      );
+    }
+    if (shownOrphans.length) {
+      frag.appendChild(
+        el("div", { class: "card" }, [
+          el("div", { class: "card-header" }, [el("div", { class: "card-title-group" }, [el("h3", { class: "card-title", text: "현장 질문에서 찾지 못한 녹음" })])]),
+          el(
+            "div",
+            { class: "card-body" },
+            shownOrphans.map((it) =>
+              el("div", { class: "rec-row" }, [el("span", { class: "rec-name", text: it.name }), el("span", { class: "rec-desc", text: it.desc }), ...usageTags(used, it.id)])
+            )
+          ),
         ])
       );
     }
 
     if (clues.length === 0) {
       const info = evCatById.get(state.clueFilter);
-      if (!(state.clueFilter === "recording" && recorderOnly.length)) {
+      if (!shownRecs.length && !shownOrphans.length) {
         frag.appendChild(el("div", { class: "empty-state", text: `조건에 맞는 ${info ? info.label : ""} 증거가 없어요.` }));
       }
       return frag;
@@ -2217,6 +2414,8 @@
         curKind === 2
           ? el("div", { class: "clue-grid" }, [createPhotoUploadBox(clue), fields])
           : fields;
+      // 필수 증거는 사진과 메모만 (녹음은 위의 현장 대화), 인물 카드는 쓰임도 표시하지 않아요
+      const required = curKind === 2 || curKind === 5 ? requiredControls([clue.id], available, `required:${clue.id}`) : null;
 
       frag.appendChild(
         el("div", { class: "card", dataset: { cardKey: `clue:${clue.id}` } }, [
@@ -2224,10 +2423,12 @@
             el("div", { class: "card-title-group" }, [
               el("span", { class: `tag ${tagClass}`, text: kindLabels[curKind] || clue.kind_label }),
               el("h3", { class: "card-title", text: clue.display_name || clue.id, title: clue.id }),
+              ...(curKind === 3 ? [] : usageTags(used, clue.id)),
+              required && required.tag,
               clue.photo_url ? el("span", { class: "tag tag-person", text: "올린 이미지" }) : null,
             ]),
           ]),
-          el("div", { class: "card-body" }, [bodyContent]),
+          el("div", { class: "card-body" }, [required && required.row, bodyContent]),
         ])
       );
     }
@@ -9744,6 +9945,21 @@
     snapshotTimer = setTimeout(() => saveSnapshotNow(), 1200);
   }
 
+  // old에 없는 값만 fresh에서 채워요. 목록은 sub_id(층은 file)가 같은 것끼리 맞춰요.
+  function fillMissingKeys(old, fresh) {
+    if (!old || !fresh || typeof old !== "object") return;
+    if (Array.isArray(old)) {
+      for (const item of old) {
+        if (item && typeof item === "object") fillMissingKeys(item, fresh.find((f) => (item.sub_id ? f.sub_id === item.sub_id && f.id === item.id : f.file === item.file)));
+      }
+      return;
+    }
+    for (const [k, v] of Object.entries(fresh)) {
+      if (!(k in old)) old[k] = v;
+      else fillMissingKeys(old[k], v);
+    }
+  }
+
   async function restoreSnapshot(freshJson) {
     const kv = window.EditorStorage.kv;
     if (!kv || !state.backend) return null;
@@ -9759,6 +9975,8 @@
         const data = JSON.parse(dataJson);
         // 새로 받은 데이터의 부가 정보(사진 이름 등)는 최신 것을 씀
         if (freshJson && freshJson.meta) data.meta = freshJson.meta;
+        // Story 257: 예전 보관본에는 필수 증거와 얻는 시간대 값이 없어서, 새로 읽은 값으로 채워요.
+        if (freshJson && data.field.timeline.phases.some((ph) => !ph.required_clues)) fillMissingKeys(data.field, freshJson.field);
         state.data = data;
         state.pendingEdits = new Map(rec.dirty.pendingEdits || []);
         state.structuralOps = rec.dirty.structuralOps || [];
