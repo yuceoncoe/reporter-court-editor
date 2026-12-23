@@ -834,6 +834,7 @@ window.TresCore = (() => {
             blocks_advance_line: ssec.getString("blocks_advance_line"),
             has_blocks_advance_line: ssec.getRaw("blocks_advance_line") !== null,
             requires_broken_stage: ssec.getInt("requires_broken_stage", -1),
+            withheld_at_attitude: ssec.getInt("withheld_at_attitude", 0),
             clauses,
             challenges,
           };
@@ -878,15 +879,30 @@ window.TresCore = (() => {
         closing_line: res.getString("closing_line"),
         initial_suspect_scores: res.getScoreDict("initial_suspect_scores"),
         near_miss_allowance: res.getInt("near_miss_allowance", 0),
+        wrong_clause_line: res.getString("wrong_clause_line"),
+        wrong_point_line: res.getString("wrong_point_line"),
         statements,
         choices,
       });
     }
 
     const attRel = "assets/data/interviews/attitude_tuning.tres";
-    const attitude = { file: attRel, accusation_line: "" };
+    const attitude = { file: attRel, accusation_line: "", withhold_level: 4, levels: [] };
     const attDoc = getDoc(attRel);
-    if (attDoc) attitude.accusation_line = attDoc.getResource().getString("accusation_line");
+    if (attDoc) {
+      const attRes = attDoc.getResource();
+      attitude.accusation_line = attRes.getString("accusation_line");
+      attitude.withhold_level = attRes.getInt("withhold_level", 4);
+      // 태도 단계(1~5): 파일에 적힌 순서
+      attitude.levels = attDoc.sections
+        .filter((sec) => sec.kind !== "resource" && sec.id && sec.getRaw("level_name") !== null)
+        .map((sec) => ({
+          sub_id: sec.id,
+          level_name: sec.getString("level_name"),
+          wrong_line: sec.getString("wrong_line"),
+          repeat_line: sec.getString("repeat_line"),
+        }));
+    }
 
     // Court (match script_class="CourtData" so eunha_front_page.tres doesn't sort ahead of eunha_trial.tres)
     const courtCandidates = Array.from(fileMap.keys()).filter((p) => p.startsWith("assets/data/court/") && p.endsWith(".tres")).sort();

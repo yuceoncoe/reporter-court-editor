@@ -738,7 +738,7 @@
       if (e.target === backdrop) close();
     });
 
-    const searchInput = el("input", { type: "search", class: "field-input ev-picker-search", placeholder: "이름·설명·id 검색" });
+    const searchInput = el("input", { type: "search", class: "field-input ev-picker-search", placeholder: "이름·설명 검색" });
     const tabBar = el("div", { class: "ev-picker-tabs" });
     const grid = el("div", { class: "ev-picker-grid" });
 
@@ -818,7 +818,6 @@
               }),
               it.desc ? el("span", { class: "ev-card-desc", text: it.cropOf ? "이 부분의 확대 증거로만 통과" : it.desc }) : null,
               it.recNote ? el("span", { class: `ev-card-note${it.assign ? " muted" : ""}`, text: it.recNote }) : null,
-              it.id ? el("span", { class: "ev-card-id", text: it.id }) : null,
             ]),
             it.id && it.id === current ? el("span", { class: "ev-card-check", text: "✓ 선택됨" }) : null,
           ]
@@ -891,7 +890,7 @@
             el("span", { class: "ev-pick-icon", text: it.cropOf ? "🔍" : cat.icon }),
             el("span", { class: "ev-pick-text" }, [
               el("span", { class: "ev-pick-name", text: it.cropOf ? `${it.cropOfName} · 핵심 부분: ${it.name}` : it.name }),
-              el("span", { class: "ev-pick-sub", text: `${cat.label} · ${it.id}` }),
+              el("span", { class: "ev-pick-sub", text: it.unknown ? `${cat.label} · 목록에 없음` : cat.label, title: it.id }),
             ]),
             el("span", { class: "ev-pick-change", text: "바꾸기" }),
           ]
@@ -964,12 +963,15 @@
       const k = Number(getFieldValue(c.file, "__resource__", "kind", c.kind));
       if (k === 3 || String(c.id || "").startsWith("person_")) {
         const name = getFieldValue(c.file, "__resource__", "display_name", c.display_name) || c.id;
-        out.push({ id: c.id, name, label: `${name} (${c.id})` });
+        out.push({ id: c.id, name, label: name });
       }
     }
     out.sort((a, b) => a.name.localeCompare(b.name, "ko"));
     return out;
   }
+
+  // 0점은 게임에서 점수 없음과 같아 파일에 쓰지 않는다. 그래도 화면의 줄은 ✕를 누를 때까지 남긴다.
+  const zeroScoreRows = new Map(); // 칸 열쇠 -> 0점으로 남겨 둔 인물 id 모음
 
   function createSuspectScoreField({
     file,
@@ -985,13 +987,17 @@
     const origNorm = normalizeScoreDict(original || {});
     const isDirty = JSON.stringify(curObj) !== JSON.stringify(origNorm);
 
+    const zeroKey = editKey(file, section, prop);
+    const zeros = zeroScoreRows.get(zeroKey) || new Set();
     const commit = (nextObj) => {
+      zeroScoreRows.set(zeroKey, new Set(Object.keys(nextObj).filter((id) => !nextObj[id])));
       setFieldValue(file, section, prop, nextObj, original || {}, "score_dict");
       if (onAfterChange) onAfterChange(normalizeScoreDict(nextObj));
       else renderWorkspace();
     };
 
-    const entries = Object.entries(curObj);
+    for (const id of zeros) if (!(id in curObj)) curObj[id] = 0;
+    const entries = Object.entries(curObj).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
     const rowsWrap = el("div", { class: "score-editor-rows" });
 
     if (entries.length === 0) {
@@ -1026,11 +1032,7 @@
         const applyDelta = (val) => {
           const iv = parseInt(val, 10);
           const next = { ...curObj };
-          if (Number.isNaN(iv) || iv === 0) {
-            delete next[personId];
-          } else {
-            next[personId] = iv;
-          }
+          next[personId] = Number.isNaN(iv) ? delta : iv;
           commit(next);
         };
         numInput.addEventListener("change", () => applyDelta(numInput.value));
@@ -1069,40 +1071,22 @@
       }
     }
 
-    const addBtn = el("button", {
-      type: "button",
-      class: "btn btn-ghost btn-sm",
-      text: "+ 인물 점수 추가",
-      onClick: () => {
-        const nextPerson =
-          suspectOpts.find((o) => !(o.id in curObj)) ||
-          suspectOpts[0] ||
-          { id: "person_suspect" };
-        const next = { ...curObj };
-        if (!(nextPerson.id in next)) {
-          next[nextPerson.id] = 1;
-        } else {
-          next[nextPerson.id] = (next[nextPerson.id] || 0) + 1;
-        }
-        commit(next);
-      },
+    const plainLabel = splitDevLabel(label);
+    // 인물을 고르면 그 인물에게 +1점. 아무나 미리 넣어 두지 않는다.
+    const addSel = el("select", { class: "score-add", title: plainLabel.text, "aria-label": `${plainLabel.text} 추가` }, [
+      el("option", { value: "", text: entries.length ? "+ 인물 추가" : prop === "initial_suspect_scores" ? "+ 시작 점수" : "+ 의심 점수" }),
+      ...suspectOpts.filter((o) => !(o.id in curObj)).map((o) => el("option", { value: o.id, text: o.name })),
+    ]);
+    addSel.addEventListener("change", () => {
+      if (addSel.value) commit({ ...curObj, [addSel.value]: 1 });
     });
 
-    if (entries.length === 0) {
-      // 비어 있으면 큰 상자 대신 한 줄로 접어 둠
-      addBtn.textContent = "+ 의심 점수";
-      const { text, title } = splitDevLabel(label);
-      return el("div", { class: `score-compact${isDirty ? " dirty" : ""}` }, [
-        el("span", { class: "score-compact-label", text: `🎯 ${text}`, title: title || null }),
-        el("span", { class: "score-compact-empty", text: "없음" }),
-        addBtn,
-      ]);
-    }
+    if (entries.length === 0) return el("div", { class: `score-compact${isDirty ? " dirty" : ""}` }, [addSel]);
 
     return el("div", { class: `score-editor-box${isDirty ? " dirty" : ""}` }, [
       el("div", { class: "score-editor-head" }, [
         fieldLabel(label),
-        addBtn,
+        addSel,
       ]),
       rowsWrap,
     ]);
@@ -1146,14 +1130,17 @@
     const selectEl = el(
       "select",
       { class: "field-input" },
-      options.map((opt) =>
-        el("option", {
-          value: String(opt.value),
-          text: opt.label,
-          selected: String(opt.value) === String(current),
-        })
-      )
+      []
     );
+    const groups = new Map();
+    for (const opt of options) {
+      const node = el("option", { value: String(opt.value), text: opt.label, selected: String(opt.value) === String(current) });
+      if (opt.group && !groups.has(opt.group)) {
+        groups.set(opt.group, el("optgroup", { label: opt.group }));
+        selectEl.appendChild(groups.get(opt.group));
+      }
+      (opt.group ? groups.get(opt.group) : selectEl).appendChild(node);
+    }
     const revertBtn = el("button", {
       class: "revert-btn",
       text: "↺ 되돌리기",
@@ -2674,6 +2661,175 @@
     return frag;
   }
 
+  // 증거마다 짚을 수 있는 대목: 다시 볼 기록의 대목 + 사진 핵심 부분
+  function evidencePoints() {
+    const out = [];
+    const seen = new Set();
+    const put = (id, evidence, text) => {
+      if (!id || seen.has(id)) return;
+      seen.add(id);
+      out.push({ id, evidence, text: text || id });
+    };
+    const rd = state.data.rediscovery;
+    for (const pt of (rd && rd.points) || []) {
+      put(
+        getFieldValue(rd.file, pt.sub_id, "point_id", pt.point_id || ""),
+        getFieldValue(rd.file, pt.sub_id, "evidence_id", pt.evidence_id || ""),
+        getFieldValue(rd.file, pt.sub_id, "text", pt.text || "")
+      );
+    }
+    for (const ph of state.photoRegionsDraft || []) {
+      const clue = state.data.clues.find((c) => c.id === ph.clue_id);
+      const photoName = clue ? clue.display_name : "";
+      for (const reg of ph.regions || []) {
+        const id = reg.region_id && reg.region_id.includes("__") ? reg.region_id : `${ph.clue_id}__${reg.region_id}`;
+        const name = String(reg.crop_name || reg.memo_text || "");
+        put(id, ph.clue_id, (photoName && name.startsWith(photoName) ? name.slice(photoName.length).replace(/^[\s—\-:·]+/, "") : name) || name);
+      }
+    }
+    return out;
+  }
+
+  // 확대 증거면 원본 사진의 id, 아니면 그대로
+  function basePhotoOf(clueId) {
+    if (!clueId) return "";
+    for (const [photo, crops] of getCropEvidenceByPhoto()) if (crops.some((cr) => cr.id === clueId)) return photo;
+    return clueId;
+  }
+
+  // 진술 안에 더 이상 없는 구절의 글
+  function brokenClausesOf(sess, st) {
+    const line = String(getFieldValue(sess.file, st.sub_id, "line", st.line) || "");
+    return (st.clauses || [])
+      .map((kl) => String(getFieldValue(sess.file, kl.sub_id, "text", kl.text) || ""))
+      .filter((text) => text.trim() && !line.includes(text));
+  }
+
+  // 태도 조건: 게임은 진술의 값과 공통 기준 중 큰 쪽부터 말하지 않는다
+  function withholdText(level) {
+    const att = state.data.interviews.attitude_tuning;
+    const lv = Math.max(level, att.withhold_level || 0);
+    const style = (att.levels || [])[lv - 1];
+    const name = style ? style.level_name : `${lv}단계`;
+    return `태도가 '${name}'${lv < (att.levels || []).length ? "부터는" : "이면"} 말 안 함`;
+  }
+
+  function withholdOptions(current) {
+    const att = state.data.interviews.attitude_tuning;
+    const opts = [{ value: 0, label: "태도와 상관없이 말함" }];
+    for (let lv = att.withhold_level || 1; lv <= (att.levels || []).length; lv++) opts.push({ value: lv, label: withholdText(lv) });
+    if (!opts.some((o) => o.value === current)) opts.push({ value: current, label: withholdText(current) });
+    return opts;
+  }
+
+  // 플레이어가 밑줄 칠 구절: 진술의 낱말을 눌러서 정한다
+  function drawClauseBox(box, sess, st, ch, pick = {}) {
+    const redraw = (next = {}) => drawClauseBox(box, sess, st, ch, next);
+    const line = String(getFieldValue(sess.file, st.sub_id, "line", st.line) || "");
+    const answerId = getFieldValue(sess.file, ch.sub_id, "clause_id", ch.clause_id || "");
+    const list = (st.clauses || []).map((kl) => {
+      const text = String(getFieldValue(sess.file, kl.sub_id, "text", kl.text) || "");
+      const at = text ? line.indexOf(text) : -1;
+      const id = getFieldValue(sess.file, kl.sub_id, "id", kl.id);
+      return { kl, id, text, at, end: at + text.length, isAnswer: id === answerId };
+    });
+    const words = [...line.matchAll(/\S+/g)].map((m) => ({ text: m[0], at: m.index, end: m.index + m[0].length }));
+    const setAnswer = (id) =>
+      setFieldValue(sess.file, ch.sub_id, "clause_id", id, ch.clause_id || "", "string_name", "PackedStringArray", { delete_if_empty: true });
+
+    const addClause = () => {
+      const usedIds = st.clauses.map((kl) => kl.id);
+      const ids = TresCore.interviewIds;
+      const nextId = ids ? ids.nextChildId(st.id, "k", usedIds) : `${st.id}-k${String(st.clauses.length + 1).padStart(2, "0")}`;
+      const subBase = `Clause_${ids ? ids.interviewResName(nextId) : nextId.replace(/-/g, "_")}`;
+      const usedSubs = sess.statements.flatMap((x) => (x.clauses || []).map((kl) => kl.sub_id));
+      const subId = ids ? ids.uniqueSubName(subBase, usedSubs) : nextUniqueSubId(subBase, usedSubs);
+      const kl = { sub_id: subId, id: nextId, text: "" };
+      st.clauses.push(kl);
+      pushStructuralOp({ op: "add_interview_clause", file: sess.file, statement_sub_id: st.sub_id, sub_id: subId, id: nextId, text: "" });
+      if (!answerId) setAnswer(nextId);
+      return kl;
+    };
+
+    const tapWord = (i) => {
+      if (pick.start === undefined) {
+        redraw({ ...pick, start: i });
+        return;
+      }
+      const from = words[Math.min(pick.start, i)].at;
+      const to = words[Math.max(pick.start, i)].end;
+      const text = line.slice(from, to).replace(/^["'“‘(…]+/, "").replace(/[.,?!…"'”’)]+$/, "");
+      const target = pick.adding ? null : pick.target || (list.find((x) => x.isAnswer) || list[0] || {}).kl || null;
+      const at = line.indexOf(text);
+      if (!text) return redraw(pick.adding || pick.target ? { adding: pick.adding, target: pick.target } : {});
+      if (list.some((x) => x.kl !== target && x.at >= 0 && at < x.end && at + text.length > x.at)) {
+        showToast("다른 구절과 겹쳐요. 겹치지 않게 골라 주세요.", "err");
+        redraw({ adding: pick.adding, target: pick.target });
+        return;
+      }
+      const kl = target || addClause();
+      setFieldValue(sess.file, kl.sub_id, "text", text, kl.text || "", "string");
+      renderWorkspace();
+    };
+
+    const guide = pick.start !== undefined
+      ? "끝 낱말을 누르세요. (한 낱말이면 같은 낱말을 한 번 더)"
+      : pick.adding
+      ? "추가할 구절의 첫 낱말을 누르세요."
+      : list.length
+      ? "구절을 바꾸려면 첫 낱말과 끝 낱말을 차례로 누르세요."
+      : "플레이어가 밑줄 쳐야 하는 말의 첫 낱말과 끝 낱말을 차례로 누르세요.";
+
+    box.replaceChildren(
+      el("span", { class: "field-label", text: "형사 말에서 밑줄 칠 구절" }),
+      el("div", { class: "clause-guide", text: guide }),
+      el(
+        "div",
+        { class: "clause-words" },
+        words.map((w, i) => {
+          const hit = list.find((x) => x.at >= 0 && w.at < x.end && w.end > x.at);
+          const cls = i === pick.start ? " is-start" : hit ? (hit.isAnswer ? " is-answer" : " is-other") : "";
+          return el("button", { type: "button", class: `clause-word${cls}`, text: w.text, onClick: () => tapWord(i) });
+        })
+      ),
+      ...list.map((x) =>
+        el("div", { class: `clause-row${x.text && x.at < 0 ? " is-broken" : ""}`, dataset: { fkey: editKey(sess.file, x.kl.sub_id, "text") } }, [
+          el("button", {
+            type: "button",
+            class: `opt-mark ${x.isAnswer ? "ok" : "bad"}`,
+            text: x.isAnswer ? "✓ 정답" : "정답으로",
+            disabled: x.isAnswer,
+            onClick: () => {
+              setAnswer(x.id);
+              renderWorkspace();
+            },
+          }),
+          el("span", { class: "clause-row-text", text: x.text ? `“${x.text}”` : "(비어 있음)" }),
+          x.text && x.at < 0 ? el("span", { class: "clause-row-warn", text: "⚠ 진술에 없는 말이에요" }) : null,
+          list.length > 1 || x.at < 0 ? el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "다시 고르기", onClick: () => redraw({ target: x.kl }) }) : null,
+          el("button", {
+            type: "button",
+            class: "btn btn-danger-ghost btn-sm",
+            text: "✕",
+            title: "구절 지우기",
+            "aria-label": "구절 지우기",
+            onClick: () => {
+              armUndo("구절을 지웠어요.");
+              st.clauses = st.clauses.filter((k) => k !== x.kl);
+              pushStructuralOp({ op: "remove_interview_clause", file: sess.file, statement_sub_id: st.sub_id, sub_id: x.kl.sub_id });
+              state.pendingEdits.delete(editKey(sess.file, x.kl.sub_id, "text"));
+              if (x.isAnswer) setAnswer("");
+              renderWorkspace();
+            },
+          }),
+        ])
+      ),
+      ...(list.length && !pick.adding
+        ? [el("button", { type: "button", class: "btn btn-ghost btn-sm clause-add", text: "+ 헷갈리게 할 구절 추가", onClick: () => redraw({ adding: true }) })]
+        : [])
+    );
+  }
+
   function renderInterviewsTab() {
     const iv = state.data.interviews;
     const frag = document.createDocumentFragment();
@@ -2894,6 +3050,42 @@
     );
 
     const commonMatches = matchesSearch(sess.wrong_reaction_line, sess.already_resolved_line, sess.closing_line, "공통", "마무리");
+    // 형사의 태도마다 다른 말. 태도별 글이 비어 있으면 게임은 이 면담의 말을 쓴다.
+    function renderAttitudeLines(levelProp, sessionProp, title) {
+      const att = iv.attitude_tuning;
+      const own = [];
+      const rows = [];
+      for (const lv of att.levels || []) {
+        if (!lv[levelProp] && !getFieldValue(att.file, lv.sub_id, levelProp, lv[levelProp])) {
+          own.push(lv.level_name);
+          rows.push(null);
+          continue;
+        }
+        rows.push(
+          createTextField({ file: att.file, section: lv.sub_id, prop: levelProp, label: lv.level_name, original: lv[levelProp] })
+        );
+      }
+      const sessionField = createTextField({
+        file: sess.file,
+        section: "__resource__",
+        prop: sessionProp,
+        label: own.length ? `${own.join(" · ")} — 이 면담에서만 쓰는 말` : "태도별 말이 없을 때 — 이 면담에서만 쓰는 말",
+        original: sess[sessionProp],
+      });
+      const at = rows.indexOf(null);
+      if (at >= 0) rows[at] = sessionField;
+      else rows.push(sessionField);
+      return createFoldSection({
+        key: `iv:${sess.file}:common:${levelProp}`,
+        title,
+        summary: "형사의 태도마다 다른 말",
+        children: [
+          el("div", { class: "fold-hint", text: own.length ? `'${own.join(" · ")}' 말고는 모든 면담이 함께 써요. 여기서 고치면 다른 면담도 바뀌어요.` : "모든 면담이 함께 써요. 여기서 고치면 다른 면담도 바뀌어요." }),
+          ...rows.filter(Boolean),
+        ],
+      });
+    }
+
     function renderCommonLinesCard() {
       return el("div", { class: "card" }, [
         el("div", { class: "card-header" }, [
@@ -2903,16 +3095,16 @@
           createTextField({
             file: sess.file,
             section: "__resource__",
-            prop: "wrong_reaction_line",
-            label: "틀린 증거를 냈을 때 (wrong_reaction_line)",
-            original: sess.wrong_reaction_line,
+            prop: "wrong_clause_line",
+            label: "증거는 맞고 구절이 틀렸을 때 (wrong_clause_line)",
+            original: sess.wrong_clause_line || "",
           }),
           createTextField({
             file: sess.file,
             section: "__resource__",
-            prop: "already_resolved_line",
-            label: "이미 반박한 진술에 또 냈을 때 (already_resolved_line)",
-            original: sess.already_resolved_line,
+            prop: "wrong_point_line",
+            label: "증거는 맞고 대목이 틀렸을 때 (wrong_point_line)",
+            original: sess.wrong_point_line || "",
           }),
           createTextField({
             file: sess.file,
@@ -2938,6 +3130,8 @@
             min: 0,
             max: 10,
           }),
+          renderAttitudeLines("wrong_line", "wrong_reaction_line", "틀린 증거를 냈을 때"),
+          renderAttitudeLines("repeat_line", "already_resolved_line", "이미 낸 증거를 또 냈을 때"),
         ]),
       ]);
     }
@@ -3276,10 +3470,10 @@
         const hidden = Boolean(getFieldValue(sess.file, s.sub_id, "is_hidden", s.is_hidden));
         if (hidden) {
           const src = findUnlockSourceKey(s.id);
-          const note = ownKeys.includes(src) ? "" : !src ? "  · 아직 아무 데도 연결 안 됨" : `  ⚠ 지금은 ${describeUnlockSource(src)}에 연결됨 → 고르면 이쪽으로 옮겨짐`;
-          hiddenOpts.push({ value: s.id, label: `🔒 ${s.id} — ${line}${note}` });
+          const note = ownKeys.includes(src) || !src ? "" : ` (지금은 ${describeUnlockSource(src)}에서 열림)`;
+          hiddenOpts.push({ value: s.id, label: `${s.id} — ${line}${note}`, group: "숨김 진술" });
         } else {
-          visibleOpts.push({ value: s.id, label: `${s.id} — ${line}  ⚠ 지금 보이는 진술 → 고르면 숨김으로 바뀌고 대화 흐름에서 빠짐` });
+          visibleOpts.push({ value: s.id, label: `${s.id} — ${line}`, group: "보이는 진술 (고르면 숨김으로 바뀌어요)" });
         }
       }
       return [{ value: "", label: "여는 진술 없음" }, ...hiddenOpts, ...visibleOpts];
@@ -3328,26 +3522,23 @@
       if (curHidden) {
         const curSrcKey = findUnlockSourceKey(st.id);
         const blockedIds = collectDescendantIds(st);
+        const srcCatalog = getEvidenceCatalog({ includeCrops: true });
         const srcOpts = [{ value: "", label: "(여는 조건 없음 — 아직 연결 안 됨)" }];
         for (const s of sess.statements) {
           if (blockedIds.has(s.id)) continue;
-          const sPreview = (getFieldValue(sess.file, s.sub_id, "line", s.line) || "").slice(0, 18);
           for (const c of s.challenges || []) {
             const cClue = getFieldValue(sess.file, c.sub_id, "clue_id", c.clue_id || "");
             const cIsQuiz = Boolean(c.is_quiz || (c.quiz_options && c.quiz_options.length > 0));
-            const cTag = cIsQuiz ? `객관식(${cClue || "퀴즈"})` : `증거(${cClue || "미선택"})`;
+            const cEv = cIsQuiz ? null : describeEvidenceId(cClue, srcCatalog);
             srcOpts.push({
               value: `ch:${c.sub_id}`,
-              label: `[진술 반박] 진술 ${s.id} "${sPreview}..." → ${cTag}`,
+              label: `${s.id} 반박 성공 (${cIsQuiz ? "객관식" : cEv ? cEv.name : "증거 안 정함"})`,
             });
           }
         }
         for (const c of sess.choices || []) {
-          const qText = (getFieldValue(sess.file, c.sub_id, "question", c.question) || c.id).slice(0, 26);
-          srcOpts.push({
-            value: `choice:${c.sub_id}`,
-            label: `[기자 질문] ${c.id}: ${qText}`,
-          });
+          const qText = shortText(getFieldValue(sess.file, c.sub_id, "question", c.question) || "비어 있음", 24);
+          srcOpts.push({ value: `choice:${c.sub_id}`, label: `기자 질문: ${qText}` });
         }
         const srcSel = el(
           "select",
@@ -3432,8 +3623,7 @@
           const allChIds = sess.statements.flatMap((s) => s.challenges.map((c) => c.sub_id));
           const subId = uniqueSubId("Challenge", st.id, allChIds);
           if (nextMode === "evidence") {
-            const firstEv = allEvOpts.find((o) => !o.id.startsWith("mc_"));
-            const evId = firstEv ? firstEv.id : "";
+            const evId = ""; // 직접 고르기 전에는 저장을 막는다
             const newCh = {
               sub_id: subId,
               clue_id: evId,
@@ -3544,15 +3734,13 @@
           }
           ch.quiz_options = [];
           ch.is_quiz = false;
-          const firstEv = allEvOpts.find((o) => !o.id.startsWith("mc_"));
-          if (firstEv) {
-            setFieldValue(sess.file, ch.sub_id, "clue_id", firstEv.id, ch.clue_id || "", "string_name");
-          }
+          setFieldValue(sess.file, ch.sub_id, "clue_id", "", ch.clue_id || "", "string_name");
         }
         renderWorkspace();
       });
 
-      // 설정창 본문: ① 진술 → ② 진행 조건 → ③ 반박 방법 → ④ 반박 성공 시 → ⑤ 기자 질문 → ⑥ 꼬리 질문(맨 아래)
+      // 설정창 본문(게임 진행 순서): ① 진술 → ② 반박 → ③ 꼬리 질문 → ④ 반박 성공 시 → ⑤ 기자 질문 → ⑥ 등장 · 진행 조건
+      // 반박이 없으면 ③④가 없어서 뒤 번호가 당겨진다
       const fk = (name) => `iv:${sess.file}:${st.sub_id}:${name}`;
       const curLine = getFieldValue(sess.file, st.sub_id, "line", st.line) || "";
       const curSecret = secretCheckboxWrap ? Boolean(secretCheckboxWrap.querySelector("input").checked) : false;
@@ -3560,8 +3748,6 @@
       const curRevId = ch ? getFieldValue(sess.file, ch.sub_id, "reveal_statement_id", ch.reveal_statement_id || "") : "";
       const attachedChoices = choicesByStmtId.get(st.id) || [];
       const sections = [];
-      const flowChips = [];
-      const addFlowChip = (key, text, tone = "") => flowChips.push({ key, text, tone });
 
       const plainCheck = (input, text, hint = "") =>
         el("label", { class: "check-line" }, [
@@ -3655,6 +3841,31 @@
       }
 
       // ① 형사 진술
+      const lineField = createTextField({
+        file: sess.file,
+        section: st.sub_id,
+        prop: "line",
+        label: "형사가 하는 말 (line)",
+        original: st.line,
+      });
+      const brokenNotice = el("div", { class: "clause-broken-notice", role: "alert" });
+      let redrawClauses = null;
+      const refreshClauses = () => {
+        const broken = ch && !isQuiz ? brokenClausesOf(sess, st) : [];
+        brokenNotice.replaceChildren(
+          ...(broken.length
+            ? [
+                el("span", { text: `⚠ 밑줄 칠 구절 ${broken.map((b) => `“${b}”`).join(", ")}이(가) 진술에서 사라졌어요.` }),
+                el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "구절 다시 고르기", onClick: () => openFoldSection(lineField.closest(".card"), fk("resolve")) }),
+              ]
+            : [])
+        );
+        if (redrawClauses) redrawClauses();
+      };
+      lineField.addEventListener("input", refreshClauses);
+      lineField.addEventListener("click", (e) => {
+        if (e.target.closest(".revert-btn")) refreshClauses();
+      });
       sections.push(
         createFoldSection({
           key: fk("line"),
@@ -3662,28 +3873,21 @@
           title: "형사 진술",
           summary: curLine ? `“${shortText(curLine, 48)}”` : "(대사 비어 있음)",
           defaultOpen: true,
-          children: [
-            createTextField({
-              file: sess.file,
-              section: st.sub_id,
-              prop: "line",
-              label: "형사가 하는 말 (line)",
-              original: st.line,
-            }),
-          ],
+          children: [lineField, brokenNotice],
         })
       );
 
-      // ② 진행 조건
+      // ⑥ 등장 · 진행 조건 (맨 끝에 붙임)
       const condParts = [];
       if (curHidden) condParts.push(findUnlockSourceKey(st.id) ? "숨김 (여는 조건 있음)" : "숨김 (여는 조건 없음)");
       if (curBlocksAdvance) condParts.push("반박해야 넘어감");
       if (curSecret) condParts.push("비밀 진술");
-      if (condParts.length) addFlowChip(fk("cond"), `🔒 ${condParts.join(" · ")}`, "warn");
-      sections.push(
+      const curWithheld = Number(getFieldValue(sess.file, st.sub_id, "withheld_at_attitude", st.withheld_at_attitude || 0));
+      if (curWithheld > 0) condParts.push(withholdText(curWithheld));
+      const condSection = (
         createFoldSection({
           key: fk("cond"),
-          num: "2",
+          num: ch ? "6" : "4",
           title: "등장 · 진행 조건",
           summary: condParts.length ? condParts.join(" · ") : "조건 없음 — 순서대로 등장, 자유롭게 넘어감",
           tone: curHidden && !findUnlockSourceKey(st.id) ? "warn" : "",
@@ -3710,15 +3914,25 @@
             createSelectField({
               file: sess.file,
               section: st.sub_id,
+              prop: "withheld_at_attitude",
+              label: "형사의 태도에 따라 (withheld_at_attitude)",
+              original: st.withheld_at_attitude || 0,
+              kind: "int",
+              options: withholdOptions(curWithheld),
+              onAfterChange: () => renderWorkspace(),
+            }),
+            createSelectField({
+              file: sess.file,
+              section: st.sub_id,
               prop: "requires_broken_stage",
-              label: "먼저 무너져야 하는 법정 증언 번호 (requires_broken_stage, -1이면 조건 없음)",
+              label: "법정에서 먼저 무너져야 하는 증인 (requires_broken_stage)",
               original: st.requires_broken_stage ?? -1,
               kind: "int",
               options: [
-                { value: -1, label: "조건 없음 (-1)" },
+                { value: -1, label: "조건 없음" },
                 ...((state.data.court && state.data.court.stages) || []).map((cst, idx) => ({
                   value: idx,
-                  label: `Stage ${idx} (${cst.round_number}R · ${cst.witness_name || cst.sub_id})`,
+                  label: `법정 ${cst.round_number}회차 · ${cst.witness_name || "이름 없음"}`,
                 })),
               ],
             }),
@@ -3752,7 +3966,6 @@
         const names = correctNames(ch.quiz_options || []);
         resolveSummary = `객관식 ${(ch.quiz_options || []).length}개 — 정답: ${names.length ? names.join(", ") : "없음"}`;
       }
-      addFlowChip(fk("resolve"), ch ? (isQuiz ? "📝 객관식" : `🗂 ${shortText(evName(curClueId) || "증거 안 고름", 16)}`) : "반박 없음", ch ? "" : "muted");
 
       const resolveChildren = [
         el("div", { class: "field-row" }, [
@@ -3764,145 +3977,67 @@
       if (ch && !isQuiz) {
         const cropOpt = allEvOpts.find((o) => o.id === curClueId && o.cropOf);
         const photoHasCrops = allEvOpts.some((o) => o.cropOf && o.cropOf === curClueId);
+        const evidenceField = createEvidencePickerField({
+          file: sess.file,
+          section: ch.sub_id,
+          prop: "clue_id",
+          label: "정답 증거 (clue_id)",
+          original: ch.clue_id || "",
+          includeCrops: true,
+          placeholder: "정답 증거 고르기 (꼭 골라야 해요)",
+          onAfterChange: () => {
+            // 다른 증거로 바꾸면 이전 증거의 대목은 비운다
+            const next = getFieldValue(sess.file, ch.sub_id, "clue_id", ch.clue_id || "");
+            const point = getFieldValue(sess.file, ch.sub_id, "point_id", ch.point_id || "");
+            const owner = point ? evidencePoints().find((x) => x.id === point) : null;
+            if (owner && owner.evidence !== basePhotoOf(next)) {
+              setFieldValue(sess.file, ch.sub_id, "point_id", "", ch.point_id || "", "string_name", "PackedStringArray", { delete_if_empty: true });
+              showToast("증거가 바뀌어서 정답 대목을 비웠어요.", "ok");
+            }
+            renderWorkspace();
+          },
+        });
+        evidenceField.dataset.fkey = editKey(sess.file, ch.sub_id, "clue_id");
+        resolveChildren.push(evidenceField);
         if (cropOpt || photoHasCrops) {
           resolveChildren.push(
             el("div", {
               class: "fold-hint",
-              text: cropOpt
-                ? "핵심 부분을 정답으로 지정했어요. 플레이어가 사진에서 이 영역을 표시해 만든 확대 증거를 내야 통과하고, 사진 전체를 내면 통과하지 않아요."
-                : "사진 전체를 정답으로 지정했어요. 사진이나 그 사진의 어떤 핵심 부분 확대 증거를 내도 통과해요. 특정 영역만 통과시키려면 목록에서 ↳ [핵심 부분]을 고르세요.",
+              text: cropOpt ? "이 부분을 확대한 증거를 내야 통과해요. 사진 전체로는 통과하지 않아요." : "사진 전체나 그 사진의 확대 증거, 어느 쪽을 내도 통과해요.",
             })
           );
         }
 
         // 구절 ↔ 지점 짝 제시 (Story 233)
         st.clauses = st.clauses || [];
-        const curClauseId = getFieldValue(sess.file, ch.sub_id, "clause_id", ch.clause_id || "");
         const curPointId = getFieldValue(sess.file, ch.sub_id, "point_id", ch.point_id || "");
-        const allPointOpts = [{ value: "", label: "(대목 안 정함 — 증거만 내면 됨)" }];
-        const seenPoints = new Set();
-        const rdPoints = (state.data.rediscovery && state.data.rediscovery.points) || [];
-        for (const pt of rdPoints) {
-          const pid = getFieldValue(state.data.rediscovery.file, pt.sub_id, "point_id", pt.point_id || "");
-          if (!pid || seenPoints.has(pid)) continue;
-          seenPoints.add(pid);
-          const pTxt = getFieldValue(state.data.rediscovery.file, pt.sub_id, "text", pt.text || "");
-          const pEv = getFieldValue(state.data.rediscovery.file, pt.sub_id, "evidence_id", pt.evidence_id || "");
-          allPointOpts.push({ value: pid, label: `[기록 대목] ${pid} (${pEv}) — ${shortText(pTxt, 24)}` });
+        const base = basePhotoOf(curClueId);
+        const points = evidencePoints();
+        const mine = points.filter((x) => x.evidence === base);
+        const pointOpts = [{ value: "", label: "안 정함 (증거만 내면 돼요)" }, ...mine.map((x) => ({ value: x.id, label: shortText(x.text, 30) }))];
+        if (curPointId && !mine.some((x) => x.id === curPointId)) {
+          const other = points.find((x) => x.id === curPointId);
+          pointOpts.push({ value: curPointId, label: `⚠ 다른 증거의 대목: ${shortText(other ? other.text : curPointId, 22)}` });
         }
-        for (const ph of state.photoRegionsDraft || []) {
-          for (const reg of ph.regions || []) {
-            const fullId = reg.region_id && reg.region_id.includes("__") ? reg.region_id : `${ph.clue_id}__${reg.region_id}`;
-            if (!fullId || seenPoints.has(fullId)) continue;
-            seenPoints.add(fullId);
-            allPointOpts.push({ value: fullId, label: `[사진 부분] ${fullId} — ${shortText(reg.crop_name || reg.memo_text || "", 24)}` });
-          }
+        const clauseBox = el("div", { class: "clause-box" });
+        redrawClauses = () => drawClauseBox(clauseBox, sess, st, ch);
+        if (mine.length || curPointId) {
+          resolveChildren.push(
+            createSelectField({
+              file: sess.file,
+              section: ch.sub_id,
+              prop: "point_id",
+              label: "증거에서 짚어야 하는 대목 (point_id)",
+              original: ch.point_id || "",
+              options: pointOpts,
+              kind: "string_name",
+              onAfterChange: () => renderWorkspace(),
+            })
+          );
+        } else if (curClueId) {
+          resolveChildren.push(el("div", { class: "fold-hint", text: "이 증거에는 짚을 대목이 없어서 증거만 내면 돼요. 대목은 '사진 핵심 부분'이나 '다시 볼 기록'에서 만들어요." }));
         }
-        if (curPointId && !seenPoints.has(curPointId)) {
-          allPointOpts.splice(1, 0, { value: curPointId, label: `[목록에 없음 · 확인 필요] ${curPointId}` });
-        }
-
-        const clauseOpts = [{ value: "", label: "(구절 안 정함)" }];
-        for (const kl of st.clauses) {
-          const kId = getFieldValue(sess.file, kl.sub_id, "id", kl.id);
-          const kTxt = getFieldValue(sess.file, kl.sub_id, "text", kl.text);
-          clauseOpts.push({ value: kId, label: `${kId}: ${shortText(kTxt, 32)}` });
-        }
-        if (curClauseId && !st.clauses.some((kl) => getFieldValue(sess.file, kl.sub_id, "id", kl.id) === curClauseId)) {
-          clauseOpts.splice(1, 0, { value: curClauseId, label: `[목록에 없음 · 확인 필요] ${curClauseId}` });
-        }
-
-        const clauseBox = el("div", { class: "sub-block", style: "background:#f6f1e7; margin-top:10px; border:1px solid #e3dac8;" }, [
-          el("div", { style: "display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;" }, [
-            el("strong", { style: "font-size:12.5px;", text: `🔗 형사 말의 구절과 증거의 대목 짝짓기 (구절 ${st.clauses.length}개)` }),
-            el("button", {
-              type: "button",
-              class: "btn btn-ghost btn-sm",
-              text: "+ 구절 추가",
-              onClick: () => {
-                const usedIds = st.clauses.map((kl) => kl.id);
-                const nextId = TresCore.interviewIds
-                  ? TresCore.interviewIds.nextChildId(st.id, "k", usedIds)
-                  : `${st.id}-k${String(st.clauses.length + 1).padStart(2, "0")}`;
-                const subBase = `Clause_${(TresCore.interviewIds ? TresCore.interviewIds.interviewResName(nextId) : nextId.replace(/-/g, "_"))}`;
-                const usedSubs = sess.statements.flatMap((s) => (s.clauses || []).map((kl) => kl.sub_id));
-                const subId = TresCore.interviewIds ? TresCore.interviewIds.uniqueSubName(subBase, usedSubs) : nextUniqueSubId(subBase, usedSubs);
-                const newKl = { sub_id: subId, id: nextId, text: "" };
-                st.clauses.push(newKl);
-                pushStructuralOp({ op: "add_interview_clause", file: sess.file, statement_sub_id: st.sub_id, sub_id: subId, id: nextId, text: "" });
-                if (!curClauseId) {
-                  setFieldValue(sess.file, ch.sub_id, "clause_id", nextId, ch.clause_id || "", "string_name", "PackedStringArray", { delete_if_empty: true });
-                }
-                renderWorkspace();
-              },
-            }),
-          ]),
-          ...st.clauses.map((kl) => {
-            const kId = getFieldValue(sess.file, kl.sub_id, "id", kl.id);
-            return el("div", { style: "display:flex; gap:6px; align-items:center; margin-bottom:6px;" }, [
-              el("span", { class: "tag tag-id", text: kId }),
-              (() => {
-                const inp = el("input", {
-                  type: "text",
-                  class: "field-input",
-                  style: "flex:1;",
-                  placeholder: "진술 안에서 밑줄 칠 구절 텍스트",
-                  value: getFieldValue(sess.file, kl.sub_id, "text", kl.text || ""),
-                });
-                inp.addEventListener("change", () => {
-                  setFieldValue(sess.file, kl.sub_id, "text", inp.value, kl.text || "", "string");
-                });
-                inp.dataset.fkey = editKey(sess.file, kl.sub_id, "text");
-                return inp;
-              })(),
-              el("button", {
-                type: "button",
-                class: "btn btn-danger-ghost btn-sm",
-                text: "삭제",
-                onClick: () => {
-                  if (!confirm(`구절 ${kId}을(를) 삭제할까요?`)) return; armUndo("구절을 지웠어요.");
-                  st.clauses = st.clauses.filter((x) => x.sub_id !== kl.sub_id);
-                  pushStructuralOp({ op: "remove_interview_clause", file: sess.file, statement_sub_id: st.sub_id, sub_id: kl.sub_id });
-                  if (getFieldValue(sess.file, ch.sub_id, "clause_id", ch.clause_id || "") === kId) {
-                    setFieldValue(sess.file, ch.sub_id, "clause_id", "", ch.clause_id || "", "string_name", "PackedStringArray", { delete_if_empty: true });
-                  }
-                  renderWorkspace();
-                },
-              }),
-            ]);
-          }),
-          createSelectField({
-            file: sess.file,
-            section: ch.sub_id,
-            prop: "clause_id",
-            label: "정답 구절 (clause_id)",
-            original: ch.clause_id || "",
-            options: clauseOpts,
-            kind: "string_name",
-          }),
-          createSelectField({
-            file: sess.file,
-            section: ch.sub_id,
-            prop: "point_id",
-            label: "정답 대목 (point_id)",
-            original: ch.point_id || "",
-            options: allPointOpts,
-            kind: "string_name",
-          }),
-        ]);
         resolveChildren.push(clauseBox);
-        resolveChildren.push(
-          createEvidencePickerField({
-            file: sess.file,
-            section: ch.sub_id,
-            prop: "clue_id",
-            label: "정답 증거 (clue_id)",
-            original: ch.clue_id || "",
-            includeCrops: true,
-            placeholder: "정답 증거 고르기",
-            onAfterChange: () => renderWorkspace(),
-          })
-        );
       } else if (ch && isQuiz) {
         resolveChildren.push(
           createTextField({
@@ -3914,7 +4049,7 @@
             multiline: false,
             placeholder: "예: 이 상황에서 기자로서 어떻게 반박할까?",
           }),
-          el("div", { class: "fold-hint", text: `보기 ${(ch.quiz_options || []).length}개 · 진술이 나오면 보기가 바로 떠요. 법정에서 쓰는 id: ${curClueId || `mc_${st.id}`}` })
+          el("div", { class: "fold-hint", text: `보기 ${(ch.quiz_options || []).length}개 · 진술이 나오면 보기가 바로 떠요.` })
         );
         for (const opt of ch.quiz_options || []) {
           resolveChildren.push(
@@ -3968,23 +4103,24 @@
       sections.push(
         createFoldSection({
           key: fk("resolve"),
-          num: "3",
+          num: "2",
           title: "반박 방법",
           summary: resolveSummary,
-          defaultOpen: true,
+          tone: ch && !isQuiz && (!curClueId || brokenClausesOf(sess, st).length) ? "warn" : "",
           actions: resolveActions,
           children: resolveChildren,
         })
       );
 
-      let followUpSection = null; // 꼬리 질문은 설정창 맨 아래에 둠
+      refreshClauses();
+      let followUpSection = null; // 꼬리 질문은 반박 바로 다음
       if (ch) {
-        // ⑥ 꼬리 질문 (아래에서 sections 맨 끝에 붙임)
+        // ③ 꼬리 질문
         if (!ch.follow_up) {
           followUpSection = (
             createFoldSection({
               key: fk("followup"),
-              num: "6",
+              num: "3",
               title: "꼬리 질문",
               summary: "없음 — 반박하면 바로 성공 처리",
               tone: "muted",
@@ -4134,7 +4270,6 @@
           const fuOptScored = (fu.witnesses || []).filter((w) => scoreText(getFieldValue(sess.file, w.sub_id, "suspect_scores", w.suspect_scores || {}))).length;
           if (fuScore) fuSummaryParts.push(`🎯 통과 시 ${fuScore}`);
           if (fuOptScored) fuSummaryParts.push(`🎯 보기 ${fuOptScored}개에 점수`);
-          addFlowChip(fk("followup"), `💬 꼬리질문 ${fuMode !== "evidence" ? `(${fuNames[0] ? shortText(fuNames[0], 10) : "정답 없음"})` : ""}`.trim());
 
           const fuChildren = [
             el("div", { class: "field-row" }, [
@@ -4246,7 +4381,7 @@
           followUpSection = (
             createFoldSection({
               key: fk("followup"),
-              num: "6",
+              num: "3",
               title: "꼬리 질문",
               summary: fuSummaryParts.join(" · "),
               actions: [
@@ -4295,12 +4430,13 @@
           );
         }
 
+        if (followUpSection) sections.push(followUpSection);
+
         // ④ 반박 성공 시
         const chScore = scoreText(getFieldValue(sess.file, ch.sub_id, "suspect_scores", ch.suspect_scores || {}));
         const resultParts = [curRevId ? `열림: ${curRevId}` : "여는 진술 없음", chScore ? `🎯 ${chScore}` : "점수 변동 없음"];
         const reactionEmpty = isReactionEmpty(sess.file, ch);
         if (reactionEmpty) resultParts.unshift("⚠ 형사 반응 비어 있음");
-        addFlowChip(fk("result"), `${reactionEmpty ? "" : "✓ "}${resultParts.join(" · ")}`, reactionEmpty ? "warn" : "ok");
         sections.push(
           createFoldSection({
             key: fk("result"),
@@ -4318,7 +4454,7 @@
               }),
               el("div", {
                 class: "fold-hint",
-                text: "숨김 진술은 처음엔 안 보이다가 이 반박에 성공하면 나타나는 진술이에요. 흐름 화면에서 이 진술 아래에 점선으로 매달려요. (대화 순서상 다음 말은 맨 아래 '다음 순서에 진술 끼워넣기'를 쓰세요.)",
+                text: "성공하면 숨어 있던 진술을 하나 열 수 있어요. 열린 진술은 흐름 화면에서 이 진술 아래에 매달려요.",
               }),
               createSelectField({
                 file: sess.file,
@@ -4355,7 +4491,7 @@
                   : el("button", {
                       type: "button",
                       class: "btn btn-ghost btn-sm",
-                      text: "+ 숨김 진술 새로 만들기 (이 진술 아래에 매달림)",
+                      text: "+ 숨김 진술 새로 만들기",
                       onClick: () => createLinkedHiddenStatement(st, ch.sub_id, ch.reveal_statement_id, `진술 ${st.id} 반박`),
                     }),
               ]),
@@ -4430,7 +4566,7 @@
                   el("button", {
                     type: "button",
                     class: "btn btn-ghost btn-sm",
-                    text: "+ 숨김 진술 새로 만들기 (이 진술 아래에 매달림)",
+                    text: "+ 숨김 진술 새로 만들기",
                     onClick: () => createLinkedHiddenStatement(st, cc.sub_id, cc.reveal_statement_id, `기자 질문 ${cc.id}`),
                   }),
                 ])
@@ -4479,11 +4615,10 @@
           }
         }
       }
-      if (attachedChoices.length) addFlowChip(fk("choices"), `💬 기자 질문 ${attachedChoices.length}개`);
       sections.push(
         createFoldSection({
           key: fk("choices"),
-          num: "5",
+          num: ch ? "5" : "3",
           title: "기자 질문",
           summary: attachedChoices.length
             ? attachedChoices.map((cc) => shortText(getFieldValue(sess.file, cc.sub_id, "question", cc.question) || "(비어 있음)", 14)).join(" / ")
@@ -4520,23 +4655,9 @@
         })
       );
 
-      if (followUpSection) sections.push(followUpSection);
+      sections.push(condSection);
 
-      // 맨 위 흐름 요약 줄 (게임 진행 순서: 반박 → 꼬리 질문 → 성공 결과): 누르면 해당 섹션을 펼치고 이동
-      const flowBar = el("div", { class: "flow-bar" });
-      flowChips.forEach((c, i) => {
-        if (i > 0) flowBar.appendChild(el("span", { class: "flow-arrow", text: "→" }));
-        flowBar.appendChild(
-          el("button", {
-            type: "button",
-            class: `flow-chip${c.tone ? ` ${c.tone}` : ""}`,
-            text: c.text,
-            onClick: () => openFoldSection(cardEl, c.key),
-          })
-        );
-      });
-
-      const body = el("div", { class: "card-body fold-stack" }, [flowBar, ...sections]);
+      const body = el("div", { class: "card-body fold-stack" }, sections);
 
       if (ch && includeNestedChildren) {
         const nestedChild = curRevId && stmtById.has(curRevId) && !renderedIds.has(curRevId) ? stmtById.get(curRevId) : null;
@@ -4839,6 +4960,7 @@
         getFieldValue(sess.file, st.sub_id, "blocks_advance_until_resolved", Boolean(st.blocks_advance_until_resolved))
       );
       const isSecret = isMainSess && secretSet.has(st.id);
+      const curWithheld = Number(getFieldValue(sess.file, st.sub_id, "withheld_at_attitude", st.withheld_at_attitude || 0));
       const dirty = hasSectionDirty(sess.file, collectStmtSections(st));
       const isSelected = curSel && curSel.type === "statement" && curSel.subId === st.sub_id;
       const attachedChoices = choicesByStmtId.get(st.id) || [];
@@ -4922,6 +5044,7 @@
             }),
             curBlocks ? el("span", { class: "tag tag-warn", text: "🔒 반박 필수" }) : null,
             isSecret ? el("span", { class: "tag tag-ok", text: "⭐ 비밀" }) : null,
+            curWithheld > 0 ? el("span", { class: "tag tag-warn", text: "🤐 태도 조건", title: withholdText(curWithheld) }) : null,
             dirty ? el("span", { class: "node-dirty-dot", title: "수정됨" }) : null,
           ]),
           el("div", {
@@ -5395,7 +5518,7 @@
                 { value: -1, label: "없음 (-1)" },
                 ...court.stages.map((cst, idx) => ({
                   value: idx,
-                  label: `Stage ${idx} (${cst.round_number}R · ${cst.witness_name || cst.sub_id})`,
+                  label: `법정 ${cst.round_number}회차 · ${cst.witness_name || "이름 없음"}`,
                 })),
               ],
             }),
@@ -6838,7 +6961,7 @@
   function renderExtraTextsTab() {
     const frag = document.createDocumentFragment();
     const extraFiles = (state.data.extra_texts || [])
-      .map((f) => ({ ...f, sections: (f.sections || []).map((s) => ({ ...s, fields: (s.fields || []).filter((x) => !isHiddenExtra(x)) })).filter((s) => s.fields.length) }))
+      .map((f) => ({ ...f, sections: (f.sections || []).map((s) => ({ ...s, fields: (s.fields || []).filter((x) => !isHiddenExtra(x, f.file)) })).filter((s) => s.fields.length) }))
       .filter((f) => f.sections.length);
     const totalFields = extraFiles.reduce(
       (acc, f) => acc + (f.sections || []).reduce((sAcc, s) => sAcc + (s.fields || []).length, 0),
@@ -7658,7 +7781,7 @@
       const rd = d.rediscovery;
       store.push({ icon: "🔁", label: "다시 볼 기록", count: rd.points.length + rd.items.length + rd.keywords.length, tab: "rediscovery" });
     }
-    const extraCount = (d.extra_texts || []).reduce((n, f) => n + (f.sections || []).reduce((m, s) => m + (s.fields || []).filter((x) => !isHiddenExtra(x)).length, 0), 0);
+    const extraCount = (d.extra_texts || []).reduce((n, f) => n + (f.sections || []).reduce((m, s) => m + (s.fields || []).filter((x) => !isHiddenExtra(x, f.file)).length, 0), 0);
     store.push({ icon: "✨", label: "기타 문구", count: extraCount, tab: "extra_texts" });
     return [
       { label: "이야기 순서", items: story },
@@ -7835,13 +7958,41 @@
         }
       }
     }
+    const mainIdx = mainInterviewIndex();
+    const ivNav = (sessionIdx, type, subId) => ({ tab: "interviews", interviewSubTab: sessionIdx, dialogueViewMode: "node", selectedInterviewNode: { sessionIdx, type, subId } });
+    const att = d.interviews.attitude_tuning;
+    for (const lv of att.levels || []) {
+      const where = `공통 대사 · 형사 태도 ${lv.level_name}`;
+      more(att.file, lv.sub_id, "wrong_line", lv.wrong_line, "틀린 증거를 냈을 때", where, ivNav(mainIdx, "common", "__resource__"));
+      more(att.file, lv.sub_id, "repeat_line", lv.repeat_line, "같은 증거를 또 냈을 때", where, ivNav(mainIdx, "common", "__resource__"));
+    }
+    d.interviews.sessions.forEach((sess, idx) => {
+      for (const st of sess.statements) {
+        const where = `${sess.title} · 진술 ${st.id}`;
+        const nav = ivNav(idx, "statement", st.sub_id);
+        for (const ch of (st.challenges || []).slice(0, 1)) {
+          more(sess.file, ch.sub_id, "quiz_prompt", ch.quiz_prompt, "객관식 질문", where, nav);
+          const fu = ch.follow_up;
+          const presents = fu && String(getFieldValue(sess.file, fu.sub_id, "present_option_text", fu.present_option_text) || "").trim();
+          const showsWitnesses = fu && (!presents || String(getFieldValue(sess.file, fu.sub_id, "witness_option_text", fu.witness_option_text) || "").trim());
+          for (const o of [...(ch.quiz_options || []), ...((showsWitnesses && fu.witnesses) || [])]) {
+            if (getFieldValue(sess.file, o.sub_id, "is_correct", o.is_correct)) more(sess.file, o.sub_id, "success_line", o.success_line, "고르면 형사 답변", where, nav);
+            else more(sess.file, o.sub_id, "detective_line", o.detective_line, "오답을 고르면 받아치는 대사", where, nav);
+          }
+          if (presents) {
+            more(sess.file, fu.sub_id, "present_option_text", fu.present_option_text, "증거 더 내기 버튼 문구", where, nav);
+            more(sess.file, fu.sub_id, "present_success_line", fu.present_success_line, "증거를 더 낸 뒤 형사 반응", where, nav);
+          }
+        }
+      }
+    });
     for (const cs of d.field.timeline.cutscenes) {
       more(d.field.timeline.file, cs.sub_id, "photo_card_caption", cs.photo_card_caption, "촬영 카드에 적힌 글", `장면 · ${cs.speaker}`, { tab: "field", fieldSubTab: "timeline" });
     }
     for (const entry of d.extra_texts || []) {
       for (const sec of entry.sections || []) {
         for (const f of sec.fields || []) {
-          if (!EXTRA_OPTIONAL_PROPS.has(f.prop) || isHiddenExtra(f)) continue;
+          if (!EXTRA_OPTIONAL_PROPS.has(f.prop) || isHiddenExtra(f, entry.file)) continue;
           const where = `기타 문구 · ${extraFileName(entry.file)}`;
           const nav = { tab: "extra_texts" };
           if (f.kind === "string_array") moreLines(entry.file, sec.section, f.prop, f.value, extraFieldName(f.prop), where, nav);
@@ -8139,8 +8290,8 @@
     chars_root: "인물 그림 폴더",
     wrong_clause_line: "구절이 틀렸을 때 되묻는 말",
     success_line: "맞혔을 때 기자의 말",
-    fallback_reaction_line: "준비된 반응이 없을 때 형사의 말",
-    fallback_line: "준비된 답이 없을 때의 말",
+    fallback_reaction_line: "법정 조건이 안 맞을 때 형사 반응",
+    fallback_line: "법정 조건이 안 맞을 때 형사의 말",
     empty_refill_line: "필름이 떨어졌다고 하면 하는 말",
     recess_skipped_line: "휴정을 건너뛸 때의 말",
     recess_no_more_line: "더 낼 자료가 없을 때의 말",
@@ -8168,7 +8319,7 @@
     "field/eunha_floor1": "현장 1층",
     "field/eunha_floor2": "현장 2층",
     "field/eunha_floor3": "현장 3층",
-    "interviews/attitude_tuning": "형사의 태도별 말",
+    "interviews/attitude_tuning": "형사의 태도 이름",
     "interviews/detective_eunha_first": "형사 면담",
     "interviews/recess_eunha_first": "1차 휴정 면담",
     "interviews/recess_eunha_second": "2차 휴정 면담",
@@ -8179,7 +8330,10 @@
     return EXTRA_FILE_NAMES[key] || key;
   };
   // 파일 경로는 글이 아니라서 보여 주지 않는다 (바꾸면 그림이 깨짐)
-  const isHiddenExtra = (f) => typeof f.value === "string" && f.value.startsWith("res://");
+  // 면담 화면(공통 대사 · 보기)에서 고치는 글도 여기서는 뺀다
+  const INTERVIEW_SCREEN_PROPS = new Set(["wrong_line", "repeat_line", "wrong_clause_line", "wrong_point_line", "success_line"]);
+  const isHiddenExtra = (f, file = "") =>
+    (typeof f.value === "string" && f.value.startsWith("res://")) || (file.startsWith("assets/data/interviews/") && INTERVIEW_SCREEN_PROPS.has(f.prop));
   const EXTRA_OPTIONAL_PROPS = new Set([
     "success_line", "fallback_reaction_line", "fallback_line", "empty_refill_line",
     "recess_skipped_line", "recess_no_more_line", "level_name", "wrong_line", "repeat_line", "floor_label",
@@ -8311,6 +8465,8 @@
       text(file, "__resource__", "wrong_reaction_line", sess.wrong_reaction_line, "틀린 증거 반응", sess.title, common);
       text(file, "__resource__", "already_resolved_line", sess.already_resolved_line, "이미 반박한 진술 반응", sess.title, common);
       text(file, "__resource__", "closing_line", sess.closing_line, "면담 마무리 대사", sess.title, common);
+      text(file, "__resource__", "wrong_clause_line", sess.wrong_clause_line, "구절이 틀렸을 때 되묻는 말", sess.title, common);
+      text(file, "__resource__", "wrong_point_line", sess.wrong_point_line, "대목이 틀렸을 때 되묻는 말", sess.title, common);
       const stmtIds = new Set(sess.statements.map((s) => s.id));
       for (const st of sess.statements) {
         const where = `${sess.title} · 진술 ${st.id}`;
@@ -8477,7 +8633,7 @@
     for (const entry of d.extra_texts || []) {
       for (const sec of entry.sections || []) {
         for (const f of sec.fields || []) {
-          if (EXTRA_OPTIONAL_PROPS.has(f.prop) || isHiddenExtra(f)) continue;
+          if (EXTRA_OPTIONAL_PROPS.has(f.prop) || isHiddenExtra(f, entry.file)) continue;
           const name = extraFieldName(f.prop);
           const where = `기타 문구 · ${extraFileName(entry.file)}`;
           const nav = at("extra_texts");
@@ -8627,6 +8783,16 @@
               });
             }
           }
+          const quizLike = ch.is_quiz || (ch.quiz_options && ch.quiz_options.length > 0);
+          if (!quizLike) {
+            const clue = getFieldValue(sess.file, ch.sub_id, "clue_id", ch.clue_id || "");
+            const report = (text) => problems.push({ sessionIdx, session: sess.title, stmt: st, text, fold: "resolve" });
+            if (!clue) report(`진술 ${st.id}의 정답 증거를 아직 고르지 않았어요.`);
+            for (const text of brokenClausesOf(sess, st)) report(`진술 ${st.id}의 구절 “${text}”이(가) 진술에 없어요. 구절을 다시 골라 주세요.`);
+            const point = getFieldValue(sess.file, ch.sub_id, "point_id", ch.point_id || "");
+            const owner = point && clue ? evidencePoints().find((x) => x.id === point) : null;
+            if (owner && owner.evidence !== basePhotoOf(clue)) report(`진술 ${st.id}의 정답 대목이 정답 증거에 없는 대목이에요. 대목을 다시 골라 주세요.`);
+          }
           // Story 233: clause_id & point_id integrity
           const cid = getFieldValue(sess.file, ch.sub_id, "clause_id", ch.clause_id || "");
           if (cid && !clauseIds.has(cid)) {
@@ -8683,6 +8849,7 @@
       if (pr.stmt) {
         state.selectedInterviewNode = { sessionIdx: pr.sessionIdx, type: "statement", subId: pr.stmt.sub_id };
         state.flashNodeSub = pr.stmt.sub_id;
+        if (pr.fold) state.uiOpen.set(`iv:${state.data.interviews.sessions[pr.sessionIdx].file}:${pr.stmt.sub_id}:${pr.fold}`, true);
       }
       renderWorkspace();
     };
