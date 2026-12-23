@@ -899,6 +899,9 @@ window.TresCore = (() => {
       ["소지품", boardRel, "tab_manuscript_text", "원고지 탭 이름", false],
       ["소지품", boardRel, "empty_notebook_text", "수첩 탭이 비었을 때", false],
       ["소지품", boardRel, "empty_recorder_text", "녹음기 탭이 비었을 때", false],
+      ["소지품", boardRel, "recorder_play_text", "녹음 재생 버튼", false],
+      ["소지품", boardRel, "recorder_pause_text", "재생 중인 녹음을 멈추는 버튼", false],
+      ["소지품", boardRel, "recorder_unheard_text", "아직 듣지 않은 녹음의 안내", false],
       ["소지품", boardRel, "empty_photo_text", "사진첩 탭이 비었을 때", false],
       ["사건 발생", startFloor && startFloor.file, "scream_text", "비명", false],
       ["사진 찍기", photoRel, "prompt_focus", "찍을 때 안내 (단계마다 따로 정하지 않으면)", false],
@@ -1618,6 +1621,7 @@ window.TresCore = (() => {
       "return_clue", "appear_clue", "culprit_clue_id", "wrong_suspect_clue_id",
       "clause_id", "point_id", "correct_chip_id", "unlock_target", "paragraph_id", "axis",
       "line_marked", "fallback_line_marked", "correct_pieces", "correct_phrases",
+      "digit_syllables", "short_pause_marks", // 녹음 재생의 읽기 규칙이라 고칠 문구가 아니다
     ]);
 
     const extra_texts = [];
