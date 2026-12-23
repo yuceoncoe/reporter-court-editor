@@ -365,7 +365,7 @@
     const same =
       kind === "score_dict"
         ? JSON.stringify(normalizeScoreDict(value)) === JSON.stringify(normalizeScoreDict(original))
-        : kind === "string_array" || kind === "string_name_array"
+        : kind === "string_array" || kind === "string_name_array" || kind === "int_array"
           ? JSON.stringify(value) === JSON.stringify(original)
           : value === original;
     if (same) {
@@ -1438,6 +1438,14 @@
   // -------------------------------------------------------------------------
   // Reusable Field Components
   // -------------------------------------------------------------------------
+  // 대사 한 줄의 [흔들림·진동] 체크 (story 252). 데이터에서는 글 속성 P 옆의 P_shake예요.
+  function createShakeCheck(fkey, checked, onChange) {
+    const box = el("input", { type: "checkbox", checked });
+    box.dataset.fkey = fkey;
+    box.addEventListener("change", () => onChange(box.checked));
+    return el("label", { class: "checkbox-row shake-check" }, [box, el("span", { text: "흔들림·진동" })]);
+  }
+
   function createTextField({
     file,
     section,
@@ -1448,9 +1456,12 @@
     limit = LIMITS.dialogue,
     placeholder = "",
     mirror = null, // { prop, original }: 같은 글을 함께 써 넣을 다른 칸
+    shake, // 저장된 표시(true/false). 주면 [흔들림·진동] 체크가 붙어요
   }) {
     const current = getFieldValue(file, section, prop, original);
-    const dirty = isFieldDirty(file, section, prop);
+    const shakeProp = `${prop}_shake`;
+    const isDirty = () => isFieldDirty(file, section, prop) || isFieldDirty(file, section, shakeProp);
+    const dirty = isDirty();
     const counterInfo = formatCounter(current, limit);
     const counterEl = el("span", { class: counterInfo.cls, text: counterInfo.text });
     const revertBtn = el("button", {
@@ -1474,20 +1485,33 @@
     inputEl.value = current || "";
     inputEl.dataset.fkey = editKey(file, section, prop);
 
+    const paintDirty = () => {
+      const nowDirty = isDirty();
+      row.classList.toggle("field-dirty", nowDirty);
+      revertBtn.style.display = nowDirty ? "" : "none";
+    };
+    const setShake = (on) => {
+      setFieldValue(file, section, shakeProp, on, shake, "flag");
+      paintDirty();
+    };
+    const shakeCheck =
+      shake === undefined
+        ? null
+        : createShakeCheck(editKey(file, section, shakeProp), getFieldValue(file, section, shakeProp, shake), setShake);
+
     const row = el("div", { class: `field-row${dirty ? " field-dirty" : ""}` }, [
       el("div", { class: "field-label-bar" }, [
         fieldLabel(label),
         el("div", { class: "field-meta" }, [counterEl, revertBtn]),
       ]),
       inputEl,
+      shakeCheck,
     ]);
 
     const sync = (val) => {
       setFieldValue(file, section, prop, val, original, "string");
       if (mirror) setFieldValue(file, section, mirror.prop, val, mirror.original, "string");
-      const nowDirty = isFieldDirty(file, section, prop);
-      row.classList.toggle("field-dirty", nowDirty);
-      revertBtn.style.display = nowDirty ? "" : "none";
+      paintDirty();
       const ci = formatCounter(val, limit);
       counterEl.className = ci.cls;
       counterEl.textContent = ci.text;
@@ -1497,6 +1521,10 @@
     revertBtn.addEventListener("click", () => {
       inputEl.value = original || "";
       sync(original || "");
+      if (shakeCheck) {
+        shakeCheck.querySelector("input").checked = shake;
+        setShake(shake);
+      }
     });
 
     return row;
@@ -1754,14 +1782,20 @@
     fixedLabels = null,
     allowAddRemove = true,
     onAfterChange = null,
+    shake, // 저장된 표시(0부터 센 줄 번호 목록). 주면 줄마다 [흔들림·진동] 체크가 붙어요
   }) {
+    const shakeProp = `${prop}_shake`;
+    const marksNow = () => getFieldValue(file, section, shakeProp, shake);
+    const setMarks = (next) =>
+      setFieldValue(file, section, shakeProp, [...next].sort((a, b) => a - b), shake, "int_array");
+    const isDirty = () => isFieldDirty(file, section, prop) || isFieldDirty(file, section, shakeProp);
     const origArr = Array.isArray(original) ? original : [];
     const wrapper = el("div", { class: "field-row", dataset: { fkey: editKey(file, section, prop) } });
 
     function renderList() {
       wrapper.innerHTML = "";
       const currentArr = [...getFieldValue(file, section, prop, origArr)];
-      const dirty = isFieldDirty(file, section, prop);
+      const dirty = isDirty();
       wrapper.className = `field-row${dirty ? " field-dirty" : ""}`;
 
       const revertBtn = el("button", {
@@ -1771,6 +1805,7 @@
         style: dirty ? "" : "display:none",
         onClick: () => {
           setFieldValue(file, section, prop, [...origArr], origArr, "string_array", arrayKind);
+          if (shake) setMarks(shake);
           if (onAfterChange) onAfterChange([...origArr]);
           renderList();
         },
@@ -1812,7 +1847,7 @@
           next[idx] = ta.value;
           setFieldValue(file, section, prop, next, origArr, "string_array", arrayKind);
           if (onAfterChange) onAfterChange(next);
-          const nowDirty = isFieldDirty(file, section, prop);
+          const nowDirty = isDirty();
           wrapper.classList.toggle("field-dirty", nowDirty);
           revertBtn.style.display = nowDirty ? "" : "none";
           const c2 = formatCounter(ta.value, limit);
@@ -1831,6 +1866,8 @@
                 const next = [...getFieldValue(file, section, prop, origArr)];
                 next.splice(idx, 1);
                 setFieldValue(file, section, prop, next, origArr, "string_array", arrayKind);
+                // 지운 줄 뒤의 표시는 한 줄씩 당겨서 원래 줄에 붙어 있게 해요
+                if (shake) setMarks(marksNow().filter((i) => i !== idx).map((i) => (i > idx ? i - 1 : i)));
                 renderList();
               },
             })
@@ -1845,7 +1882,17 @@
             }),
             el("div", { class: "line-item-body" }, [
               ta,
-              el("div", { class: "field-meta", style: "margin-top:3px; justify-content:flex-end;" }, [counterEl]),
+              el("div", { class: "field-meta", style: "margin-top:3px; justify-content:flex-end;" }, [
+                shake
+                  ? createShakeCheck(`${editKey(file, section, shakeProp)}|${idx}`, marksNow().includes(idx), (on) => {
+                      const others = marksNow().filter((i) => i !== idx);
+                      setMarks(on ? [...others, idx] : others);
+                      wrapper.classList.toggle("field-dirty", isDirty());
+                      revertBtn.style.display = isDirty() ? "" : "none";
+                    })
+                  : null,
+                counterEl,
+              ]),
             ]),
             delBtn,
           ])
@@ -2246,6 +2293,7 @@
           original: step.text,
           multiline: true,
           limit: LIMITS.dialogue,
+          shake: step.kind === 0 ? undefined : step.text_shake,
         }),
         step.note
           ? createTextField({
@@ -2458,6 +2506,7 @@
                 prop: "transition_lines",
                 label: "시간대 전환 전 기자 독백 (transition_lines)",
                 original: ph.transition_lines || [],
+                shake: ph.transition_lines_shake,
               }),
               createTextField({
                 file: tl.file,
@@ -2498,6 +2547,7 @@
                 prop: "lines",
                 label: "장면 대사 (lines)",
                 original: cs.lines,
+                shake: cs.lines_shake,
               }),
               createTextField({
                 file: tl.file,
@@ -2559,6 +2609,7 @@
             prop: "greeting_lines",
             label: "첫인사 대사 (greeting_lines)",
             original: p.greeting_lines,
+            shake: p.greeting_lines_shake,
           }),
           createTextField({
             file: floor.file,
@@ -2567,6 +2618,7 @@
             label: "다시 말 걸었을 때 (resume_line)",
             original: p.resume_line,
             multiline: true,
+            shake: p.resume_line_shake,
           }),
           createArrayField({
             file: floor.file,
@@ -2574,6 +2626,7 @@
             prop: "leave_lines",
             label: "잠시 자리 비울 때 (leave_lines)",
             original: p.leave_lines,
+            shake: p.leave_lines_shake,
           }),
           createArrayField({
             file: floor.file,
@@ -2581,6 +2634,7 @@
             prop: "farewell_lines",
             label: "모든 질문 완료 후 작별 (farewell_lines)",
             original: p.farewell_lines,
+            shake: p.farewell_lines_shake,
           }),
           createTextField({
             file: floor.file,
@@ -2589,6 +2643,7 @@
             label: "대화 완료 후 반복 대사 (repeat_line)",
             original: p.repeat_line,
             multiline: true,
+            shake: p.repeat_line_shake,
           }),
         ]);
 
@@ -2624,6 +2679,7 @@
               original: q.label,
               multiline: false,
               limit: LIMITS.question,
+              shake: q.label_shake,
             }),
             createArrayField({
               file: floor.file,
@@ -2631,6 +2687,7 @@
               prop: "lines",
               label: "답변 대사 (lines)",
               original: q.lines,
+              shake: q.lines_shake,
             }),
             createClueEvidencePicker({
               file: floor.file,
@@ -2646,6 +2703,7 @@
                   prop: "variant_lines",
                   label: "다른 시간대의 답변 (variant_lines)",
                   original: q.variant_lines,
+                  shake: q.variant_lines_shake,
                 })
               : null,
             q.has_post_clue
@@ -2655,6 +2713,7 @@
                   prop: "post_clue_lines",
                   label: "증거를 얻은 뒤의 답변 (post_clue_lines)",
                   original: q.post_clue_lines,
+                  shake: q.post_clue_lines_shake,
                 })
               : null,
           ]);
@@ -2676,6 +2735,10 @@
                   lines: [""],
                   variant_lines: [],
                   post_clue_lines: [],
+                  label_shake: false,
+                  lines_shake: [],
+                  variant_lines_shake: [],
+                  post_clue_lines_shake: [],
                   has_variant: false,
                   has_post_clue: false,
                   evidence_id: "",
@@ -2740,6 +2803,7 @@
             prop: "lines",
             label: "조사했을 때 (lines)",
             original: obj.lines,
+            shake: obj.lines_shake,
           }),
           createTextField({
             file: floor.file,
@@ -2748,7 +2812,19 @@
             label: "다시 조사했을 때 (repeat_line)",
             original: obj.repeat_line,
             multiline: true,
+            shake: obj.repeat_line_shake,
           }),
+          obj.has_empty_refill_line
+            ? createTextField({
+                file: floor.file,
+                section: obj.sub_id,
+                prop: "empty_refill_line",
+                label: "필름이 떨어졌다고 하면 하는 말 (empty_refill_line)",
+                original: obj.empty_refill_line,
+                multiline: true,
+                shake: obj.empty_refill_line_shake,
+              })
+            : null,
           createClueEvidencePicker({
             file: floor.file,
             section: obj.sub_id,
@@ -2777,6 +2853,7 @@
                     label: "이 상태에서 조사했을 때 (line)",
                     original: st.line,
                     multiline: true,
+                    shake: st.line_shake,
                   })
                 : null,
               st.has_result_lines
@@ -2786,6 +2863,7 @@
                     prop: "result_lines",
                     label: "조사한 뒤 이어지는 대사 (result_lines)",
                     original: st.result_lines,
+                    shake: st.result_lines_shake,
                   })
                 : null,
             ])
@@ -2863,6 +2941,7 @@
         prop: "monologue_lines",
         label: "찍고 나서 기자 혼잣말 (비우면 없음)",
         original: sh.monologue_lines,
+        shake: sh.monologue_lines_shake,
       }),
     ]);
   }
@@ -2898,6 +2977,7 @@
                 prop: t.prop,
                 label: `${t.label} (${t.prop})`,
                 original: t.value,
+                shake: t.shake,
                 multiline: t.multiline,
                 limit: t.multiline ? LIMITS.dialogue : LIMITS.short,
               })
@@ -8744,6 +8824,10 @@
         const where = `${fl.floor_label} · ${o.display_name || o.id}`;
         text(f, o.sub_id, "display_name", o.display_name, "사물 이름", where, nav);
         lines(f, o.sub_id, "lines", o.lines, "조사 대사", where, nav);
+        if (o.has_empty_refill_line && visit) {
+          const value = get(f, o.sub_id, "empty_refill_line", o.empty_refill_line);
+          visit(editKey(f, o.sub_id, "empty_refill_line"), "필름이 떨어졌다고 하면 하는 말", where, nav, value);
+        }
         for (const st of o.phase_states) {
           const sw = `${where} · 상태 ${st.sub_id}`;
           if (st.line && !st.gives_evidence) text(f, st.sub_id, "line", st.line, "이 상태의 조사 대사", sw, nav);

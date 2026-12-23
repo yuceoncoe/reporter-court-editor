@@ -428,6 +428,12 @@ window.TresCore = (() => {
       return raw === null ? def : raw.trim().toLowerCase() === "true";
     }
 
+    // 흔들림·진동 표시: PackedInt32Array(0, 2) = 0부터 센 줄 번호
+    getIntArray(key) {
+      const m = /^PackedInt32Array\(([^)]*)\)$/.exec((this.getRaw(key) || "").trim());
+      return m ? m[1].split(",").map((v) => parseInt(v, 10)).filter((v) => !Number.isNaN(v)) : [];
+    }
+
     getStringArray(key) {
       const raw = this.getRaw(key);
       return raw === null ? [[], "PackedStringArray"] : parseGdStringArray(raw);
@@ -737,6 +743,7 @@ window.TresCore = (() => {
           kind: sec.getInt("kind", 1),
           speaker: sec.getString("speaker"),
           text: sec.getString("text"),
+          text_shake: sec.getBool("text_shake"),
           note: sec.getString("note"),
           image_path: imgPath,
           image_url: urlOf(imgPath),
@@ -767,7 +774,11 @@ window.TresCore = (() => {
                 sub_id: qid,
                 id: qsec.getStringName("id", qid),
                 label: qsec.getString("label"),
+                label_shake: qsec.getBool("label_shake"),
                 lines: qsec.getStringArray("lines")[0],
+                lines_shake: qsec.getIntArray("lines_shake"),
+                variant_lines_shake: qsec.getIntArray("variant_lines_shake"),
+                post_clue_lines_shake: qsec.getIntArray("post_clue_lines_shake"),
                 variant_lines: qsec.getStringArray("variant_lines")[0],
                 post_clue_lines: qsec.getStringArray("post_clue_lines")[0],
                 has_variant: qsec.getRaw("variant_lines") !== null,
@@ -788,9 +799,14 @@ window.TresCore = (() => {
             last_phase: psec.getInt("last_phase", 0),
             greeting_lines: psec.getStringArray("greeting_lines")[0],
             leave_lines: psec.getStringArray("leave_lines")[0],
+            greeting_lines_shake: psec.getIntArray("greeting_lines_shake"),
+            leave_lines_shake: psec.getIntArray("leave_lines_shake"),
             resume_line: psec.getString("resume_line"),
+            resume_line_shake: psec.getBool("resume_line_shake"),
             farewell_lines: psec.getStringArray("farewell_lines")[0],
+            farewell_lines_shake: psec.getIntArray("farewell_lines_shake"),
             repeat_line: psec.getString("repeat_line"),
+            repeat_line_shake: psec.getBool("repeat_line_shake"),
             questions,
           };
         })
@@ -812,7 +828,9 @@ window.TresCore = (() => {
                 gives_evidence: ssec.getBool("gives_evidence", false),
                 photo_shot_id: ssec.getStringName("photo_shot_id"),
                 line: ssec.getString("line"),
+                line_shake: ssec.getBool("line_shake"),
                 result_lines: ssec.getStringArray("result_lines")[0],
+                result_lines_shake: ssec.getIntArray("result_lines_shake"),
                 has_result_lines: ssec.getRaw("result_lines") !== null,
               };
             })
@@ -822,7 +840,12 @@ window.TresCore = (() => {
             id: osec.getStringName("id", oid),
             display_name: osec.getString("display_name"),
             lines: osec.getStringArray("lines")[0],
+            lines_shake: osec.getIntArray("lines_shake"),
             repeat_line: osec.getString("repeat_line"),
+            repeat_line_shake: osec.getBool("repeat_line_shake"),
+            empty_refill_line: osec.getString("empty_refill_line"),
+            empty_refill_line_shake: osec.getBool("empty_refill_line_shake"),
+            has_empty_refill_line: osec.getRaw("empty_refill_line") !== null,
             clue_path: doc.resolveExtPath(osec.getRaw("clue")),
             phase_states,
           };
@@ -850,6 +873,7 @@ window.TresCore = (() => {
             sub_id: pid,
             time_label: sec.getString("time_label"),
             transition_lines: sec.getStringArray("transition_lines")[0],
+            transition_lines_shake: sec.getIntArray("transition_lines_shake"),
             card_line: sec.getString("card_line"),
           });
         }
@@ -863,6 +887,7 @@ window.TresCore = (() => {
             floor_id: sec.getStringName("floor_id"),
             speaker: sec.getString("speaker"),
             lines: sec.getStringArray("lines")[0],
+            lines_shake: sec.getIntArray("lines_shake"),
             photo_card_caption: sec.getString("photo_card_caption"),
           });
         }
@@ -923,7 +948,9 @@ window.TresCore = (() => {
       if (!doc) continue;
       const raw = doc.getResource().getRaw(prop);
       if (raw === null) continue;
-      acquire_texts.push({ group, file: rel, section: "__resource__", prop, label, multiline, value: parseGdString(raw) });
+      const item = { group, file: rel, section: "__resource__", prop, label, multiline, value: parseGdString(raw) };
+      if (prop === "scream_text") item.shake = doc.getResource().getBool("scream_text_shake");
+      acquire_texts.push(item);
     }
 
     const photo_shots = { file: photoRel, shots: [] };
@@ -938,6 +965,7 @@ window.TresCore = (() => {
           clue_path: photoDoc.resolveExtPath(sec.getRaw("clue")),
           success_line: sec.getString("success_line"),
           monologue_lines: sec.getStringArray("monologue_lines")[0],
+          monologue_lines_shake: sec.getIntArray("monologue_lines_shake"),
           monologue_speaker: sec.getString("monologue_speaker"),
           stages: parseGdSubRefs(sec.getRaw("stages"))
             .map((tid) => {
@@ -1509,7 +1537,7 @@ window.TresCore = (() => {
         }
       }
       for (const o of fl.objects) {
-        for (const k of ["display_name", "lines", "repeat_line"]) mark(fl.file, o.sub_id, k);
+        for (const k of ["display_name", "lines", "repeat_line", "empty_refill_line"]) mark(fl.file, o.sub_id, k);
         for (const st of o.phase_states) {
           for (const k of ["line", "result_lines"]) mark(fl.file, st.sub_id, k);
         }
@@ -2683,6 +2711,14 @@ window.TresCore = (() => {
       } else if (edit.kind === "string_name_array") {
         const items = (edit.value || []).map((v) => String(v || "").trim()).filter(Boolean);
         sec.setRaw(edit.prop, `Array[StringName]([${items.map(formatGdStringName).join(", ")}])`);
+      } else if (edit.kind === "flag") {
+        // 흔들림·진동 표시(한 줄): 꺼져 있으면 속성을 남기지 않아요
+        if (edit.value) sec.setRaw(edit.prop, "true");
+        else sec.deleteKey(edit.prop);
+      } else if (edit.kind === "int_array") {
+        const nums = (edit.value || []).map((v) => parseInt(v, 10));
+        if (nums.length) sec.setRaw(edit.prop, `PackedInt32Array(${nums.join(", ")})`);
+        else sec.deleteKey(edit.prop);
       } else if (edit.kind === "int") {
         sec.setRaw(edit.prop, String(parseInt(edit.value, 10) || 0));
       } else if (edit.kind === "float") {
@@ -2873,6 +2909,7 @@ window.TresCore = (() => {
         add("현장-사물", fl.file, obj.sub_id, "display_name", "", `${ol} 이름`, obj.display_name);
         obj.lines.forEach((l, i) => add("현장-사물", fl.file, obj.sub_id, "lines", String(i), `${ol} 조사[${i + 1}]`, l, "string_array"));
         add("현장-사물", fl.file, obj.sub_id, "repeat_line", "", `${ol} 반복`, obj.repeat_line);
+        if (obj.has_empty_refill_line) add("현장-사물", fl.file, obj.sub_id, "empty_refill_line", "", `${ol} 필름 재지급`, obj.empty_refill_line);
         for (const st of obj.phase_states) {
           if (st.line) add("현장-사물", fl.file, st.sub_id, "line", "", `${ol} 상태(${st.sub_id})`, st.line);
           st.result_lines.forEach((l, i) => add("현장-사물", fl.file, st.sub_id, "result_lines", String(i), `${ol} 상태결과(${st.sub_id})[${i + 1}]`, l, "string_array"));
