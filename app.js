@@ -81,6 +81,12 @@
     root.querySelectorAll("textarea").forEach(fitTextarea);
   }
 
+  // 형사가 되묻는 진술: 내밀 증거가 있고 객관식이 아닌 진술
+  function askAgainApplies(st) {
+    const challenges = st.challenges || [];
+    return challenges.length > 0 && !challenges.some((c) => c.is_quiz || (c.quiz_options || []).length > 0);
+  }
+
   function el(tag, attrs = {}, children = []) {
     const wrap = isWrapInput(tag, attrs);
     const node = wrap ? makeWrapInput() : document.createElement(tag);
@@ -1186,7 +1192,7 @@
 
       const modeSelect = el("select", { class: "field-input" }, [
         el("option", { value: "none", text: "증거를 주지 않는다", selected: mode === "none" }),
-        el("option", { value: "clue", text: "수첩 증거를 준다", selected: mode === "clue" }),
+        el("option", { value: "clue", text: "소지품에 증거를 넣어 준다", selected: mode === "clue" }),
         allowRecorder
           ? el("option", { value: "recorder", text: "대화를 녹음 증거로 준다", selected: mode === "recorder" })
           : null,
@@ -1496,6 +1502,247 @@
     return row;
   }
 
+  // -------------------------------------------------------------------------
+  // Story 247: "/"로 끊는 글, 나뉜 조각 미리 보기, 정답 조각 고르기
+  // -------------------------------------------------------------------------
+  const cutPreviews = new Set();
+
+  // 화면에 붙어 있는 미리 보기를 지금 값으로 다시 그려요.
+  function refreshCutPreviews() {
+    for (const view of [...cutPreviews]) {
+      if (!view.node.isConnected) cutPreviews.delete(view);
+      else view.draw();
+    }
+  }
+  document.addEventListener("change", refreshCutPreviews);
+
+  function liveCutView(node, draw) {
+    cutPreviews.add({ node, draw });
+    draw();
+    return node;
+  }
+
+  function liveStatement(sess, st) {
+    const get = (prop, orig) => getFieldValue(sess.file, st.sub_id, prop, orig || "");
+    const clauses = (st.clauses || []).map((kl) => ({
+      id: getFieldValue(sess.file, kl.sub_id, "id", kl.id),
+      text: getFieldValue(sess.file, kl.sub_id, "text", kl.text || ""),
+    }));
+    const marks = [get("line_marked", st.line_marked), get("fallback_line_marked", st.fallback_line_marked)];
+    const lines = [{ caption: "형사가 하는 말", text: get("line", st.line) }];
+    if (st.has_fallback_line) lines.push({ caption: "대신할 말", text: get("fallback_line", st.fallback_line) });
+    return {
+      clauses,
+      lines: lines
+        .filter((l) => TresCore.textCuts.strip(l.text))
+        .map((l) => ({ ...l, pieces: TresCore.textCuts.statementPieces(l.text, clauses, marks) })),
+    };
+  }
+
+  function memoMarkEdit(clue) {
+    const rd = state.data.rediscovery;
+    return {
+      file: rd.file,
+      section: "__resource__",
+      prop: `memo_marks:${clue.id}`,
+      kind: "dict_entry",
+      original: (rd.memo_marks || {})[clue.id] || "",
+    };
+  }
+
+  function liveMemo(clue) {
+    const get = (prop) => getFieldValue(clue.file, "__resource__", prop, clue[prop] || "");
+    const body = get("memo_text") || get("description");
+    const mark = memoMarkEdit(clue);
+    return { body, phrases: TresCore.textCuts.memoPhrases(body, getFieldValue(mark.file, mark.section, mark.prop, mark.original)) };
+  }
+
+  function pieceChips(pieces, onPick = null) {
+    return el(
+      "div",
+      { class: "cut-chips" },
+      pieces.map((pc) =>
+        onPick
+          ? el("button", {
+              type: "button",
+              class: `cut-chip${pc.on ? " on" : ""}`,
+              "aria-pressed": pc.on ? "true" : "false",
+              text: pc.on ? `✓ ${pc.text}` : pc.text,
+              onClick: () => onPick(pc.text),
+            })
+          : el("span", { class: "cut-chip", text: pc.text })
+      )
+    );
+  }
+
+  // 게임에서 눌리는 조각 그대로예요. rows(): [{caption, pieces}]
+  function createPiecePreview(rows) {
+    const box = el("div", { class: "cut-preview" });
+    let drawn = "";
+    return liveCutView(box, () => {
+      const now = rows();
+      // 달라진 것이 없으면 그대로 둬요. 글 칸을 벗어날 때(change) 다시 만들면 누르던 것이 사라져요.
+      const signature = JSON.stringify(now.map((r) => [r.caption, r.pieces.map((pc) => pc.text)]));
+      if (signature === drawn) return;
+      drawn = signature;
+      box.replaceChildren(
+        ...now.map((row) =>
+          el("div", {}, [el("div", { class: "cut-caption", text: `${row.caption} · 나뉘는 조각 ${row.pieces.length}개` }), pieceChips(row.pieces)])
+        )
+      );
+    });
+  }
+
+  // 정답 조각 고르기. model(chosen): {rows: [{caption, pieces: [{text, on}]}], note}. 줄마다 ✓가 하나는 남아요.
+  function createAnswerPicker({ title, file, section, prop, original, model }) {
+    const box = el("div", { class: "cut-preview cut-answers" });
+    box.dataset.fkey = editKey(file, section, prop);
+    let drawn = "";
+    const chosenNow = () => getFieldValue(file, section, prop, original);
+    const store = (next) => {
+      setFieldValue(file, section, prop, next, original, "string_array", "PackedStringArray", { delete_if_empty: true });
+      refreshCutPreviews();
+    };
+    const onTexts = (rows) => new Set(rows.flatMap((r) => r.pieces).filter((pc) => pc.on).map((pc) => pc.text));
+    const pick = (text) => {
+      const { rows } = model(chosenNow());
+      const on = onTexts(rows);
+      if (on.has(text)) {
+        on.delete(text);
+        const emptied = rows.some((r) => r.pieces.some((pc) => pc.text === text) && !r.pieces.some((pc) => on.has(pc.text)));
+        if (emptied) {
+          showToast("정답은 하나 이상 있어야 해요. 다른 것을 먼저 고른 다음 꺼 주세요.", "err");
+          return;
+        }
+      } else {
+        on.add(text);
+      }
+      const texts = [...new Set(rows.flatMap((r) => r.pieces.map((pc) => pc.text)))];
+      // 저장된 고르기가 없었고 기본 정답과 같아지면 아무것도 새로 적지 않아요.
+      const byDefault = onTexts(model([]).rows);
+      const isDefault = !original.length && texts.every((t) => byDefault.has(t) === on.has(t));
+      store(isDefault ? [] : texts.filter((t) => on.has(t)));
+    };
+    const draw = () => {
+      const chosen = chosenNow();
+      const { rows, note } = model(chosen);
+      const signature = JSON.stringify([note, chosen, isFieldDirty(file, section, prop), rows.map((r) => [r.caption, r.pieces.map((pc) => [pc.text, pc.on])])]);
+      if (signature === drawn) return;
+      drawn = signature;
+      box.classList.toggle("field-dirty", isFieldDirty(file, section, prop));
+      box.replaceChildren(
+        el("div", { class: "cut-title", text: title }),
+        ...rows.map((row) => el("div", {}, [el("div", { class: "cut-caption", text: row.caption }), pieceChips(row.pieces, pick)])),
+        el("div", { class: "cut-caption", text: note }),
+        ...(chosen.length
+          ? [el("button", { type: "button", class: "btn btn-ghost btn-sm cut-reset", text: "직접 고른 것 지우고 기본 정답으로", onClick: () => store([]) })]
+          : [])
+      );
+    };
+    return liveCutView(box, draw);
+  }
+
+  const LAST_ANSWER_NOTE = " ✓가 하나는 있어야 해서 마지막 ✓는 끌 수 없어요. 바꾸려면 새것을 먼저 켜고 끄세요.";
+
+  // 진술: 게임의 판정(interview_session.gd _clause_matches)과 같은 순서로 지금 정답을 보여 줘요.
+  function statementAnswerModel(sess, st, ch, chosen) {
+    const { clauses, lines } = liveStatement(sess, st);
+    const clauseId = getFieldValue(sess.file, ch.sub_id, "clause_id", ch.clause_id || "");
+    const clause = clauses.find((c) => c.id === clauseId);
+    const sources = new Set();
+    const rows = lines.map((line) => {
+      let isOn = () => true;
+      let source = "any";
+      if (line.pieces.some((pc) => chosen.includes(pc.text))) {
+        isOn = (pc) => chosen.includes(pc.text);
+        source = "chosen";
+      } else if (clauseId && clause && TresCore.textCuts.clausesIn(clauses, line.text).includes(clause)) {
+        isOn = (pc) => pc.id === clauseId || Boolean(pc.span && TresCore.textCuts.overlaps(pc.span, line.text, clause.text));
+        source = "clause";
+      }
+      sources.add(source);
+      return { caption: line.caption, pieces: line.pieces.map((pc) => ({ text: pc.text, on: isOn(pc) })) };
+    });
+    let note = "✓ 표시한 조각 중 하나를 고르면 정답이에요." + LAST_ANSWER_NOTE;
+    if (sources.has("clause")) note += " 지금은 '정답 구절'에 맞춰 표시했어요. 조각을 누르면 직접 고른 것이 앞서요.";
+    if (sources.has("any")) note += " 모두 ✓인 줄은 어느 조각을 골라도 정답이에요. 정답이 아닌 조각을 눌러 끄세요.";
+    return { rows, note };
+  }
+
+  // 메모: interview_session.gd _point_matches와 같아요.
+  function memoAnswerModel(sess, ch, clue, chosen) {
+    const { body, phrases } = liveMemo(clue);
+    const rd = state.data.rediscovery;
+    const points = (rd.points || [])
+      .map((pt) => ({
+        id: getFieldValue(rd.file, pt.sub_id, "point_id", pt.point_id || ""),
+        evidence: getFieldValue(rd.file, pt.sub_id, "evidence_id", pt.evidence_id || ""),
+        text: getFieldValue(rd.file, pt.sub_id, "text", pt.text || ""),
+      }))
+      .filter((pt) => pt.evidence === clue.id && pt.text);
+    const pointOf = (phrase) => {
+      const whole = points.find((pt) => phrase.text.includes(pt.text));
+      const cut = phrase.span && points.find((pt) => TresCore.textCuts.overlaps(phrase.span, body, pt.text));
+      return (whole || cut || {}).id || "other";
+    };
+    const pointId = getFieldValue(sess.file, ch.sub_id, "point_id", ch.point_id || "");
+    const byHand = phrases.some((pc) => chosen.includes(pc.text));
+    const pieces = phrases.map((pc) => ({ text: pc.text, on: byHand ? chosen.includes(pc.text) : !pointId || pointOf(pc) === pointId }));
+    let note = "✓ 표시한 문구 중 하나에 밑줄을 그으면 정답이에요." + LAST_ANSWER_NOTE;
+    if (!byHand && pointId) note += " 지금은 '정답 대목'에 맞춰 표시했어요. 문구를 누르면 직접 고른 것이 앞서요.";
+    if (!byHand && !pointId) note += " 지금은 모두 ✓라서 어느 문구든 정답이에요. 정답이 아닌 문구를 눌러 끄세요.";
+    if (pieces.length && !pieces.some((pc) => pc.on)) note = "'정답 대목'에 맞는 문구가 없어서 게임에서 맞힐 수 없어요. 문구를 하나 이상 골라야 저장할 수 있어요.";
+    return { rows: [{ caption: `메모 문구 ${pieces.length}개`, pieces }], note };
+  }
+
+  // 반박의 정답 증거가 메모면 그 증거를, 아니면 null
+  function memoClueOf(sess, ch) {
+    const id = getFieldValue(sess.file, ch.sub_id, "clue_id", ch.clue_id || "");
+    const clue = (state.data.clues || []).find((c) => c.id === id);
+    return clue && Number(getFieldValue(clue.file, "__resource__", "kind", clue.kind)) === 5 ? clue : null;
+  }
+
+  // "/"로 끊을 자리를 표시하는 글 칸. 게임에 보이는 글(prop)과 표시한 글(mark)을 따로 저장해요.
+  function createCutField({ file, section, prop, label, original, mark, limit = LIMITS.dialogue }) {
+    const textNow = () => getFieldValue(file, section, prop, original || "");
+    const markNow = () => getFieldValue(mark.file, mark.section, mark.prop, mark.original);
+    const isDirty = () => isFieldDirty(file, section, prop) || isFieldDirty(mark.file, mark.section, mark.prop);
+    const shown = () => TresCore.textCuts.view(textNow(), markNow());
+    const counter = el("span", {});
+    const revertBtn = el("button", { class: "revert-btn", text: "↺ 되돌리기", type: "button" });
+    const input = el("textarea", { class: "field-textarea", rows: Math.min(6, Math.max(2, Math.ceil(shown().length / 42) + shown().split("\n").length - 1)) });
+    input.value = shown();
+    input.dataset.fkey = editKey(file, section, prop);
+    const row = el("div", { class: "field-row" }, [
+      el("div", { class: "field-label-bar" }, [fieldLabel(label), el("div", { class: "field-meta" }, [counter, revertBtn])]),
+      input,
+      el("div", { class: "cut-caption", text: "끊을 자리에 /를 넣어요. 게임에는 보이지 않아요. 글자 /를 쓰려면 //로 적어요. /가 없으면 문장 부호로 나뉘어요." }),
+    ]);
+    const paint = () => {
+      const ci = formatCounter(textNow(), limit);
+      counter.className = ci.cls;
+      counter.textContent = ci.text;
+      row.classList.toggle("field-dirty", isDirty());
+      revertBtn.style.display = isDirty() ? "" : "none";
+    };
+    const store = (text, marked) => {
+      setFieldValue(file, section, prop, text, original || "", "string");
+      setFieldValue(mark.file, mark.section, mark.prop, marked, mark.original, mark.kind, "PackedStringArray", { delete_if_empty: true });
+      paint();
+      refreshCutPreviews();
+    };
+    input.addEventListener("input", () => {
+      const read = TresCore.textCuts.read(input.value);
+      store(read.text, read.marked);
+    });
+    revertBtn.addEventListener("click", () => {
+      store(original || "", mark.original);
+      input.value = shown();
+    });
+    paint();
+    return row;
+  }
+
   function createArrayField({
     file,
     section,
@@ -1728,7 +1975,7 @@
           el("h2", { text: "증거 · 인물" }),
           el("p", {
             class: "section-desc",
-            text: "수첩에 나오는 증거와 인물의 이름, 설명, 사진을 고치는 곳이에요. 여기서 만든 증거를 현장·면담·법정에서 골라 써요.",
+            text: "소지품에 나오는 증거와 인물의 이름, 설명, 사진을 고치는 곳이에요. 여기서 만든 증거를 현장·면담·법정에서 골라 써요.",
           }),
         ]),
         el("button", { class: "btn btn-primary", text: "+ 새 증거 추가", onClick: promptNewClue }),
@@ -1890,16 +2137,17 @@
       }
       if (curKind === 5) {
         fields.appendChild(
-          createTextField({
+          createCutField({
             file: clue.file,
             section: "__resource__",
             prop: "memo_text",
             label: "목격 메모 본문 (memo_text)",
             original: clue.memo_text,
-            multiline: true,
+            mark: memoMarkEdit(clue),
             limit: LIMITS.description,
           })
         );
+        fields.appendChild(createPiecePreview(() => [{ caption: "메모 (정답은 면담 화면의 반박에서 골라요)", pieces: liveMemo(clue).phrases }]));
       }
 
       const bodyContent =
@@ -2624,7 +2872,7 @@
     frag.appendChild(
       el("p", {
         class: "section-desc",
-        text: "증거를 얻을 때마다 공통으로 나오는 문구예요. 증거 이름과 설명은 '증거·인물'에서, 사물마다 다른 대사와 사진 혼잣말은 각 층의 사물 카드에서 고쳐요.",
+        text: "증거를 얻을 때마다 공통으로 나오는 문구와 소지품 화면의 문구예요. 증거 이름과 설명은 '증거·인물'에서, 사물마다 다른 대사와 사진 혼잣말은 각 층의 사물 카드에서 고쳐요.",
       })
     );
     const groups = new Map();
@@ -2999,6 +3247,10 @@
               id: stId,
               line: "",
               is_hidden: false,
+              ask_again_line: "",
+              has_ask_again_line: false,
+              skip_answer: "",
+              has_skip_answer: false,
               blocks_advance_line: "",
               has_blocks_advance_line: false,
               challenges: [],
@@ -3193,7 +3445,7 @@
       });
       const attachedChoices = choicesByStmtId.get(st.id) || [];
       const choiceTexts = attachedChoices.flatMap((c) => [c.id, c.question, c.answer_line]);
-      if (matchesSearch(st.id, st.line, st.blocks_advance_line, chTexts, choiceTexts)) return true;
+      if (matchesSearch(st.id, st.line, st.fallback_line, st.ask_again_line, st.skip_answer, st.blocks_advance_line, chTexts, choiceTexts)) return true;
       for (const c of st.challenges) {
         const revId = getFieldValue(sess.file, c.sub_id, "reveal_statement_id", c.reveal_statement_id || "");
         if (revId && stmtById.has(revId) && statementOrDescendantMatches(stmtById.get(revId), seen)) {
@@ -3273,6 +3525,10 @@
         id: stId,
         line: "",
         is_hidden: isHidden,
+        ask_again_line: "",
+        has_ask_again_line: false,
+        skip_answer: "",
+        has_skip_answer: false,
         blocks_advance_line: "",
         has_blocks_advance_line: false,
         challenges: [],
@@ -3841,12 +4097,13 @@
       }
 
       // ① 형사 진술
-      const lineField = createTextField({
+      const lineField = createCutField({
         file: sess.file,
         section: st.sub_id,
         prop: "line",
         label: "형사가 하는 말 (line)",
         original: st.line,
+        mark: { file: sess.file, section: st.sub_id, prop: "line_marked", kind: "string", original: st.line_marked || "" },
       });
       const brokenNotice = el("div", { class: "clause-broken-notice", role: "alert" });
       let redrawClauses = null;
@@ -3873,7 +4130,49 @@
           title: "형사 진술",
           summary: curLine ? `“${shortText(curLine, 48)}”` : "(대사 비어 있음)",
           defaultOpen: true,
-          children: [lineField, brokenNotice],
+          children: [
+            lineField,
+            brokenNotice,
+            st.has_fallback_line
+              ? createCutField({
+                  file: sess.file,
+                  section: st.sub_id,
+                  prop: "fallback_line",
+                  label: "앞 증언이 버텼을 때 대신할 말 (fallback_line)",
+                  original: st.fallback_line || "",
+                  mark: { file: sess.file, section: st.sub_id, prop: "fallback_line_marked", kind: "string", original: st.fallback_line_marked || "" },
+                })
+              : null,
+            createPiecePreview(() => liveStatement(sess, st).lines),
+            // 증거를 내야 하는 진술(객관식 제외)에만. 이미 적힌 대사는 언제나 보여 줌
+            st.has_ask_again_line || askAgainApplies(st)
+              ? createTextField({
+                  file: sess.file,
+                  section: st.sub_id,
+                  prop: "ask_again_line",
+                  label: "형사가 되묻는 말 (ask_again_line)",
+                  original: st.ask_again_line || "",
+                  placeholder: "예: 그래서 그 시간에 어디 있었소? (비우면 되묻지 않아요)",
+                })
+              : null,
+            st.has_ask_again_line || askAgainApplies(st)
+              ? el("div", { class: "fold-hint", text: "기자 질문의 답이 끝났거나 틀린 증거를 냈을 때, 대화 맨 아래에 다시 나와요." })
+              : null,
+            // 객관식이 아닌 모든 진술에. 적으면 그 진술은 질문이 되고 [계속 듣기] 대신 이 답이 나옴
+            st.has_skip_answer || !(st.challenges || []).some((c) => c.is_quiz || (c.quiz_options || []).length > 0)
+              ? createTextField({
+                  file: sess.file,
+                  section: st.sub_id,
+                  prop: "skip_answer",
+                  label: "기자의 넘어가기 답 (skip_answer)",
+                  original: st.skip_answer || "",
+                  placeholder: "예: 잘 모르겠습니다. (비우면 [계속 듣기]가 나와요)",
+                })
+              : null,
+            st.has_skip_answer || !(st.challenges || []).some((c) => c.is_quiz || (c.quiz_options || []).length > 0)
+              ? el("div", { class: "fold-hint", text: "적으면 [계속 듣기] 대신 이 답을 골라야 넘어가요. '반박하기 전에는 못 넘어감' 진술은 골라도 형사가 막는 말을 하고 안 넘어가요." })
+              : null,
+          ],
         })
       );
 
@@ -4038,6 +4337,29 @@
           resolveChildren.push(el("div", { class: "fold-hint", text: "이 증거에는 짚을 대목이 없어서 증거만 내면 돼요. 대목은 '사진 핵심 부분'이나 '다시 볼 기록'에서 만들어요." }));
         }
         resolveChildren.push(clauseBox);
+        // 정답 조각과 메모 문구 고르기 (Story 247)
+        resolveChildren.push(...[
+          createAnswerPicker({
+            title: "정답 조각 고르기 (correct_pieces) — 여러 개 고를 수 있어요",
+            file: sess.file,
+            section: ch.sub_id,
+            prop: "correct_pieces",
+            original: ch.correct_pieces || [],
+            model: (chosen) => statementAnswerModel(sess, st, ch, chosen),
+          }),
+          (() => {
+            const clue = memoClueOf(sess, ch);
+            if (!clue) return null;
+            return createAnswerPicker({
+              title: "정답 메모 문구 고르기 (correct_phrases) — 여러 개 고를 수 있어요",
+              file: sess.file,
+              section: ch.sub_id,
+              prop: "correct_phrases",
+              original: ch.correct_phrases || [],
+              model: (chosen) => memoAnswerModel(sess, ch, clue, chosen),
+            });
+          })(),
+        ].filter(Boolean));
       } else if (ch && isQuiz) {
         resolveChildren.push(
           createTextField({
@@ -7111,6 +7433,22 @@
           min: 0.05,
           max: 3,
         }),
+        createTextField({
+          file: rd.file,
+          section: "__resource__",
+          prop: "title_recording",
+          label: "녹음 밑줄 화면 제목 (title_recording)",
+          original: rd.title_recording || "",
+          multiline: false,
+        }),
+        createTextField({
+          file: rd.file,
+          section: "__resource__",
+          prop: "title_memo",
+          label: "메모 밑줄 화면 제목 (title_memo)",
+          original: rd.title_memo || "",
+          multiline: false,
+        }),
       ]),
     ]));
 
@@ -7279,11 +7617,6 @@
       return frag;
     }
 
-    const kindOpts = [
-      { value: 0, label: "인물" },
-      { value: 1, label: "사물·장소" },
-      { value: 2, label: "행동·발언" },
-    ];
     const unlockOpts = [
       { value: 0, label: "처음부터 있음" },
       { value: 1, label: "증거를 얻으면" },
@@ -7383,7 +7716,6 @@
                   },
                 }),
               ]),
-              createSelectField({ file: ms.file, section: bl.sub_id, prop: "kind", label: "종류 (kind)", original: bl.kind ?? 0, kind: "int", options: kindOpts }),
               createSelectField({ file: ms.file, section: bl.sub_id, prop: "correct_chip_id", label: "정답 낱말 (correct_chip_id)", original: bl.correct_chip_id, kind: "string_name", options: chipOpts }),
             ])),
           ]),
@@ -7411,11 +7743,6 @@
                 inp.addEventListener("change", () => setFieldValue(ms.file, c.sub_id, "text", inp.value, c.text, "string"));
                 inp.dataset.fkey = editKey(ms.file, c.sub_id, "text");
                 return inp;
-              })(),
-              (() => {
-                const sel = el("select", { class: "field-input" }, kindOpts.map((o) => el("option", { value: o.value, text: o.label.split(" (")[0], selected: Number(getFieldValue(ms.file, c.sub_id, "kind", c.kind)) === o.value })));
-                sel.addEventListener("change", () => setFieldValue(ms.file, c.sub_id, "kind", parseInt(sel.value, 10), c.kind, "int"));
-                return sel;
               })(),
               (() => {
                 const sel = el("select", { class: "field-input" }, unlockOpts.map((o) => el("option", { value: o.value, text: o.label.split(" (")[0], selected: Number(getFieldValue(ms.file, c.sub_id, "unlock", c.unlock)) === o.value })));
@@ -8481,6 +8808,13 @@
           text(file, ch.sub_id, "reaction_line", ch.reaction_line, "형사 반응", where, nav);
           if (!isQuiz) {
             for (const kl of st.clauses || []) text(file, kl.sub_id, "text", kl.text, "형사 말의 구절", where, nav);
+            // 메모 증거는 정답 문구가 하나는 있어야 함
+            const memo = memoClueOf(sess, ch);
+            if (memo) {
+              const chosen = get(file, ch.sub_id, "correct_phrases", ch.correct_phrases || []);
+              const { pieces } = memoAnswerModel(sess, ch, memo, chosen).rows[0];
+              if (pieces.length && !pieces.some((pc) => pc.on)) add(editKey(file, ch.sub_id, "correct_phrases"), "정답 메모 문구", where, nav);
+            }
           }
           for (const q of ch.quiz_options || []) {
             text(file, q.sub_id, "text", q.text, "보기 버튼 문구", where, nav);
@@ -8561,6 +8895,8 @@
     const rd = d.rediscovery;
     if (rd && rd.exists) {
       const nav = at("rediscovery");
+      text(rd.file, "__resource__", "title_recording", rd.title_recording, "녹음 밑줄 화면 제목", "다시 볼 기록", nav);
+      text(rd.file, "__resource__", "title_memo", rd.title_memo, "메모 밑줄 화면 제목", "다시 볼 기록", nav);
       for (const p of rd.points) {
         const where = `다시 볼 기록 · 대목 ${p.point_id || p.sub_id}`;
         text(rd.file, p.sub_id, "point_id", p.point_id, "대목 id", where, nav);

@@ -2354,6 +2354,25 @@ body.map-open { overflow: hidden; }
   .field-flash { animation: none; }
 }
 
+/* Story 247: 나뉜 조각 미리 보기와 정답 고르기 */
+.cut-preview { display: flex; flex-direction: column; gap: 8px; }
+.cut-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.cut-chip {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 9px;
+  background: #fff;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+}
+button.cut-chip { cursor: pointer; }
+.cut-chip.on { border-color: var(--ok); border-width: 2px; background: var(--ok-soft); font-weight: 600; }
+.cut-title { font-size: 12.5px; font-weight: 700; }
+.cut-caption { font-size: 12px; color: var(--ink-muted); }
+.cut-reset { align-self: flex-start; }
+.cut-answers.field-dirty { outline: 2px solid var(--accent); outline-offset: 4px; }
+
 /* 저장 버튼 묶음: 넓은 화면에서는 상단바의 한 부분 */
 .save-dock { display: flex; gap: 8px; }
 .nav-bar { display: none; }

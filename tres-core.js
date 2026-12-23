@@ -183,6 +183,174 @@ window.TresCore = (() => {
     return `{ ${entries.map(([k, v]) => `${formatGdStringName(k)}: ${v}`).join(", ")} }`;
   }
 
+  // -------------------------------------------------------------------------
+  // Story 247: 조각 나누기. 게임과 같은 규칙이에요 (src/interview/text_cuts.gd,
+  // interview_statement.gd get_pieces, record_point_picker.gd split_phrases). 함께 고치세요.
+  // -------------------------------------------------------------------------
+  const textCuts = (() => {
+    // GDScript strip_edges()처럼 32번 이하 글자만 떼어요.
+    const strip = (t) => String(t).replace(/^[\x00-\x20]+|[\x00-\x20]+$/g, "");
+    const letters = (t) => [...String(t).replace(/ /g, "")].length;
+    const BREAKS = [". ", "? ", "! ", ", ", "… "];
+    const MIN_PIECE_LETTERS = 4;
+
+    function parse(marked) {
+      const src = String(marked || "");
+      let text = "";
+      const cuts = [];
+      let i = 0;
+      while (i < src.length) {
+        const ch = src[i];
+        if (ch !== "/") {
+          text += ch;
+          i++;
+          continue;
+        }
+        if (src[i + 1] === "/") {
+          text += "/";
+          i += 2;
+          continue;
+        }
+        i++;
+        if (text === "" || " \t\n".includes(text[text.length - 1])) {
+          while (i < src.length && (src[i] === " " || src[i] === "\t")) i++;
+        }
+        if (i >= src.length || src[i] === "\n") text = text.replace(/[ \t]+$/, "");
+        cuts.push(text.length);
+      }
+      return { text, cuts };
+    }
+
+    function spans(text, marked) {
+      const out = [];
+      if (!marked) return out;
+      const parsed = parse(marked);
+      if (!parsed.cuts.length || parsed.text !== text) return out;
+      let from = 0;
+      for (const cut of [...parsed.cuts, text.length]) {
+        const to = Math.min(Math.max(cut, from), text.length);
+        const piece = text.slice(from, to);
+        const stripped = strip(piece);
+        if (stripped !== "") {
+          const start = from + piece.indexOf(stripped);
+          out.push({ text: stripped, start, end: start + stripped.length });
+        }
+        from = to;
+      }
+      return out;
+    }
+
+    function overlaps(span, text, part) {
+      const at = text.indexOf(part);
+      return part !== "" && at >= 0 && span.start < at + part.length && span.end > at;
+    }
+
+    // 글 칸에 보여 줄 모습: 표시가 지금 글과 맞으면 표시한 글, 아니면 글 그대로("/"는 "//").
+    function view(text, marked) {
+      const t = String(text ?? "");
+      if (marked && parse(marked).text === t) return marked;
+      return t.replace(/\//g, "//");
+    }
+
+    // 글 칸에 적은 것 → 게임에 보이는 글과, 따로 저장할 표시 (끊는 곳이 없으면 "").
+    function read(value) {
+      const parsed = parse(value);
+      return { text: parsed.text, marked: parsed.cuts.length ? String(value) : "" };
+    }
+
+    function clausesIn(clauses, text) {
+      const found = (clauses || [])
+        .filter((c) => c.text && text.indexOf(c.text) >= 0)
+        .map((c) => [text.indexOf(c.text), c])
+        .sort((a, b) => a[0] - b[0]);
+      const out = [];
+      let end = 0;
+      for (const [at, c] of found) {
+        if (at >= end) {
+          out.push(c);
+          end = at + c.text.length;
+        }
+      }
+      return out;
+    }
+
+    function splitOther(out, text) {
+      const pieces = [];
+      let rest = text;
+      while (rest !== "") {
+        let cut = -1;
+        for (const mark of BREAKS) {
+          const at = rest.indexOf(mark);
+          if (at >= 0 && (cut < 0 || at + mark.length < cut)) cut = at + mark.length;
+        }
+        const piece = cut < 0 ? rest : rest.slice(0, cut);
+        rest = cut < 0 ? "" : rest.slice(cut);
+        if (pieces.length && letters(piece) < MIN_PIECE_LETTERS) pieces[pieces.length - 1] += piece;
+        else pieces.push(piece);
+      }
+      if (pieces.length > 1 && letters(pieces[0]) < MIN_PIECE_LETTERS) pieces.splice(0, 2, pieces[0] + pieces[1]);
+      for (const piece of pieces) if (strip(piece) !== "") out.push({ id: "", text: strip(piece) });
+    }
+
+    // 형사 진술의 조각 [{id: 구절 id 또는 "", text}]. markedList: [line_marked, fallback_line_marked]
+    function statementPieces(line, clauses, markedList = []) {
+      const found = clausesIn(clauses, line);
+      let cut = [];
+      for (const marked of markedList) {
+        cut = spans(line, marked);
+        if (cut.length) break;
+      }
+      if (cut.length) {
+        const ids = new Map();
+        for (const c of found) {
+          const at = line.indexOf(c.text);
+          let best = -1;
+          let most = 0;
+          cut.forEach((sp, i) => {
+            const shared = Math.min(sp.end, at + c.text.length) - Math.max(sp.start, at);
+            if (shared > most && !ids.has(i)) {
+              best = i;
+              most = shared;
+            }
+          });
+          if (best >= 0) ids.set(best, c.id);
+        }
+        return cut.map((sp, i) => ({ id: ids.get(i) || "", text: sp.text, span: sp }));
+      }
+      if (!found.length) return strip(line) ? [{ id: "", text: strip(line) }] : [];
+      const out = [];
+      let cursor = 0;
+      for (const c of found) {
+        const at = line.indexOf(c.text, cursor);
+        splitOther(out, line.slice(cursor, at));
+        if (strip(c.text)) out.push({ id: c.id, text: strip(c.text) });
+        cursor = at + c.text.length;
+      }
+      splitOther(out, line.slice(cursor));
+      return out;
+    }
+
+    // 메모 글의 문구 [{text, span?}]
+    function memoPhrases(body, marked) {
+      const cut = spans(body, marked);
+      if (cut.length) return cut.map((sp) => ({ text: sp.text, span: sp }));
+      const out = [];
+      let current = "";
+      for (let i = 0; i < body.length; i++) {
+        const ch = body[i];
+        current += ch;
+        if (".!?,".includes(ch) && (i + 1 >= body.length || body[i + 1] === " ")) {
+          if (strip(current)) out.push({ text: strip(current) });
+          current = "";
+        }
+      }
+      if (strip(current)) out.push({ text: strip(current) });
+      return out;
+    }
+
+    return { parse, spans, overlaps, view, read, clausesIn, statementPieces, memoPhrases, strip };
+  })();
+
   class TresSection {
     constructor(kind, headerLine, resType = "", id = "") {
       this.kind = kind;
@@ -287,6 +455,47 @@ window.TresCore = (() => {
         }
       }
       return null;
+    }
+
+    // Story 247: memo_marks = { &"<증거 id>": "<표시한 글>" }
+    _dictSpan(key) {
+      for (let i = 0; i < this.lines.length; i++) {
+        const m = RE_PROP.exec(this.lines[i]);
+        if (m && m[1] === key) {
+          let end = i;
+          if (!m[2].trim().endsWith("}") && !m[2].trim().endsWith("})")) {
+            while (end + 1 < this.lines.length && !["}", "})"].includes(this.lines[end].trim())) end++;
+          }
+          return [i, end];
+        }
+      }
+      return null;
+    }
+
+    getStringDict(key) {
+      const span = this._dictSpan(key);
+      const out = {};
+      if (!span) return out;
+      const raw = this.lines.slice(span[0], span[1] + 1).join("\n");
+      const re = /&?("(?:[^"\\]|\\.)*")\s*:\s*("(?:[^"\\]|\\.)*")/g;
+      let m;
+      while ((m = re.exec(raw)) !== null) out[parseGdString(m[1])] = parseGdString(m[2]);
+      return out;
+    }
+
+    setStringDictEntry(key, entry, value) {
+      const dict = this.getStringDict(key);
+      if (value) dict[entry] = value;
+      else delete dict[entry];
+      const span = this._dictSpan(key);
+      const body = Object.entries(dict).map(([k, v]) => `${formatGdStringName(k)}: ${formatGdString(v)}`).join(", ");
+      if (!body) {
+        if (span) this.lines.splice(span[0], span[1] - span[0] + 1);
+        return;
+      }
+      const newLine = `${key} = { ${body} }`;
+      if (span) this.lines.splice(span[0], span[1] - span[0] + 1, newLine);
+      else this.setRaw(key, `{ ${body} }`);
     }
 
     getScoreDict(key) {
@@ -672,6 +881,7 @@ window.TresCore = (() => {
     const startFloor = floors.find((f) => f.floor_id === startFloorId) || floors[0];
     const cardRel = findByClass("assets/data/clue_card/", "ClueCardTuning");
     const photoRel = findByClass("assets/data/photo/", "PhotoTuning");
+    const boardRel = findByClass("assets/data/board/", "BoardData");
 
     // [묶음, 파일, 속성, 화면 이름, 여러 줄인지]
     const ACQUIRE_FIELDS = [
@@ -682,6 +892,14 @@ window.TresCore = (() => {
       ["수첩 알림", startFloor && startFloor.file, "clue_notice_format", "증거를 얻었을 때 (%s = 증거 이름)", false],
       ["수첩 알림", startFloor && startFloor.file, "person_notice_format", "인물이 수첩에 적힐 때 (%s = 인물 이름)", false],
       ["수첩 알림", startFloor && startFloor.file, "film_notice_format", "필름을 구했을 때 (%d = 장 수)", false],
+      ["소지품", boardRel, "sheet_title", "소지품 버튼과 화면 제목", false],
+      ["소지품", boardRel, "tab_notebook_text", "수첩 탭 이름", false],
+      ["소지품", boardRel, "tab_recorder_text", "녹음기 탭 이름", false],
+      ["소지품", boardRel, "tab_photo_text", "사진첩 탭 이름", false],
+      ["소지품", boardRel, "tab_manuscript_text", "원고지 탭 이름", false],
+      ["소지품", boardRel, "empty_notebook_text", "수첩 탭이 비었을 때", false],
+      ["소지품", boardRel, "empty_recorder_text", "녹음기 탭이 비었을 때", false],
+      ["소지품", boardRel, "empty_photo_text", "사진첩 탭이 비었을 때", false],
       ["사건 발생", startFloor && startFloor.file, "scream_text", "비명", false],
       ["사진 찍기", photoRel, "prompt_focus", "찍을 때 안내 (단계마다 따로 정하지 않으면)", false],
       ["사진 찍기", photoRel, "success_line", "잘 찍었을 때 (사진마다 따로 정하지 않으면)", true],
@@ -811,6 +1029,8 @@ window.TresCore = (() => {
                 is_quiz: quiz_options.length > 0,
                 clause_id: csec.getStringName("clause_id"),
                 point_id: csec.getStringName("point_id"),
+                correct_pieces: csec.getStringArray("correct_pieces")[0],
+                correct_phrases: csec.getStringArray("correct_phrases")[0],
               };
             })
             .filter(Boolean);
@@ -829,6 +1049,14 @@ window.TresCore = (() => {
             sub_id: sid,
             id: ssec.getStringName("id", sid),
             line: ssec.getString("line"),
+            line_marked: ssec.getString("line_marked"),
+            fallback_line: ssec.getString("fallback_line"),
+            has_fallback_line: ssec.getRaw("fallback_line") !== null,
+            fallback_line_marked: ssec.getString("fallback_line_marked"),
+            ask_again_line: ssec.getString("ask_again_line"),
+            has_ask_again_line: ssec.getRaw("ask_again_line") !== null,
+            skip_answer: ssec.getString("skip_answer"),
+            has_skip_answer: ssec.getRaw("skip_answer") !== null,
             is_hidden: ssec.getBool("is_hidden", false),
             blocks_advance_until_resolved: ssec.getBool("blocks_advance_until_resolved", false),
             blocks_advance_line: ssec.getString("blocks_advance_line"),
@@ -1010,12 +1238,15 @@ window.TresCore = (() => {
       rdCandidates.find((p) => (fileMap.get(p) || "").includes('script_class="RediscoveryData"')) ||
       rdCandidates[0] ||
       "assets/data/rediscovery/eunha_rediscovery.tres";
-    const rediscovery = { file: rdRel, exists: false, wind_step_seconds: 0.35, points: [], items: [], keywords: [] };
+    const rediscovery = { file: rdRel, exists: false, wind_step_seconds: 0.35, title_recording: "", title_memo: "", points: [], items: [], keywords: [], memo_marks: {} };
     const rdDoc = getDoc(rdRel);
     if (rdDoc) {
       rediscovery.exists = true;
       const res = rdDoc.getResource();
       rediscovery.wind_step_seconds = res.getFloat("wind_step_seconds", 0.35);
+      rediscovery.memo_marks = res.getStringDict("memo_marks");
+      rediscovery.title_recording = res.getString("title_recording");
+      rediscovery.title_memo = res.getString("title_memo");
       rediscovery.points = parseGdSubRefs(res.getRaw("points"))
         .map((pid) => {
           const sec = rdDoc.getSubResource(pid);
@@ -1297,7 +1528,7 @@ window.TresCore = (() => {
         mark(sess.file, "__resource__", k);
       }
       for (const st of sess.statements) {
-        for (const k of ["line", "blocks_advance_line"]) mark(sess.file, st.sub_id, k);
+        for (const k of ["line", "fallback_line", "ask_again_line", "skip_answer", "blocks_advance_line"]) mark(sess.file, st.sub_id, k);
         for (const kl of st.clauses || []) {
           mark(sess.file, kl.sub_id, "text");
         }
@@ -1346,6 +1577,7 @@ window.TresCore = (() => {
       }
     }
     if (rediscovery.exists) {
+      for (const k of ["title_recording", "title_memo"]) mark(rediscovery.file, "__resource__", k);
       for (const p of rediscovery.points) mark(rediscovery.file, p.sub_id, "text");
       for (const it of rediscovery.items) {
         mark(rediscovery.file, it.sub_id, "display_name");
@@ -1385,6 +1617,7 @@ window.TresCore = (() => {
       "reveal_statement_id", "available_after_statement_id", "variant_until_clue",
       "return_clue", "appear_clue", "culprit_clue_id", "wrong_suspect_clue_id",
       "clause_id", "point_id", "correct_chip_id", "unlock_target", "paragraph_id", "axis",
+      "line_marked", "fallback_line_marked", "correct_pieces", "correct_phrases",
     ]);
 
     const extra_texts = [];
@@ -2436,7 +2669,12 @@ window.TresCore = (() => {
       if (edit.prop === "requires_culprit_caught" || edit.prop === "required_clue_ids") {
         for (const oldKey of ["min_solved", "requires_key_broken", "requires_secret"]) sec.deleteKey(oldKey);
       }
-      if (edit.kind === "string_array") {
+      if (edit.kind === "dict_entry") {
+        const at = edit.prop.indexOf(":");
+        sec.setStringDictEntry(edit.prop.slice(0, at), edit.prop.slice(at + 1), String(edit.value ?? ""));
+      } else if (edit.kind === "string_array" && edit.delete_if_empty && !(edit.value || []).length) {
+        sec.deleteKey(edit.prop);
+      } else if (edit.kind === "string_array") {
         sec.setStringArray(edit.prop, (edit.value || []).map(String), edit.array_kind || "PackedStringArray");
       } else if (edit.kind === "string_name_array") {
         const items = (edit.value || []).map((v) => String(v || "").trim()).filter(Boolean);
@@ -2469,6 +2707,8 @@ window.TresCore = (() => {
         sec.deleteKey(edit.prop);
       } else if (edit.kind === "score_dict") {
         sec.setScoreDict(edit.prop, edit.value || {});
+      } else if (edit.delete_if_empty && !String(edit.value ?? "")) {
+        sec.deleteKey(edit.prop);
       } else {
         sec.setString(edit.prop, String(edit.value ?? ""));
       }
@@ -2580,6 +2820,13 @@ window.TresCore = (() => {
       });
     };
 
+    // Story 247: 끊을 자리를 표시할 수 있는 글은 "/"가 든 모습으로 내보내고, 불러올 때 다시 나눠요.
+    const addCut = (category, file, section, prop, label, text, mark) => {
+      add(category, file, section, prop, "", label, textCuts.view(text, mark.original));
+      rows[rows.length - 1].mark = mark;
+    };
+    const rd247 = data.rediscovery || {};
+
     for (const c of data.clues) {
       const lbl = `${c.id} (${c.kind_label})`;
       add("증거/인물", c.file, "__resource__", "display_name", "", `${lbl} 이름`, c.display_name);
@@ -2587,7 +2834,12 @@ window.TresCore = (() => {
       if (c.kind === 2) add("증거/인물", c.file, "__resource__", "photo_caption", "", `${lbl} 사진 캡션`, c.photo_caption);
       if (c.kind === 3) add("증거/인물", c.file, "__resource__", "person_note", "", `${lbl} 인물 한줄 메모`, c.person_note);
       if (c.kind === 4) add("증거/인물", c.file, "__resource__", "transcript_line", "", `${lbl} 녹음 내용`, c.transcript_line);
-      if (c.kind === 5) add("증거/인물", c.file, "__resource__", "memo_text", "", `${lbl} 메모 내용`, c.memo_text);
+      if (c.kind === 5) {
+        addCut("증거/인물", c.file, "__resource__", "memo_text", `${lbl} 메모 내용`, c.memo_text, {
+          file: rd247.file, section: "__resource__", prop: `memo_marks:${c.id}`, kind: "dict_entry",
+          original: (rd247.memo_marks || {})[c.id] || "",
+        });
+      }
     }
     for (const step of data.opening.steps) {
       const lbl = `오프닝 #${step.index} (${step.speaker || "타이틀 카드"})`;
@@ -2640,7 +2892,16 @@ window.TresCore = (() => {
       add("면담", sess.file, "__resource__", "closing_line", "", `${sl} 마무리`, sess.closing_line);
       for (const st of sess.statements) {
         const stl = `${sl} 진술(${st.id})`;
-        add("면담", sess.file, st.sub_id, "line", "", `${stl} 대사`, st.line);
+        addCut("면담", sess.file, st.sub_id, "line", `${stl} 대사`, st.line, {
+          file: sess.file, section: st.sub_id, prop: "line_marked", kind: "string", original: st.line_marked || "",
+        });
+        if (st.has_fallback_line) {
+          addCut("면담", sess.file, st.sub_id, "fallback_line", `${stl} 대신할 말`, st.fallback_line, {
+            file: sess.file, section: st.sub_id, prop: "fallback_line_marked", kind: "string", original: st.fallback_line_marked || "",
+          });
+        }
+        if (st.has_ask_again_line) add("면담", sess.file, st.sub_id, "ask_again_line", "", `${stl} 되묻기`, st.ask_again_line);
+        if (st.has_skip_answer) add("면담", sess.file, st.sub_id, "skip_answer", "", `${stl} 넘어가기 답`, st.skip_answer);
         if (st.has_blocks_advance_line) add("면담", sess.file, st.sub_id, "blocks_advance_line", "", `${stl} 진행차단`, st.blocks_advance_line);
         for (const ch of st.challenges) {
           const chl = `${stl} 반박(${ch.clue_id})`;
@@ -2683,6 +2944,8 @@ window.TresCore = (() => {
     }
     if (data.rediscovery && data.rediscovery.exists) {
       const rd = data.rediscovery;
+      add("재발견", rd.file, "__resource__", "title_recording", "", "녹음 밑줄 화면 제목", rd.title_recording);
+      add("재발견", rd.file, "__resource__", "title_memo", "", "메모 밑줄 화면 제목", rd.title_memo);
       for (const p of rd.points) add("재발견", rd.file, p.sub_id, "text", "", `대목(${p.point_id}) 문구`, p.text);
       for (const it of rd.items) {
         add("재발견", rd.file, it.sub_id, "display_name", "", `재발견(${it.evidence_id}) 이름`, it.display_name);
@@ -2856,7 +3119,12 @@ window.TresCore = (() => {
       const newText = row.text ?? "";
       if (newText === cur.text) continue;
       changes.push({ key, label: cur.label, old: cur.text, new: newText });
-      if (cur.kind === "string") {
+      if (cur.mark) {
+        const read = textCuts.read(newText);
+        field_edits.push({ file: cur.file, section: cur.section, prop: cur.prop, kind: "string", value: read.text });
+        const { original, ...where } = cur.mark;
+        if (where.file && read.marked !== original) field_edits.push({ ...where, value: read.marked, delete_if_empty: true });
+      } else if (cur.kind === "string") {
         field_edits.push({ file: cur.file, section: cur.section, prop: cur.prop, kind: "string", value: newText });
       } else {
         const gk = `${cur.file}|${cur.section}|${cur.prop}`;
@@ -2884,6 +3152,7 @@ window.TresCore = (() => {
 
   return {
     TresDocument,
+    textCuts,
     buildDomainData,
     computeUpdatedFiles,
     applyPhotoToClueTres,
