@@ -31,6 +31,7 @@
     photoPreviewRenderer: null,
     pendingCsvImport: null,
     uiOpen: new Map(), // fold key -> bool (설정창 섹션 접기/펼치기 상태)
+    focusFieldKey: null, // 방금 만든 칸: 다음 그리기 때 그 칸에 커서를 둔다
     flashNodeSub: null, // 방금 만든 노드: 다음 그리기 때 그쪽으로 스크롤하고 강조
   };
 
@@ -168,6 +169,8 @@
 
   function showToast(msg, type = "ok") {
     const container = $("#toast-container");
+    // 알림은 하나만 둔다 (여러 개가 쌓이면 휴대폰에서 입력칸을 가림)
+    $$(".toast:not(.toast-undo)", container).forEach((old) => old.remove());
     const t = el("div", { class: `toast ${type}`, text: msg });
     container.appendChild(t);
     setTimeout(() => t.remove(), 3400);
@@ -224,7 +227,7 @@
     ]);
   }
 
-  function createBottomInspector({ title, badges = [], content = null, onClose = null, onPrev = null, onNext = null, scrollKey = "", emptyHint = "위에서 카드를 누르면 여기에서 대사와 조건을 고칠 수 있어요." }) {
+  function createBottomInspector({ title, badges = [], content = null, onClose = null, onPrev = null, onNext = null, hideCardHeader = false, scrollKey = "", emptyHint = "위에서 카드를 누르면 여기에서 대사와 조건을 고칠 수 있어요." }) {
     if (!content) {
       return el("div", { class: "bottom-inspector is-empty" }, [
         el("div", { class: "bottom-inspector-bar" }, [
@@ -236,30 +239,15 @@
       ]);
     }
 
-    return el("div", { class: "bottom-inspector" }, [
+    return el("div", { class: `bottom-inspector${hideCardHeader ? " hide-card-header" : ""}` }, [
       el("div", { class: "bottom-inspector-bar" }, [
         el("div", { class: "bottom-inspector-title" }, [
-          el("span", { text: "⚙️ 편집 창" }),
           ...badges,
           el("span", { text: title }),
         ]),
         el("div", { class: "bottom-inspector-actions" }, [
-          onPrev
-            ? el("button", {
-                type: "button",
-                class: "btn btn-ghost btn-sm",
-                text: "◀ 이전",
-                onClick: onPrev,
-              })
-            : null,
-          onNext
-            ? el("button", {
-                type: "button",
-                class: "btn btn-ghost btn-sm",
-                text: "다음 ▶",
-                onClick: onNext,
-              })
-            : null,
+          el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "이전", title: "이전 블럭 열기", disabled: !onPrev, onClick: onPrev }),
+          el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "다음", title: "다음 블럭 열기", disabled: !onNext, onClick: onNext }),
           onClose
             ? el("button", {
                 type: "button",
@@ -398,13 +386,14 @@
   function getDirtyCount() {
     return (
       state.pendingEdits.size +
-      state.structuralOps.length +
+      state.structuralOps.filter((op) => !op.part_of_move).length +
       state.newClues.length +
       (isPhotoRegionsDirty() ? 1 : 0)
     );
   }
 
   function updateDirtyUI() {
+    if (!undoArming) dropUndo();
     scheduleSnapshot();
     scheduleRequiredWarnings();
     const count = getDirtyCount();
@@ -444,6 +433,52 @@
       payload.photo_regions_update = { photos: state.photoRegionsDraft };
     }
     return payload;
+  }
+
+  // 삭제 직전 상태를 보관했다가 "실행 취소"로 되돌린다. 그 뒤에 다른 것을 고치면 버튼은 사라진다.
+  let undoToast = null;
+  let undoArming = false;
+
+  function dropUndo() {
+    if (undoToast) undoToast.remove();
+    undoToast = null;
+  }
+
+  function armUndo(message) {
+    dropUndo();
+    undoArming = true;
+    const saved = structuredClone({
+      data: state.data,
+      pendingEdits: state.pendingEdits,
+      structuralOps: state.structuralOps,
+      newClues: state.newClues,
+      photoRegionsDraft: state.photoRegionsDraft,
+      selectedInterviewNode: state.selectedInterviewNode,
+    });
+    // 지우는 일이 끝난 다음에 버튼을 보여 준다
+    setTimeout(() => {
+      undoArming = false;
+      const toast = el("div", { class: "toast ok toast-undo" }, [
+        el("span", { text: message }),
+        el("button", {
+          type: "button",
+          class: "btn btn-ghost btn-sm",
+          text: "실행 취소",
+          onClick: () => {
+            dropUndo();
+            Object.assign(state, saved);
+            updateDirtyUI();
+            renderWorkspace();
+            showToast("되돌렸어요.", "ok");
+          },
+        }),
+      ]);
+      undoToast = toast;
+      $("#toast-container").appendChild(toast);
+      setTimeout(() => {
+        if (undoToast === toast) dropUndo();
+      }, 12000);
+    }, 0);
   }
 
   function pushStructuralOp(op) {
@@ -2063,6 +2098,7 @@
             {
               type: "button",
               class: `node-block${isSelected ? " selected" : ""}`,
+              dataset: { nodeSub: step.sub_id },
               onClick: () => {
                 state.selectedOpeningSubId = isSelected ? null : step.sub_id;
                 renderWorkspace();
@@ -2108,7 +2144,7 @@
     });
 
     frag.appendChild(
-      el("div", { class: "node-workspace" }, [
+      el("div", { class: `node-workspace${inspector.classList.contains("is-empty") ? "" : " has-selection"}` }, [
         createNodeCanvas("opening", [
           el("div", { class: "node-section-label", text: `🎬 오프닝 흐름 (${steps.length}개 카드 — 누르면 아래에서 편집)` }),
           flow,
@@ -2820,9 +2856,8 @@
               line: "",
               is_hidden: false,
             });
-            state.selectedInterviewNode = { sessionIdx: state.interviewSubTab, type: "statement", subId };
-            renderWorkspace();
-            showToast(`새 면담 진술(${stId})이 맨 아래에 추가됐어요.`, "ok");
+            openNewStatement(newSt);
+            showToast(`새 진술 ${stId}를 흐름의 오른쪽 끝에 넣었어요.`, "ok");
           },
         }),
         el("button", {
@@ -2850,8 +2885,9 @@
               answer_line: "",
             });
             state.selectedInterviewNode = { sessionIdx: state.interviewSubTab, type: "choice", subId };
-            renderWorkspace();
-            showToast(`새 기자 질문(${chId})가 추가됐어요.`, "ok");
+            state.flashNodeSub = subId;
+            openNewRow([], subId, "question");
+            showToast("새 기자 질문을 만들었어요. '이 질문이 붙을 진술'을 골라 주세요.", "ok");
           },
         }),
       ])
@@ -3066,6 +3102,76 @@
       return newSt;
     }
 
+    // 이 진술과 그 아래 매달린 숨김 진술들
+    function statementGroup(st, out = []) {
+      if (!st || out.includes(st)) return out;
+      out.push(st);
+      const sources = [
+        ...(st.challenges || []),
+        ...sess.choices.filter((c) => getFieldValue(sess.file, c.sub_id, "available_after_statement_id", c.available_after_statement_id || "") === st.id),
+      ];
+      for (const src of sources) {
+        const child = sess.statements.find((x) => x.id === getFieldValue(sess.file, src.sub_id, "reveal_statement_id", src.reveal_statement_id || ""));
+        if (child && getFieldValue(sess.file, child.sub_id, "is_hidden", child.is_hidden)) statementGroup(child, out);
+      }
+      return out;
+    }
+
+    // 파일에서 st 바로 뒤에 붙어 있는 딸린 진술까지 (떨어져 있는 숨김 진술은 제자리에 둔다)
+    function statementRun(st) {
+      const group = statementGroup(st);
+      const run = [st];
+      for (let i = sess.statements.indexOf(st) + 1; group.includes(sess.statements[i]); i++) run.push(sess.statements[i]);
+      return run;
+    }
+
+    function topNeighbor(st, dir) {
+      const top = sess.statements.filter((x) => !linkedHiddenIds.has(x.id));
+      return top[top.indexOf(st) + dir] || null;
+    }
+
+    // 흐름에 보이는 한 칸을 옮긴다. 저장 형식은 한 줄씩 옮기는 기록이라 필요한 만큼 나눠 적는다.
+    function moveStatement(st, dir) {
+      const neighbor = topNeighbor(st, dir);
+      if (!neighbor) return;
+      const moving = statementRun(st);
+      const neighborRun = statementRun(neighbor);
+      const wanted = sess.statements.filter((x) => !moving.includes(x));
+      const at = dir > 0 ? wanted.indexOf(neighborRun[neighborRun.length - 1]) + 1 : wanted.indexOf(neighbor);
+      wanted.splice(at, 0, ...moving);
+      const list = sess.statements;
+      let first = true;
+      wanted.forEach((want, i) => {
+        for (let j = list.indexOf(want); j > i; j--) {
+          list.splice(j - 1, 2, list[j], list[j - 1]);
+          pushStructuralOp({ op: "move_interview_statement", file: sess.file, sub_id: want.sub_id, direction: -1, part_of_move: !first });
+          first = false;
+        }
+      });
+      state.flashNodeSub = st.sub_id;
+      renderWorkspace();
+    }
+
+    function addStatementAfter(st) {
+      const created = insertStatementAfter(statementRun(st).pop(), false);
+      openNewStatement(created);
+      showToast(`${st.id} 바로 다음에 새 진술 ${created.id}를 넣었어요.`, "ok");
+    }
+
+    function openNewStatement(created) {
+      state.selectedInterviewNode = { sessionIdx: state.interviewSubTab, type: "statement", subId: created.sub_id };
+      state.flashNodeSub = created.sub_id;
+      state.focusFieldKey = editKey(sess.file, created.sub_id, "line");
+      renderWorkspace();
+    }
+
+    // 새로 만든 칸은 펼치고 커서를 둔다
+    function openNewRow(foldKeys, subId, prop) {
+      for (const key of foldKeys) state.uiOpen.set(key, true);
+      state.focusFieldKey = editKey(sess.file, subId, prop);
+      renderWorkspace();
+    }
+
     const renderedIds = new Set();
 
     function clearUnlockLinksTo(targetStmtId, exceptSection = null) {
@@ -3183,9 +3289,7 @@
     function createLinkedHiddenStatement(afterSt, sourceSubId, sourceOriginal, label) {
       const child = insertStatementAfter(afterSt, true, afterSt.id);
       setFieldValue(sess.file, sourceSubId, "reveal_statement_id", child.id, sourceOriginal || "", "string_name");
-      state.selectedInterviewNode = { sessionIdx: state.interviewSubTab, type: "statement", subId: child.sub_id };
-      state.flashNodeSub = child.sub_id;
-      renderWorkspace();
+      openNewStatement(child);
       showToast(`숨김 진술 ${child.id}를 만들었어요. ${label}에 성공하면 나타나며, 흐름 화면에서 ${afterSt.id} 아래에 매달려 있어요.`, "ok");
     }
 
@@ -3311,6 +3415,7 @@
             resolveSel.value = resolveMode;
             return;
           }
+          armUndo("반박을 지웠어요.");
           for (const rem of [...(st.challenges || [])]) {
             pushStructuralOp({
               op: "remove_interview_challenge",
@@ -3428,6 +3533,7 @@
             resolveSel.value = "quiz";
             return;
           }
+          armUndo("객관식 보기를 지웠어요.");
           for (const opt of [...(ch.quiz_options || [])]) {
             pushStructuralOp({
               op: "remove_quiz_option",
@@ -3549,7 +3655,6 @@
       }
 
       // ① 형사 진술
-      addFlowChip(fk("line"), curLine ? `진술 “${shortText(curLine, 14)}”` : "진술 (비어 있음)");
       sections.push(
         createFoldSection({
           key: fk("line"),
@@ -3755,7 +3860,7 @@
                 class: "btn btn-danger-ghost btn-sm",
                 text: "삭제",
                 onClick: () => {
-                  if (!confirm(`구절 ${kId}을(를) 삭제할까요?`)) return;
+                  if (!confirm(`구절 ${kId}을(를) 삭제할까요?`)) return; armUndo("구절을 지웠어요.");
                   st.clauses = st.clauses.filter((x) => x.sub_id !== kl.sub_id);
                   pushStructuralOp({ op: "remove_interview_clause", file: sess.file, statement_sub_id: st.sub_id, sub_id: kl.sub_id });
                   if (getFieldValue(sess.file, ch.sub_id, "clause_id", ch.clause_id || "") === kId) {
@@ -3816,7 +3921,7 @@
             renderAnswerOption(opt, {
               kindLabel: "보기",
               onDelete: () => {
-                if (!confirm(`보기 "${opt.text}"를 삭제할까요?`)) return;
+                if (!confirm(`보기 "${opt.text}"를 삭제할까요?`)) return; armUndo("보기를 지웠어요.");
                 const idx = ch.quiz_options.indexOf(opt);
                 if (idx >= 0) ch.quiz_options.splice(idx, 1);
                 pushStructuralOp({ op: "remove_quiz_option", file: sess.file, challenge_sub_id: ch.sub_id, sub_id: opt.sub_id });
@@ -3854,7 +3959,7 @@
                     is_correct: false,
                     detective_line: "",
                   });
-                  renderWorkspace();
+                  openNewRow([fk("resolve"), `opt:${sess.file}:${subId}`], subId, "text");
                   showToast("새 보기를 추가했어요.", "ok");
 },
           })
@@ -4128,7 +4233,7 @@
                   kindLabel: "보기",
                   hasDefaultWrongLine: false,
                   onDelete: () => {
-                    if (!confirm(`꼬리 질문 보기 "${w.text}"를 삭제할까요?`)) return;
+                    if (!confirm(`꼬리 질문 보기 "${w.text}"를 삭제할까요?`)) return; armUndo("보기를 지웠어요.");
                     const idx = fu.witnesses.indexOf(w);
                     if (idx >= 0) fu.witnesses.splice(idx, 1);
                     pushStructuralOp({ op: "remove_witness_option", file: sess.file, followup_sub_id: fu.sub_id, sub_id: w.sub_id });
@@ -4168,7 +4273,7 @@
                           is_correct: false,
                           detective_line: "",
                         });
-                        renderWorkspace();
+                        openNewRow([fk("followup"), `opt:${sess.file}:${subId}`], subId, "text");
                         showToast("새 꼬리 질문 보기가 추가됐어요.", "ok");
 } })
                   : null,
@@ -4178,7 +4283,7 @@
                   text: "삭제",
                   title: "꼬리 질문 삭제",
                   onClick: () => {
-                    if (!confirm("이 진술의 꼬리 질문을 삭제할까요?")) return;
+                    if (!confirm("이 진술의 꼬리 질문을 삭제할까요?")) return; armUndo("꼬리 질문을 지웠어요.");
                     pushStructuralOp({ op: "remove_interview_followup", file: sess.file, challenge_sub_id: ch.sub_id, sub_id: fu.sub_id });
                     ch.follow_up = null;
                     renderWorkspace();
@@ -4353,7 +4458,7 @@
                 class: "btn btn-danger-ghost btn-sm",
                 text: "이 질문 삭제",
                 onClick: () => {
-                  if (!confirm(`질문 ${cc.id}를 삭제할까요?`)) return;
+                  if (!confirm(`질문 ${cc.id}를 삭제할까요?`)) return; armUndo("기자 질문을 지웠어요.");
                   const idx = sess.choices.indexOf(cc);
                   if (idx >= 0) sess.choices.splice(idx, 1);
                   pushStructuralOp({ op: "remove_interview_choice", file: sess.file, sub_id: cc.sub_id });
@@ -4407,8 +4512,8 @@
                 answer_line: "",
                 available_after_statement_id: st.id,
               });
-              renderWorkspace();
-              showToast(`진술 ${st.id}에 기자 질문(${chId})이 추가됐어요.`, "ok");
+              openNewRow([fk("choices"), `choice:${sess.file}:${subId}`], subId, "question");
+              showToast(`진술 ${st.id}에 기자 질문을 넣었어요.`, "ok");
 } }),
           ],
           children: choiceRows,
@@ -4442,100 +4547,82 @@
         }
       }
 
-      if (depth === 0) {
-        body.appendChild(
-          el("div", { class: "fold-foot" }, [
-            el("button", {
-              class: "btn btn-ghost btn-sm",
-              text: "+ 다음 순서에 진술 끼워넣기 (오른쪽에 생김)",
-              title: "대화 순서에서 이 진술 바로 다음에 나오는 보통 진술을 만들어요. 반박 결과와 상관없이 순서대로 나와요.",
-              onClick: () => {
-                const created = insertStatementAfter(st, false);
-                state.selectedInterviewNode = { sessionIdx: state.interviewSubTab, type: "statement", subId: created.sub_id };
-                state.flashNodeSub = created.sub_id;
-                renderWorkspace();
-                showToast(`${st.id} 다음 순서(오른쪽)에 새 진술 ${created.id}를 넣었어요.`, "ok");
-              },
-            }),
-          ])
-        );
-      }
-
-      const stIdx = sess.statements.indexOf(st);
       const cardStyle =
         depth > 0 && includeNestedChildren
           ? `margin-top:10px; margin-bottom:0; border-left:4px solid var(--accent); background:#fffaf4;`
           : "";
+      const inFlow = !includeNestedChildren; // 흐름 화면의 편집 창 안
+      const canMove = !linkedHiddenIds.has(st.id);
+      const moveButton = (dir) => {
+        const [text, title] = dir < 0 ? [inFlow ? "◀" : "▲", "순서를 한 칸 앞으로"] : [inFlow ? "▶" : "▼", "순서를 한 칸 뒤로"];
+        return el("button", {
+          type: "button",
+          class: "btn btn-ghost btn-sm",
+          text,
+          title,
+          "aria-label": title,
+          disabled: !topNeighbor(st, dir),
+          onClick: () => moveStatement(st, dir),
+        });
+      };
+      const orderTools = canMove
+        ? el("div", { class: "stmt-order" }, [el("span", { class: "stmt-order-label", text: "순서" }), moveButton(-1), moveButton(1)])
+        : null;
+      const addNextButton = canMove
+        ? el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "+ 다음 진술", title: "이 진술 바로 다음에 새 진술 넣기", onClick: () => addStatementAfter(st) })
+        : null;
+      const openedBy =
+        depth > 0
+          ? el("span", { class: "tag tag-warn", text: `↳ ${parentInfo ? `${parentInfo.parentId} 뒤에 열림` : "딸린 숨김 진술"}` })
+          : null;
+
+      body.insertBefore(
+        el("div", { class: "fold-foot stmt-delete" }, [
+          el("button", {
+            type: "button",
+            class: "btn btn-danger-ghost btn-sm",
+            text: "이 진술 삭제",
+            onClick: () => {
+              const linkedChoices = sess.choices.filter(
+                (c) => getFieldValue(sess.file, c.sub_id, "available_after_statement_id", c.available_after_statement_id || "") === st.id
+              );
+              if (
+                !confirm(
+                  `진술 ${st.id}를 삭제할까요?` +
+                    (linkedChoices.length ? `\n이 진술에 붙은 기자 질문 ${linkedChoices.length}개는 '진술에 안 붙은 질문'으로 남아요.` : "") +
+                    "\n이 진술을 열던 반박·질문의 연결도 함께 지워져요."
+                )
+              )
+                return;
+              armUndo(`진술 ${st.id}를 지웠어요.`);
+              // 지워질 진술을 가리키던 해금 연결·소속 진술을 비워서 끊어진 id가 남지 않게 함
+              clearUnlockLinksTo(st.id);
+              for (const c of linkedChoices) {
+                setFieldValue(sess.file, c.sub_id, "available_after_statement_id", "", c.available_after_statement_id || "", "string_name");
+              }
+              const idx = sess.statements.indexOf(st);
+              if (idx >= 0) sess.statements.splice(idx, 1);
+              if (state.selectedInterviewNode && state.selectedInterviewNode.subId === st.sub_id) {
+                state.selectedInterviewNode = null;
+              }
+              pushStructuralOp({ op: "remove_interview_statement", file: sess.file, sub_id: st.sub_id });
+              renderWorkspace();
+            },
+          }),
+        ]),
+        body.querySelector(":scope > .card") // 모두 펼쳐 보기에서는 딸린 카드보다 위에
+      );
 
       const cardEl = el("div", { class: "card", style: cardStyle }, [
-        el("div", { class: "card-header" }, [
-          el("div", { class: "card-title-group" }, [
-            depth > 0
-              ? el("span", {
-                  class: "tag tag-warn",
-                  text: `↳ ${parentInfo ? `${parentInfo.parentId} 반박/질문 뒤에 열림` : "딸린 숨김 진술"}`,
-                })
-              : el("span", { class: `tag ${curHidden ? "tag-warn" : "tag-ev"}`, text: curHidden ? "숨김 진술" : "진술" }),
-            el("h3", { class: "card-title", text: `진술 ${st.id}`, title: `데이터 ID: ${st.sub_id}` }),
-          ]),
-          el("div", { style: "display:flex; align-items:center; gap:4px; flex-wrap:wrap;" }, [
-            depth === 0 && stIdx > 0
-              ? el("button", {
-                  class: "btn btn-ghost btn-sm",
-                  text: "▲",
-                  title: "위로 이동",
-                  onClick: () => {
-                    const [moved] = sess.statements.splice(stIdx, 1);
-                    sess.statements.splice(stIdx - 1, 0, moved);
-                    pushStructuralOp({ op: "move_interview_statement", file: sess.file, sub_id: st.sub_id, direction: -1 });
-                    renderWorkspace();
-                  },
-                })
-              : null,
-            depth === 0 && stIdx < sess.statements.length - 1
-              ? el("button", {
-                  class: "btn btn-ghost btn-sm",
-                  text: "▼",
-                  title: "아래로 이동",
-                  onClick: () => {
-                    const [moved] = sess.statements.splice(stIdx, 1);
-                    sess.statements.splice(stIdx + 1, 0, moved);
-                    pushStructuralOp({ op: "move_interview_statement", file: sess.file, sub_id: st.sub_id, direction: 1 });
-                    renderWorkspace();
-                  },
-                })
-              : null,
-            el("button", {
-              class: "btn btn-danger-ghost btn-sm",
-              text: "진술 삭제",
-              onClick: () => {
-                const linkedChoices = sess.choices.filter(
-                  (c) => getFieldValue(sess.file, c.sub_id, "available_after_statement_id", c.available_after_statement_id || "") === st.id
-                );
-                if (
-                  !confirm(
-                    `진술 ${st.id}를 삭제할까요?` +
-                      (linkedChoices.length ? `\n이 진술에 붙은 기자 질문 ${linkedChoices.length}개는 '진술에 안 붙은 질문'으로 남아요.` : "") +
-                      "\n이 진술을 열던 반박·질문의 연결도 함께 지워져요."
-                  )
-                )
-                  return;
-                // 지워질 진술을 가리키던 해금 연결·소속 진술을 비워서 끊어진 id가 남지 않게 함
-                clearUnlockLinksTo(st.id);
-                for (const c of linkedChoices) {
-                  setFieldValue(sess.file, c.sub_id, "available_after_statement_id", "", c.available_after_statement_id || "", "string_name");
-                }
-                const idx = sess.statements.indexOf(st);
-                if (idx >= 0) sess.statements.splice(idx, 1);
-                if (state.selectedInterviewNode && state.selectedInterviewNode.subId === st.sub_id) {
-                  state.selectedInterviewNode = null;
-                }
-                pushStructuralOp({ op: "remove_interview_statement", file: sess.file, sub_id: st.sub_id });
-                renderWorkspace();
-              },
-            }),
-          ]),
-        ]),
+        inFlow
+          ? el("div", { class: "stmt-tools" }, [openedBy, orderTools, addNextButton])
+          : el("div", { class: "card-header" }, [
+              el("div", { class: "card-title-group" }, [
+                openedBy || el("span", { class: `tag ${curHidden ? "tag-warn" : "tag-ev"}`, text: curHidden ? "숨김 진술" : "진술" }),
+                el("h3", { class: "card-title", text: `진술 ${st.id}`, title: `데이터 ID: ${st.sub_id}` }),
+              ]),
+              el("div", { class: "stmt-tools" }, [orderTools, addNextButton]),
+            ]),
         body,
       ]);
       return cardEl;
@@ -4550,20 +4637,6 @@
               ? el("span", { class: "tag", text: `조건: ${ch.available_after_statement_id} 이후` })
               : null,
           ]),
-          el("button", {
-            class: "btn btn-danger-ghost btn-sm",
-            text: "질문 삭제",
-            onClick: () => {
-              if (!confirm(`질문 ${ch.id}를 삭제할까요?`)) return;
-              const idx = sess.choices.indexOf(ch);
-              if (idx >= 0) sess.choices.splice(idx, 1);
-              if (state.selectedInterviewNode && state.selectedInterviewNode.subId === ch.sub_id) {
-                state.selectedInterviewNode = null;
-              }
-              pushStructuralOp({ op: "remove_interview_choice", file: sess.file, sub_id: ch.sub_id });
-              renderWorkspace();
-            },
-          }),
         ]),
         el("div", { class: "card-body" }, [
           createTextField({
@@ -4619,6 +4692,22 @@
             original: ch.suspect_scores || {},
             emptyText: "점수 변동 없음",
           }),
+          el("div", { class: "fold-foot stmt-delete" }, [
+          el("button", {
+            class: "btn btn-danger-ghost btn-sm",
+            text: "질문 삭제",
+            onClick: () => {
+              if (!confirm(`질문 ${ch.id}를 삭제할까요?`)) return; armUndo("기자 질문을 지웠어요.");
+              const idx = sess.choices.indexOf(ch);
+              if (idx >= 0) sess.choices.splice(idx, 1);
+              if (state.selectedInterviewNode && state.selectedInterviewNode.subId === ch.sub_id) {
+                state.selectedInterviewNode = null;
+              }
+              pushStructuralOp({ op: "remove_interview_choice", file: sess.file, sub_id: ch.sub_id });
+              renderWorkspace();
+            },
+          }),
+          ]),
         ]),
       ]);
     }
@@ -4665,7 +4754,7 @@
         ? getFieldValue(state.data.court.file, courtInv.sub_id, "secret_statement_ids", courtInv.secret_statement_ids || [])
         : []
     );
-    const evLabelMap = new Map(allEvOpts.map((o) => [o.id, o.label]));
+    const evidenceCatalog = getEvidenceCatalog({ includeCrops: true, includeQuiz: true });
     const suspectNameMap = new Map(getSuspectOptions().map((o) => [o.id, o.name]));
     const formatScoreBadges = (scoreObj) =>
       Object.entries(normalizeScoreDict(scoreObj || {})).map(([pid, val]) => {
@@ -4686,7 +4775,7 @@
 
     // Common lines node
     if (commonMatches) {
-      const commonNodeEntry = { type: "common", subId: "__resource__", title: `${sess.title} — 공통 대사 · 시작 점수` };
+      const commonNodeEntry = { type: "common", subId: "__resource__", title: "공통 대사 · 시작 점수" };
       orderedNodes.push(commonNodeEntry);
       const isSelected = curSel && curSel.type === "common";
       const commonDirty = hasSectionDirty(sess.file, "__resource__");
@@ -4699,6 +4788,7 @@
           {
             type: "button",
             class: `node-block is-common-node${isSelected ? " selected" : ""}`,
+            dataset: { nodeSub: "__resource__" },
             onClick: () => {
               state.selectedInterviewNode = isSelected
                 ? null
@@ -4756,62 +4846,46 @@
       const entry = {
         type: "statement",
         subId: st.sub_id,
-        title: `진술 ${st.id}`,
+        title: `${curHidden ? "숨김 진술" : "진술"} ${st.id}`,
         st,
         depth,
         parentInfo,
       };
       orderedNodes.push(entry);
 
+      // 블럭에는 대사가 먼저 보이게, 표시는 반박 방법 · 꼬리 질문 · 점수 합계만 둔다
       const metaPills = [];
       const challenges = st.challenges || [];
-      if (challenges.length === 0) {
-        metaPills.push(el("span", { class: "node-pill", text: "듣기만" }));
-      } else {
-        for (const ch of challenges) {
-          const curClue = getFieldValue(sess.file, ch.sub_id, "clue_id", ch.clue_id || "");
-          const isQuiz = Boolean(ch.is_quiz || (ch.quiz_options && ch.quiz_options.length > 0));
-          const evShort = curClue ? (evLabelMap.get(curClue) || curClue).slice(0, 22) : "안 정함";
-          metaPills.push(
-            el("span", {
-              class: `node-pill ${isQuiz ? "pill-ok" : "pill-accent"}`,
-              text: isQuiz ? `📝 객관식 (${curClue || "퀴즈"})` : `🗂 증거: ${evShort}`,
-            })
-          );
-          if (ch.follow_up) {
-            metaPills.push(el("span", { class: "node-pill", text: "💬 꼬리질문" }));
-          }
-          if (isReactionEmpty(sess.file, ch)) {
-            metaPills.push(el("span", { class: "node-pill pill-warn", text: "⚠ 형사 반응 비어 있음" }));
-          }
-          const revId = getFieldValue(sess.file, ch.sub_id, "reveal_statement_id", ch.reveal_statement_id || "");
-          if (revId) {
-            metaPills.push(el("span", { class: "node-pill pill-warn", text: `↳ 열림: ${revId}` }));
-          }
-          const chScores = getFieldValue(sess.file, ch.sub_id, "suspect_scores", ch.suspect_scores || {});
-          for (const badge of formatScoreBadges(chScores)) {
-            metaPills.push(badge);
-          }
-          if (ch.follow_up) {
-            const fuBadges = formatScoreBadges(getFieldValue(sess.file, ch.follow_up.sub_id, "suspect_scores", ch.follow_up.suspect_scores || {}));
-            if (fuBadges.length) {
-              metaPills.push(el("span", { class: "node-pill", text: "꼬리질문 통과" }));
-              for (const badge of fuBadges) metaPills.push(badge);
-            }
-          }
-          const optScoreSubs = [
-            ...(ch.quiz_options || []),
-            ...((ch.follow_up && ch.follow_up.witnesses) || []),
-          ];
-          for (const o of optScoreSubs) {
-            const oScores = getFieldValue(sess.file, o.sub_id, "suspect_scores", o.suspect_scores || {});
-            const badges = formatScoreBadges(oScores);
-            if (badges.length === 0) continue;
-            metaPills.push(el("span", { class: "node-pill", text: `보기 "${String(o.text || o.id).slice(0, 12)}"` }));
-            for (const badge of badges) metaPills.push(badge);
-          }
+      const total = {};
+      const addScore = (subId, orig) => {
+        for (const [pid, v] of Object.entries(normalizeScoreDict(getFieldValue(sess.file, subId, "suspect_scores", orig || {})))) {
+          total[pid] = (total[pid] || 0) + v;
+        }
+      };
+      if (challenges.length === 0) metaPills.push(el("span", { class: "node-pill", text: "듣기만" }));
+      for (const ch of challenges) {
+        const curClue = getFieldValue(sess.file, ch.sub_id, "clue_id", ch.clue_id || "");
+        const isQuiz = Boolean(ch.is_quiz || (ch.quiz_options && ch.quiz_options.length > 0));
+        const ev = isQuiz ? null : describeEvidenceId(curClue, evidenceCatalog);
+        metaPills.push(
+          el("span", {
+            class: `node-pill ${isQuiz ? "pill-ok" : "pill-accent"}`,
+            text: isQuiz ? "📝 객관식" : `🗂 ${ev ? ev.name : "증거 안 정함"}`,
+            title: curClue || null,
+          })
+        );
+        if (ch.follow_up) metaPills.push(el("span", { class: "node-pill", text: "💬 꼬리 질문" }));
+        if (isReactionEmpty(sess.file, ch)) metaPills.push(el("span", { class: "node-pill pill-warn", text: "⚠ 형사 반응 비어 있음" }));
+        addScore(ch.sub_id, ch.suspect_scores);
+        for (const o of ch.quiz_options || []) addScore(o.sub_id, o.suspect_scores);
+        if (ch.follow_up) {
+          addScore(ch.follow_up.sub_id, ch.follow_up.suspect_scores);
+          for (const w of ch.follow_up.witnesses || []) addScore(w.sub_id, w.suspect_scores);
         }
       }
+      for (const ch of attachedChoices) addScore(ch.sub_id, ch.suspect_scores);
+      const totalText = scoreText(total);
+      if (totalText) metaPills.push(el("span", { class: "node-pill", text: `🎯 ${totalText}`, title: "이 진술에서 얻는 의심 점수의 합계" }));
 
       const embeddedChoiceList =
         attachedChoices.length > 0
@@ -4820,18 +4894,8 @@
               { class: "node-choice-list" },
               attachedChoices.map((ch) => {
                 const curQ = getFieldValue(sess.file, ch.sub_id, "question", ch.question);
-                const curRev = getFieldValue(sess.file, ch.sub_id, "reveal_statement_id", ch.reveal_statement_id || "");
-                const curChoiceScores = getFieldValue(sess.file, ch.sub_id, "suspect_scores", ch.suspect_scores || {});
-                const choiceScoreBadges = formatScoreBadges(curChoiceScores);
-                return el("div", { class: "node-choice-item" }, [
-                  el("div", { class: "node-choice-item-head" }, [
-                    el("span", { text: `💬 기자 질문 ${ch.id}` }),
-                    curRev ? el("span", { class: "node-pill pill-warn", style: "padding:0 5px; font-size:10px;", text: `↳ ${curRev}` }) : null,
-                  ]),
-                  el("div", { class: "node-choice-item-q", text: curQ || "(질문 비어 있음)" }),
-                  choiceScoreBadges.length > 0
-                    ? el("div", { class: "node-block-meta", style: "margin-top:4px;" }, choiceScoreBadges)
-                    : null,
+                return el("div", { class: "node-choice-item", title: ch.id }, [
+                  el("div", { class: "node-choice-item-q", text: `💬 ${curQ || "(질문 비어 있음)"}` }),
                 ]);
               })
             )
@@ -4884,7 +4948,7 @@
               el("div", { class: "node-branch-item" }, [
                 el("div", {
                   class: "node-branch-pill",
-                  text: `↳ ${isQuiz ? "객관식" : "증거"} 반박 성공 → 열림`,
+                  text: `↳ ${st.id} 반박 성공 → 열림`,
                 }),
                 childTree,
               ])
@@ -4903,7 +4967,7 @@
               el("div", { class: "node-branch-item" }, [
                 el("div", {
                   class: "node-branch-pill",
-                  text: `↳ 기자 질문(${ch.id}) → 열림`,
+                  text: `↳ ${st.id} 기자 질문 → 열림`,
                 }),
                 childTree,
               ])
@@ -4913,6 +4977,9 @@
       }
 
       return el("div", { class: "node-flow-item" }, [
+        isSelected && !linkedHiddenIds.has(st.id)
+          ? el("button", { type: "button", class: "node-insert", text: "+", title: "바로 다음에 진술 넣기", "aria-label": "바로 다음에 진술 넣기", onClick: () => addStatementAfter(st) })
+          : null,
         blockBtn,
         branchItems.length > 0 ? el("div", { class: "node-branch-group" }, branchItems) : null,
       ]);
@@ -4972,6 +5039,7 @@
               {
                 type: "button",
                 class: `node-block${isSelected ? " selected" : ""}`,
+                dataset: { nodeSub: ch.sub_id },
                 onClick: () => {
                   state.selectedInterviewNode = isSelected
                     ? null
@@ -5010,7 +5078,7 @@
     if (selEntry) {
       if (selEntry.type === "common") {
         inspectorContent = renderCommonLinesCard();
-        inspectorBadges = [el("span", { class: "tag", text: "공통" })];
+        inspectorBadges = [];
       } else if (selEntry.type === "statement") {
         inspectorContent = renderStatementCard(selEntry.st, selEntry.depth, selEntry.parentInfo, {
           includeNestedChildren: false,
@@ -5023,6 +5091,7 @@
     }
 
     const inspector = createBottomInspector({
+      hideCardHeader: true,
       title: selEntry ? selEntry.title : "",
       badges: inspectorBadges,
       content: inspectorContent,
@@ -5049,7 +5118,7 @@
     });
 
     frag.appendChild(
-      el("div", { class: "node-workspace" }, [
+      el("div", { class: `node-workspace${inspector.classList.contains("is-empty") ? "" : " has-selection"}` }, [
         createNodeCanvas(`interview:${state.interviewSubTab}`, canvasChildren),
         inspector,
       ])
@@ -5442,6 +5511,7 @@
                 {
                   type: "button",
                   class: `node-block${isSelected ? " selected" : ""}`,
+                  dataset: { nodeSub: st.sub_id },
                   onClick: () => {
                     state.selectedCourtStageSubId = isSelected ? null : st.sub_id;
                     renderWorkspace();
@@ -5504,7 +5574,7 @@
         });
 
         frag.appendChild(
-          el("div", { class: "node-workspace" }, [
+          el("div", { class: `node-workspace${inspector.classList.contains("is-empty") ? "" : " has-selection"}` }, [
             createNodeCanvas(`court:stages:${state.courtRound}`, [
               el("div", { class: "node-section-label", text: `⚖️ 증언 순서 (증인 ${visibleStages.length}명 — 누르면 아래에서 편집)` }),
               visibleStages.length > 0
@@ -7835,6 +7905,51 @@
     }
   }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "open", "hidden"] });
 
+  // 새로 고른 블럭(또는 방금 만들거나 옮긴 블럭)이 편집 창 위에 보이게 화면과 흐름을 옮긴다
+  let lastRevealed = "";
+  function revealNode(ws, viewKey) {
+    const flashSub = state.flashNodeSub;
+    state.flashNodeSub = null;
+    const focusKey = state.focusFieldKey;
+    state.focusFieldKey = null;
+    const selected = ws.querySelector(".node-block.selected");
+    const selKey = selected ? `${viewKey}:${selected.dataset.nodeSub || ""}` : "";
+    const isNew = selKey !== "" && selKey !== lastRevealed;
+    lastRevealed = selKey;
+    const flash = flashSub ? ws.querySelector(`.node-block[data-node-sub="${CSS.escape(flashSub)}"]`) : null;
+    const node = flash || (isNew ? selected : null);
+    const canvas = node && node.closest(".node-canvas");
+    if (!canvas && !focusKey) return;
+    // 흐름 화면의 스크롤 복원(rAF)이 끝난 뒤에 옮긴다
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        if (canvas && canvas.isConnected) {
+          const space = canvas.closest(".node-workspace.has-selection");
+          if (space) space.scrollIntoView({ block: "start" });
+          const cr = canvas.getBoundingClientRect();
+          const nr = node.getBoundingClientRect();
+          canvas.scrollLeft += nr.left - cr.left - Math.max(0, (canvas.clientWidth - nr.width) / 2);
+          canvas.scrollTop += nr.top - cr.top - 12;
+          if (canvas.dataset.scrollKey) {
+            state.nodeCanvasScroll.set(canvas.dataset.scrollKey, { left: canvas.scrollLeft, top: canvas.scrollTop });
+          }
+          if (flash) {
+            flash.classList.add("is-flash");
+            setTimeout(() => flash.classList.remove("is-flash"), 1800);
+          }
+        }
+        const field = focusKey && ws.querySelector(`[data-fkey="${CSS.escape(focusKey)}"]`);
+        if (field) {
+          const body = field.closest(".bottom-inspector-body");
+          if (body) body.scrollTop += field.getBoundingClientRect().top - body.getBoundingClientRect().top - 90;
+          else field.scrollIntoView({ block: "center" });
+          field.focus({ preventScroll: true });
+          if (field.select && /^새 선택지$/.test(field.value)) field.select();
+        }
+      })
+    );
+  }
+
   function renderWorkspace() {
     if (!state.data) return;
     scheduleSnapshot();
@@ -7926,28 +8041,7 @@
       } else {
         ws.scrollTop = prevWsScrollTop;
       }
-      if (state.flashNodeSub) {
-        const sub = state.flashNodeSub;
-        state.flashNodeSub = null;
-        const node = ws.querySelector(`.node-block[data-node-sub="${CSS.escape(sub)}"]`);
-        const canvas = node && node.closest(".node-canvas");
-        if (node && canvas) {
-          // 캔버스 스크롤 복원(rAF) 뒤에 새 블럭이 보이게 옮기고 잠깐 강조
-          requestAnimationFrame(() =>
-            requestAnimationFrame(() => {
-              const cr = canvas.getBoundingClientRect();
-              const nr = node.getBoundingClientRect();
-              canvas.scrollLeft += nr.left - cr.left - Math.max(0, (canvas.clientWidth - nr.width) / 2);
-              canvas.scrollTop += nr.top - cr.top - 24;
-              if (canvas.dataset.scrollKey) {
-                state.nodeCanvasScroll.set(canvas.dataset.scrollKey, { left: canvas.scrollLeft, top: canvas.scrollTop });
-              }
-              node.classList.add("is-flash");
-              setTimeout(() => node.classList.remove("is-flash"), 1800);
-            })
-          );
-        }
-      }
+      revealNode(ws, viewKey);
       const nextInsp = ws.querySelector(".bottom-inspector-body");
       if (nextInsp && prevInspKey !== null && nextInsp.dataset.scrollKey === prevInspKey) {
         nextInsp.scrollTop = prevInspTop;
