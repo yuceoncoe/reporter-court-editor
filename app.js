@@ -4930,7 +4930,7 @@
             st.has_ask_again_line || askAgainApplies(st)
               ? el("div", { class: "fold-hint", text: "기자 질문의 답이 끝났거나 틀린 증거를 냈을 때, 대화 맨 아래에 다시 나와요." })
               : null,
-            // 객관식이 아닌 모든 진술에. 적으면 그 진술은 질문이 되고 [계속 듣기] 대신 이 답이 나옴
+            // 객관식이 아닌 모든 진술에. 적으면 그 진술은 질문이 되고 화면을 눌러 넘기는 대신 이 답이 나옴
             st.has_skip_answer || !(st.challenges || []).some((c) => c.is_quiz || (c.quiz_options || []).length > 0)
               ? createTextField({
                   file: sess.file,
@@ -4939,11 +4939,11 @@
                   label: "기자의 넘어가기 답 (skip_answer)",
                   original: st.skip_answer || "",
                   shake: Boolean(st.skip_answer_shake),
-                  placeholder: "예: 잘 모르겠습니다. (비우면 [계속 듣기]가 나와요)",
+                  placeholder: "예: 잘 모르겠습니다. (비우면 화면을 눌러 넘겨요)",
                 })
               : null,
             st.has_skip_answer || !(st.challenges || []).some((c) => c.is_quiz || (c.quiz_options || []).length > 0)
-              ? el("div", { class: "fold-hint", text: "적으면 [계속 듣기] 대신 이 답을 골라야 넘어가요. '반박하기 전에는 못 넘어감' 진술은 골라도 형사가 막는 말을 하고 안 넘어가요." })
+              ? el("div", { class: "fold-hint", text: "적으면 화면을 눌러서는 못 넘어가고 이 답을 골라야 넘어가요. '반박하기 전에는 못 넘어감' 진술은 골라도 형사가 막는 말을 하고 안 넘어가요." })
               : null,
           ],
         })
