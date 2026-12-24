@@ -6466,6 +6466,23 @@
     return wrapper;
   }
 
+  // 법정 화면(속기록 종이) 맨 위에 적히는 글. 모든 회차가 같이 써요
+  function renderTranscriptCard() {
+    const court = state.data.court;
+    const field = (prop, label) =>
+      createTextField({ file: court.file, section: "__resource__", prop, label, original: court[prop], multiline: false, limit: LIMITS.short });
+    return el("div", { class: "card" }, [
+      el("div", { class: "card-header" }, [
+        el("div", { class: "card-title-row" }, [el("span", { class: "card-title", text: "속기록 종이 맨 위" })]),
+        el("span", { class: "card-subtitle", text: "모든 회차가 같이 써요" }),
+      ]),
+      el("div", { class: "card-body" }, [
+        field("transcript_title", "속기록 제목 (transcript_title)"),
+        field("transcript_round_format", "제목 아래 회차 줄 — %d 자리에 회차 숫자가 들어가요 (transcript_round_format)"),
+      ]),
+    ]);
+  }
+
   function renderCourtTab() {
     const court = state.data.court;
     const frag = document.createDocumentFragment();
@@ -6486,6 +6503,7 @@
 
     if (state.courtSubTab === "stages") {
       const allEvOpts = getAllEvidenceOptions();
+      frag.appendChild(renderTranscriptCard());
       frag.appendChild(
         el("div", { style: "display:flex; gap:8px; margin-bottom:14px;" }, [
           el("button", {
@@ -9684,6 +9702,9 @@
     }
 
     // 법정 · 엔딩 · 수사 발표
+    const transcriptNav = at("court", { courtSubTab: "stages" });
+    text(d.court.file, "__resource__", "transcript_title", d.court.transcript_title, "속기록 제목", "법정 · 속기록 종이", transcriptNav);
+    text(d.court.file, "__resource__", "transcript_round_format", d.court.transcript_round_format, "속기록 회차 줄", "법정 · 속기록 종이", transcriptNav);
     const court = d.court;
     for (const st of court.stages) {
       const round = Number(get(court.file, st.sub_id, "round_number", st.round_number)) || 1;

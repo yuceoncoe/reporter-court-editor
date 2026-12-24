@@ -1204,6 +1204,8 @@ window.TresCore = (() => {
     const cDoc = getDoc(courtRel);
     if (cDoc) {
       const res = cDoc.getResource();
+      court.transcript_title = res.getString("transcript_title");
+      court.transcript_round_format = res.getString("transcript_round_format");
       parseGdSubRefs(res.getRaw("stages")).forEach((sid) => {
         const sec = cDoc.getSubResource(sid);
         if (!sec) return;
@@ -1633,6 +1635,7 @@ window.TresCore = (() => {
         mark(court.file, st.sub_id, k);
       }
     }
+    for (const k of ["transcript_title", "transcript_round_format"]) mark(court.file, "__resource__", k);
     for (const ed of court.endings) {
       for (const k of ["title", "text"]) mark(court.file, ed.sub_id, k);
     }
@@ -3064,6 +3067,8 @@ window.TresCore = (() => {
       add("면담", data.interviews.attitude_tuning.file, "__resource__", "accusation_line", "", "강한 경계 추궁", data.interviews.attitude_tuning.accusation_line);
     }
     const court = data.court;
+    add("법정", court.file, "__resource__", "transcript_title", "", "속기록 제목", court.transcript_title);
+    add("법정", court.file, "__resource__", "transcript_round_format", "", "속기록 회차 줄", court.transcript_round_format);
     for (const st of court.stages) {
       const stl = `법정 ${st.round_number}회차 ${st.witness_name}`;
       add("법정", court.file, st.sub_id, "witness_name", "", `${stl} 증인명`, st.witness_name);
