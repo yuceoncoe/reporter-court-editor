@@ -2289,6 +2289,8 @@ body.map-open { overflow: hidden; }
 /* 필수 증거 체크 칸 (story 257) */
 .required-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .required-row .required-phase { width: auto; }
+.timing-block { display: flex; flex-direction: column; gap: 6px; }
+.timing-note { font-size: 12px; color: var(--ink-muted); }
 .required-problem { flex-basis: 100%; font-size: 12px; font-weight: 700; color: var(--warn); background: var(--warn-soft); border: 1px solid #f3d28e; border-radius: 8px; padding: 8px 10px; }
 
 @media (max-width: 640px) {

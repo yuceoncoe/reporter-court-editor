@@ -2079,6 +2079,44 @@ window.TresCore = (() => {
         res.setRaw("steps", formatSubRefArray(stepExt, ids));
         break;
       }
+      // Story 258: 사물의 시간대 상태 목록을 op.states 모습으로 맞춰요. 있는 상태는 지우지 않고, 바뀐 값만 적어요.
+      case "set_object_states": {
+        const obj = doc.getSubResource(op.sub_id);
+        if (!obj) break;
+        const wasDirty = doc.loadStepsDirty;
+        const count = () => doc.extResources.length + doc.sections.filter((s) => s.kind === "sub_resource").length;
+        const before = count();
+        const stateExt = findScriptExtId(doc, "field_object_state.gd", "res://src/field/field_object_state.gd", "st_state");
+        for (const st of op.states) {
+          let sec = doc.getSubResource(st.sub_id);
+          if (!sec) {
+            const base = st.from ? doc.getSubResource(st.from) : null;
+            const lines = base
+              ? [...base.lines]
+              : [`script = ExtResource("${stateExt}")`, "first_phase = 1", "last_phase = 0", "gives_evidence = false", 'line = ""', "lamp_on = false"];
+            while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+            // 나눈 상태는 원래 상태 바로 뒤에, 새로 만든 상태는 사물 바로 앞에 둬요
+            const next = base ? doc.sections[doc.sections.indexOf(base) + 1] : obj;
+            sec = doc.addSubResource(st.sub_id, lines, next && next.id);
+          }
+          if (sec.getInt("first_phase", 1) !== st.first_phase) sec.setRaw("first_phase", String(st.first_phase));
+          if (sec.getInt("last_phase", 0) !== st.last_phase) sec.setRaw("last_phase", String(st.last_phase));
+          if (sec.getBool("gives_evidence") !== st.gives_evidence) sec.setRaw("gives_evidence", String(st.gives_evidence));
+          if (sec.getStringName("photo_shot_id") !== st.photo_shot_id) {
+            if (st.photo_shot_id) sec.setRaw("photo_shot_id", formatGdStringName(st.photo_shot_id));
+            else sec.deleteKey("photo_shot_id");
+          }
+        }
+        const ids = op.states.map((st) => st.sub_id);
+        if (ids.join() !== parseGdSubRefs(obj.getRaw("phase_states")).join()) {
+          obj.setRaw("phase_states", formatSubRefArray(stateExt, ids));
+        }
+        // load_steps는 늘어난 만큼만 더해요. 원래 값이 개수와 달라도 다른 줄은 건드리지 않아요.
+        const added = count() - before;
+        doc.loadStepsDirty = wasDirty;
+        if (added) doc.headerLine = doc.headerLine.replace(RE_LOAD_STEPS, (m, n) => `load_steps=${Number(n) + added}`);
+        break;
+      }
       case "remove_opening_step": {
         const stepExt = findScriptExtId(doc, "opening_step.gd", "res://src/ui/opening/opening_step.gd", "2_step");
         doc.removeSubResource(op.sub_id);
