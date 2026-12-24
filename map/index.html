@@ -15,18 +15,21 @@
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0;height:100%;background:var(--ink);color:var(--paper);font:14px/1.45 var(--font);overflow:hidden;-webkit-tap-highlight-color:transparent}
 button,select,input{font:inherit;color:inherit}
+a{color:#9fc3e6}
+header a{color:inherit}
 button{background:var(--ink3);border:1px solid var(--line);border-radius:8px;padding:7px 11px;cursor:pointer;white-space:nowrap;min-height:36px}
 button:active{transform:translateY(1px)}
 button.on{background:var(--paper);color:var(--ink);border-color:var(--paper)}
 button.primary{background:var(--pin);border-color:var(--pin);color:#fff}
 button.danger{border-color:#7a2a22;color:#ffb3a8}
 button[data-act]:disabled{opacity:.4;cursor:default}
-select,input[type=text],input[type=number]{background:var(--ink);border:1px solid var(--line);border-radius:6px;padding:6px 8px;font-size:16px;width:100%}
+select,input[type=text],input[type=number],input[type=password]{background:var(--ink);border:1px solid var(--line);border-radius:6px;padding:6px 8px;font-size:16px;width:100%}
 #app{display:flex;flex-direction:column;height:100%}
 header,#tools{display:flex;gap:6px;align-items:center;padding:7px 10px;background:var(--ink2);border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:none}
 header::-webkit-scrollbar,#tools::-webkit-scrollbar{display:none}
+header>*,#tools>*{flex:none}   /* story-092: a button is never squeezed under its text; the row scrolls */
 .brand{font-weight:700;margin-right:4px;white-space:nowrap}
-.spacer{flex:1}
+header>.spacer{flex:1 0 0}
 .sep{width:1px;align-self:stretch;background:var(--line);flex:none}
 .seg{display:flex;gap:0;flex:none}
 .seg button{border-radius:0;margin-left:-1px}
@@ -37,10 +40,18 @@ header::-webkit-scrollbar,#tools::-webkit-scrollbar{display:none}
 canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
 #hint:empty{display:none}
 #hint{position:absolute;left:10px;bottom:10px;font-size:12px;color:var(--muted);background:#000a;padding:4px 8px;border-radius:6px;pointer-events:none;max-width:calc(100% - 20px)}
-#toast{position:absolute;left:50%;top:12px;transform:translateX(-50%);background:var(--paper);color:var(--ink);padding:7px 14px;border-radius:20px;font-weight:600;pointer-events:none;opacity:0;transition:opacity .2s;white-space:nowrap}
+#toast{position:absolute;left:50%;top:12px;transform:translateX(-50%);background:var(--paper);color:var(--ink);padding:7px 14px;border-radius:18px;font-weight:600;pointer-events:none;opacity:0;transition:opacity .2s;width:max-content;max-width:calc(100% - 20px);text-align:center;word-break:keep-all}
 #toast.show{opacity:1}
 #zoom{position:absolute;right:10px;top:10px;display:flex;flex-direction:column;gap:6px}
 #zoom button{width:40px;padding:0;font-size:18px}
+#dirBar{position:absolute;left:10px;top:10px;display:grid;grid-template-columns:auto auto;gap:4px;padding:5px;background:#000a;border-radius:10px}
+#dirBar[hidden]{display:none}
+#dirBar button{font-size:13px;padding:6px 9px}
+#side button,#modal button{white-space:normal;word-break:keep-all}
+#modalHead button,#sideHead button{flex:none}
+.triple{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.doorlink{background:var(--ink);border:2px solid var(--focus);border-radius:10px;padding:8px 10px;margin-bottom:10px}
+.doorlink b.t{display:block;font-size:15px}
 #side{width:340px;flex:none;background:var(--ink2);border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
 #sideHead{display:flex;align-items:center;gap:6px;padding:8px 10px;border-bottom:1px solid var(--line)}
 #sideHead .t{flex:1;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -117,6 +128,17 @@ ul.files{font-size:13px;color:var(--muted);padding-left:18px}
   #sideToggle{display:block}
   .grid{grid-template-columns:repeat(auto-fill,minmax(76px,1fr))}
 }
+/* a phone held sideways: the panel goes beside the map, so the map keeps half the screen (story-092) */
+@media (orientation:landscape) and (max-height:500px){
+  .brand{display:none}
+  header,#tools{padding:4px 8px}
+  #main{flex-direction:row}
+  #side{width:min(300px,32vw);height:auto;border-top:none;border-left:1px solid var(--line);transition:none}
+  #side.collapsed{width:auto;height:auto}
+  #side.collapsed #sideTitle,#side.collapsed #sideBody{display:none}
+  #sideToggle{display:block}
+  .grid{grid-template-columns:repeat(auto-fill,minmax(70px,1fr))}
+}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -159,6 +181,7 @@ ul.files{font-size:13px;color:var(--muted);padding-left:18px}
     <div id="stage">
       <canvas id="cv"></canvas>
       <div id="zoom"><button id="zin">＋</button><button id="zout">－</button><button id="zfit" title="맞춤">⤢</button></div>
+      <div id="dirBar" role="group" aria-label="벽을 세울 방향" hidden></div>
       <div id="hint"></div>
       <div id="toast"></div>
     </div>
@@ -353,7 +376,7 @@ function sunBake(f, sun) {
   for (const [ek, id] of Object.entries(f.edges || {})) each(...strip(unedge(ek), 0, 1), i => { top[i] = edgeHeight(id); g0[i] = g1[i] = 0; roof[i] = 0; });   // thin walls
   for (const it of f.items) {   // window openings (FieldScene._window_opening)
     if (!isWallItem(it) || !asset(it.asset)?.window || !wallItemOk(f, it)) continue;
-    const c = unkey(it.wall), { w, vert } = wallItemSize(it), half = w / 2 / (TW() / 2), t0 = Math.max(0, it.t - half), t1 = Math.min(1, it.t + half), S = PLAN_CELL;
+    const c = unkey(it.wall), { vert } = wallItemSize(it), [t0, t1] = openingT(it), S = PLAN_CELL;
     const rect = edgeKey(it.wall, it.face) in (f.edges || {}) ? strip({ ...c, face: it.face }, t0, t1) : it.face === 'se' ? [c.x * S, (c.y + 1) * S - t1 * S, S, (t1 - t0) * S] : [c.x * S + t0 * S, c.y * S, (t1 - t0) * S, S];
     const mask = WINDOW_FRAME_PATTERN ? openingMask(asset(it.asset)) : null;   // null: all glass
     each(...rect, i => {
@@ -413,6 +436,13 @@ const castsShadow = a => a && a.kind === 'prop' && a.shadow !== false;
 // it.v (height of the picture's bottom edge above the floor, screen px). it.x/it.y = the anchor:
 // the point on the face under the picture's centre, it.v above the floor (the Sprite2D position).
 const FACE_KO = { sw: '왼쪽 아래 면', se: '오른쪽 아래 면' };
+// story-092: the heights a wall item can hang at, as a share of the free height (the wall minus the picture).
+// Doors are not listed: they always stand on the floor.
+const WALL_LEVELS = [{ id: 'high', label: '위', at: 0.9 }, { id: 'mid', label: '가운데', at: 0.5 }, { id: 'low', label: '아래', at: 0.1 }];
+const LEVEL_DEFAULT = 'mid';
+// story-092: the side of a cell the wall brush builds on, in the order of the buttons (2×2, as on screen).
+const WALL_SIDES = [['nw', '왼쪽 위'], ['ne', '오른쪽 위'], ['sw', '왼쪽 아래'], ['se', '오른쪽 아래']];
+const WALL_DRAG_DEAD = 0.4;   // cells from a cell's middle: a drag does not build on a cell it only clips
 const isWallItem = it => asset(it.asset)?.kind === 'wallitem';
 function faceLine(c, face) {   // the face's floor edge, left end (x0, y0) to right end (x0 + dx, y0 + dy)
   const p = cellCenter(c.x, c.y);
@@ -445,7 +475,73 @@ function faceList(f) {   // every face a wall item can sit on
   for (const k of Object.keys(f.walls)) for (const face of ['sw', 'se']) if (faceExposed(f, unkey(k), face) && !(edgeKey(k, face) in (f.edges || {}))) out.push({ k, face });
   return out;
 }
-const wallItemOk = (f, it) => !!it.wall && hasFace(f, it.wall, it.face);
+// ---- where a wall item sits (story-092) ----
+// It takes spanOf() faces side by side on one straight wall and hangs centred on them. it.wall is the
+// front-most of those faces (drawn last, here and in the game), it.span their number (absent = 1), it.t the
+// picture's centre measured on that anchor face, so it may lie outside 0..1. u numbers the faces of one line
+// from left to right on screen.
+const facePx = () => TW() / 2;
+const spanOf = id => Math.max(1, Math.ceil(dims(id).w / facePx() - 1e-6));
+const itSpan = it => it.span || 1;
+const faceU = (k, face) => face === 'sw' ? unkey(k).x : -unkey(k).y;
+const faceLineNo = (k, face) => face === 'sw' ? unkey(k).y : unkey(k).x;
+const faceKeyAt = (line, u, face) => face === 'sw' ? u + ',' + line : line + ',' + (-u);
+const spanU0 = it => faceU(it.wall, it.face) - (it.face === 'sw' ? itSpan(it) - 1 : 0);
+const spanKeys = (line, u0, face, n) => Array.from({ length: n }, (_, i) => faceKeyAt(line, u0 + i, face));   // left to right
+const itemKeys = it => spanKeys(faceLineNo(it.wall, it.face), spanU0(it), it.face, itSpan(it));
+const anchorT = (face, n) => face === 'sw' ? 1 - n / 2 : n / 2;
+// Why n faces starting at u0 cannot take a picture, or ''.
+function spanProblem(f, line, u0, face, n) {
+  const keys = spanKeys(line, u0, face, n);
+  if (!keys.every(k => hasFace(f, k, face))) return n > 1 ? `이 그림은 벽 ${n}칸이 필요해요. 같은 방향으로 이어진 벽이 모자라요` : '벽의 드러난 면(방 쪽으로 보이는 면)을 눌러요';
+  if (n === 1) return '';
+  if (!keys.every(k => edgeKey(k, face) in (f.edges || {}))) return '넓은 그림은 예전 기둥 벽에 걸 수 없어요. 벽 그림 목록에서 면 벽으로 바꿔요';
+  for (let i = 0; i < n - 1; i++) {   // a wall standing out into the room between two of the faces would be in front of the picture
+    const c = unkey(keys[face === 'sw' ? i : i + 1]), side = face === 'sw' ? edgeKey(c.x + ',' + (c.y + 1), 'se') : edgeKey((c.x + 1) + ',' + c.y, 'sw');
+    if (side in (f.edges || {})) return '벽 중간에 다른 벽이 붙어 있어서 넓은 그림을 걸 수 없어요';
+  }
+  return '';
+}
+const anchorKey = (line, u0, face, n) => faceKeyAt(line, face === 'sw' ? u0 + n - 1 : u0, face);
+// The n faces around the point u (faces from the line's zero) that can take a picture, nearest first.
+function fitSpan(f, face, line, u, n) {
+  const last = Math.floor(u), cand = [];
+  for (let u0 = last - n + 1; u0 <= last; u0++) cand.push(u0);
+  cand.sort((a, b) => Math.abs(a + n / 2 - u) - Math.abs(b + n / 2 - u));
+  let problem = '';
+  for (const u0 of cand) { const p = spanProblem(f, line, u0, face, n); if (!p) return { u0, problem: '' }; problem = problem || p; }
+  return { u0: null, problem };
+}
+function setSpan(it, line, u0, face, n) { it.wall = anchorKey(line, u0, face, n); it.face = face; if (n > 1) it.span = n; else delete it.span; }
+// Hangs the item around the face point fa { k, face, t } if a span fits there; else gives the reason.
+function hangAt(f, it, fa) {
+  const n = spanOf(it.asset), line = faceLineNo(fa.k, fa.face), r = fitSpan(f, fa.face, line, faceU(fa.k, fa.face) + fa.t, n);
+  if (r.u0 === null) return r.problem;
+  setSpan(it, line, r.u0, fa.face, n); return '';
+}
+// Fits an item whose picture changed width (or an old save) to the nearest faces; where none fit it stays
+// put with the new width and counts as lost (wallItemOk).
+function refitWallItem(f, it) {
+  const n = spanOf(it.asset); if (n === itSpan(it)) return;
+  const line = faceLineNo(it.wall, it.face), u = itSpan(it) > 1 ? spanU0(it) + itSpan(it) / 2 : faceU(it.wall, it.face) + (Number.isFinite(+it.t) ? +it.t : 0.5);
+  const r = fitSpan(f, it.face, line, u, n);
+  setSpan(it, line, r.u0 === null ? Math.round(u - n / 2) : r.u0, it.face, n);
+}
+const spanHeight = (f, it) => Math.min(...itemKeys(it).map(k => faceHeight(f, k, it.face)));
+function levelV(f, it, level) {
+  const at = (WALL_LEVELS.find(l => l.id === level) || WALL_LEVELS[1]).at;
+  return Math.round(Math.max(0, spanHeight(f, it) - wallItemSize(it).vert) * at);
+}
+function nearestLevel(f, it, v) {
+  if (spanHeight(f, it) - wallItemSize(it).vert <= 0) return LEVEL_DEFAULT;
+  return WALL_LEVELS.reduce((best, l) => Math.abs(levelV(f, it, l.id) - v) < Math.abs(levelV(f, it, best) - v) ? l.id : best, LEVEL_DEFAULT);
+}
+const wallItemOk = (f, it) => !!it.wall && itSpan(it) === spanOf(it.asset) && !spanProblem(f, faceLineNo(it.wall, it.face), spanU0(it), it.face, itSpan(it));
+const itemFront = (f, it) => itemKeys(it).some(k => edgeKey(k, it.face) in (f.edges || {}) && isFrontWall(f, k));
+// Every wall item of the project onto its fixed spot: old saves, and pictures that changed width.
+function snapWallItems() {
+  for (const f of P.floors) for (const it of f.items) if (isWallItem(it) && it.wall) { refitWallItem(f, it); syncWallItem(f, it); }
+}
 // The side of a floor cell under a world point; d = distance to it, d2 = to the next side (in cells).
 function edgeAt(f, m) {
   const p = screenToPlan(m.x, m.y), c = { x: Math.floor(p.x / PLAN_CELL), y: Math.floor(p.y / PLAN_CELL) };
@@ -485,20 +581,21 @@ function convertBlocks() {
     }
     for (const it of f.items) if (isWallItem(it) && it.wall in f.walls) add(edgeKey(it.wall, it.face), f.walls[it.wall]);
     for (const [k] of blocks) { delete f.walls[k]; delete f.ground[k]; cells++; }
-    for (const it of f.items) if (isWallItem(it) && it.wall) { clampWallItem(f, it); syncWallItem(f, it); }
+    for (const it of f.items) if (isWallItem(it) && it.wall) syncWallItem(f, it);
   }
   return { cells, edges };
 }
 const blockCount = () => P.floors.reduce((n, f) => n + Object.keys(f.walls).length, 0);
 const edgeCount = () => P.floors.reduce((n, f) => n + Object.keys(f.edges || {}).length, 0);
 function wallItemSize(it) { const d = dims(it.asset); return { w: d.w, h: d.h, vert: Math.max(1, d.h - d.w * TH() / TW()) }; }   // vert: the face-upright height of the picture
-function clampWallItem(f, it) {
-  const { w, vert } = wallItemSize(it), half = Math.min(0.5, w / 2 / (TW() / 2));
-  it.t = Math.min(1 - half, Math.max(half, +it.t || 0.5));
-  it.v = Math.round(Math.min(Math.max(0, faceHeight(f, it.wall, it.face) - vert), Math.max(0, +it.v || 0)));
-}
-function syncWallItem(f, it) {   // anchor and mirror from the placement
+function syncWallItem(f, it) {   // height step, anchor and mirror from the placement
   if (!it.wall) return;
+  it.t = anchorT(it.face, itSpan(it));
+  if (isDoorAsset(asset(it.asset))) { it.v = 0; delete it.level; }
+  else {
+    if (!WALL_LEVELS.some(l => l.id === it.level)) it.level = nearestLevel(f, it, +it.v || 0);
+    if (spanHeight(f, it) > 0) it.v = levelV(f, it, it.level);   // with its wall gone it stays where it was
+  }
   const L = faceLine(unkey(it.wall), it.face);
   it.x = Math.round(L.x0 + it.t * L.dx); it.y = Math.round(L.y0 + it.t * L.dy - it.v); it.flip = it.face === 'se'; it.scale = 1;
 }
@@ -518,16 +615,22 @@ function faceAt(f, m) {
 function placeWallItem(m, quiet = false, fa0 = null) {
   const id = brush.wallitem; if (!id) { toast('먼저 아래에서 벽에 붙이는 물건 이미지를 골라요'); return false; }
   const f = F(), fa = fa0 || faceAt(f, m); if (!fa) { if (!quiet) toast('벽의 드러난 면(방 쪽으로 보이는 면)을 눌러요'); return false; }
-  if (!quiet) pushUndo(); const a = asset(id), uid = nextId('i', f.items);
+  const a = asset(id), uid = nextId('i', f.items);
+  const it = { uid, asset: id, name: a.label, id: '', wall: fa.k, face: fa.face, t: 0.5, v: 0, scale: 1, flip: false };
+  const problem = hangAt(f, it, fa); if (problem) { if (!quiet) toast(problem); return false; }
+  if (!quiet) pushUndo();
   const base = slug(a.file.replace(/^tmp_wallitem_/, '')) || 'wallitem';
   let iid = base + '_' + mapTag(f); let n = 2; while (P.floors.some(fl => fl.items.some(i => i.id === iid))) iid = base + '_' + n++;
   if (a.door) iid = newDoorId(f);   // story-118: a door id is unique within its map
-  const it = { uid, asset: id, name: a.label, id: iid, wall: fa.k, face: fa.face, t: fa.t, v: 0, scale: 1, flip: false };
+  it.id = iid;
   if (a.door) { it.target_map = ''; it.target_door = ''; }
-  it.v = a.door ? 0 : fa.h - wallItemSize(it).vert / 2; clampWallItem(f, it); syncWallItem(f, it);
+  else it.level = nearestLevel(f, it, fa.h - wallItemSize(it).vert / 2);
+  syncWallItem(f, it);
   f.items.push(it);
   if (quiet) return true;
   sel = { type: 'item', uid }; changed();
+  if (a.door) showPanelFor(it);
+  return true;
 }
 // Turns every wall cell painted with fromId into toId and puts a wall item itemId on each exposed face
 // of those cells (centred, half way up). For moving pictures baked into wall tiles out into wall items.
@@ -538,8 +641,9 @@ function convertWallTile(fromId, toId, itemId) {
     for (const k of ks) f.walls[k] = toId;
     for (const k of ks) for (const face of ['sw', 'se']) {
       if (!faceExposed(f, unkey(k), face)) continue;
-      const it = { uid: nextId('i', f.items), asset: itemId, name: asset(itemId).label, id: '', wall: k, face, t: 0.5, v: 0, scale: 1, flip: false };
-      it.v = (wallTop(f, k) - wallItemSize(it).vert) / 2; clampWallItem(f, it); syncWallItem(f, it);
+      const it = { uid: nextId('i', f.items), asset: itemId, name: asset(itemId).label, id: '', wall: k, face, t: 0.5, v: 0, level: LEVEL_DEFAULT, scale: 1, flip: false };
+      if (hangAt(f, it, { k, face, t: 0.5 })) continue;
+      syncWallItem(f, it);
       let n = 1; do { it.id = `${slug(asset(itemId).file.replace(/^tmp_wallitem_/, '')) || 'wallitem'}_${mapTag(f)}_${n++}`; } while (P.floors.some(fl => fl.items.some(i => i.id === it.id)));
       f.items.push(it); items++;
     }
@@ -660,7 +764,8 @@ function createDoorOn(fb, assetId) {
   if (!cand.length) return null;
   cand.sort((p, q) => (p.c.x + p.c.y) - (q.c.x + q.c.y) || (p.c.x - p.c.y) - (q.c.x - q.c.y));
   const a = asset(assetId), it = { uid: nextId('i', fb.items), asset: assetId, name: a.label, id: newDoorId(fb), wall: cand[0].k, face: cand[0].face, t: 0.5, v: 0, scale: 1, flip: false, target_map: '', target_door: '' };
-  clampWallItem(fb, it); syncWallItem(fb, it); fb.items.push(it); return it;
+  if (!cand.some(c => !hangAt(fb, it, { k: c.k, face: c.face, t: 0.5 }))) return null;
+  syncWallItem(fb, it); fb.items.push(it); return it;
 }
 // Link problems of one door (story-118: broken or one-sided links are warnings).
 function doorLinkProblem(f, it) {
@@ -789,6 +894,7 @@ function walkInfo(f) {
 function mapWarnings(f, wi = walkInfo(f)) {
   const w = wi.warns.slice();
   for (const it of f.items) if (isDoor(it)) { const p = doorLinkProblem(f, it); if (p) w.push({ text: `문 ${it.id}: ${p}`, uid: it.uid }); }
+  for (const it of f.items) if (isWallItem(it) && !isDoor(it) && !wallItemOk(f, it)) w.push({ text: `${it.name || it.id}: 걸 벽이 모자라거나 없어서 내보내지 않아요`, uid: it.uid });
   return w;
 }
 // Person 8-direction sprites (production/epics/chamgoin/story-113-person-8dir-sprites.md, "파일 규약";
@@ -813,6 +919,7 @@ let brush = { tile: null, wall: null, prop: null, wallitem: null, person: null }
 let rosterPeople = [];      // [{ id, name, asset }] designated game people
 let activePersonId = null;  // active person id for placement on map
 let sel = null;             // {type:'item', uid} | {type:'light', uid} | {type:'cell', layer, key} | {type:'asset', id}
+let wallSide = WALL_SIDES[0][0];   // story-092
 let lightBrush = 'fluorescent'; // light preset placed by a tap on the light layer
 let lightPreview = false;   // darken the map with the floor's ambient and add the lights
 let showGrid = true;
@@ -844,7 +951,7 @@ const unkey = k => { const [x, y] = k.split(',').map(Number); return { x, y }; }
 const slug = s => (s || '').toLowerCase().replace(/\.[a-z0-9]+$/, '').replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 48);
 let toastT = 0;
 function toast(t) { const el = $('toast'); el.textContent = t; el.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('show'), 1700); }
-function nextId(prefix, list) { let n = list.length + 1; while (list.some(x => (x.id || x.uid) === prefix + n)) n++; return prefix + n; }
+function nextId(prefix, list) { let n = list.length + 1; while (list.some(x => x.id === prefix + n || x.uid === prefix + n)) n++; return prefix + n; }
 function uniqueFile(base) { let f = base || 'image', i = 2; while (P.assets.some(a => a.file === f)) f = base + '_' + i++; return f; }
 
 // ================= placeholder art (light from upper-left, muted) =================
@@ -962,6 +1069,12 @@ function upgradeProject() {
   ensureFootCells();
   if (P.assets.some(isDoorAsset)) return;
   P.assets.push({ id: nextId('a', P.assets), kind: 'wallitem', label: '문', file: uniqueFile('tmp_wallitem_door'), data: makeDoor(44, 80), temp: true, door: true, group: '문' });
+}
+// Every way a project is opened: bring it up to date, measure the pictures, then snap the wall items.
+async function adoptProject() { upgradeProject(); uniqueUids(); await measureAll(); snapWallItems(); }
+// Older saves can hold two things with one uid on a map (picking one picked the other).
+function uniqueUids() {
+  for (const f of P.floors) { const seen = new Set(); for (const it of f.items) { if (seen.has(it.uid)) it.uid = nextId('i', f.items); seen.add(it.uid); } }
 }
 async function dbGet(k) { try { const d = await idb(); return await new Promise(res => { const q = d.transaction(DB_STORE).objectStore(DB_STORE).get(k); q.onsuccess = () => res(q.result); q.onerror = () => res(null); }); } catch (e) { return null; } }
 async function dbPut(k, v) { try { const d = await idb(); d.transaction(DB_STORE, 'readwrite').objectStore(DB_STORE).put(v, k); } catch (e) { } }
@@ -1177,6 +1290,7 @@ function draw() {
   }
   ws.sort((a, b) => a.y - b.y).forEach(o => o.draw());
   if (lightPreview) drawLightPreview(f, ws);
+  drawUnlinkedDoors(f);
   if (walkView) drawWalkOverlay(f);
   if (footItem()) drawFootPaint(footItem());
   if (lightPreview || layer === 'light') for (const L of f.lights) drawLightMarker(L, sel && sel.type === 'light' && sel.uid === L.uid);
@@ -1184,13 +1298,37 @@ function draw() {
   if (gest && gest.mode === 'rect' && gest.c1 && layer === 'walls') { for (const ek of rectEdges(gest.c0, gest.c1)) outlineEdge(ek, '#ffdb40', 4 * px); }
   else if (gest && gest.mode === 'rect' && gest.c1) { forRect(gest.c0, gest.c1, c => outlineCell(c, 'rgba(255,219,64,.9)', 2 * px)); }
   // hover cell (tile modes)
-  if (hoverEdge && layer === 'walls' && mode !== 'rect') outlineEdge(hoverEdge, mode === 'erase' ? '#ff6a5a' : '#ffdb40', 4 * px);
+  if (hoverEdge && layer === 'walls' && mode !== 'rect') drawWallPreview(hoverEdge, px);
   else if (hover && layer === 'ground' && mode !== 'select' && inBounds(f, hover)) outlineCell(hover, mode === 'erase' ? '#ff6a5a' : '#ffdb40', 2.5 * px);
   // selection
   if (sel && sel.type === 'edge' && selValid()) { const e = unedge(sel.key); edgeFacePath(ctx, e, e.face, edgeHeight(f.edges[sel.key])); ctx.strokeStyle = '#ffdb40'; ctx.lineWidth = 3 * px; ctx.stroke(); }
   if (sel && sel.type === 'cell' && sel.floor === cur) outlineCell(unkey(sel.key), '#ffdb40', 3 * px);
   if (sel && sel.type === 'item') { const it = f.items.find(i => i.uid === sel.uid); if (it) { const r = itemRect(it); ctx.strokeStyle = '#ffdb40'; ctx.lineWidth = 2.5 * px; ctx.strokeRect(r.x - 3 * px, r.y - 3 * px, r.w + 6 * px, r.h + 6 * px); ctx.fillStyle = '#ffdb40'; ctx.beginPath(); ctx.arc(it.x, it.y, 5 * px, 0, 7); ctx.fill(); } }
   ctx.restore();
+}
+// Where the wall will stand (or which wall goes): the face at the brush picture's height, and its foot line.
+function drawWallPreview(ek, px) {
+  const erase = mode === 'erase', color = erase ? '#ff6a5a' : '#ffdb40', f = F(), e = unedge(ek);
+  const id = erase ? (f.edges || {})[ek] : brush.wall, H = id ? edgeHeight(id) : 0;
+  if (H) { edgeFacePath(ctx, e, e.face, H); ctx.fillStyle = erase ? 'rgba(255,106,90,.3)' : 'rgba(255,219,64,.32)'; ctx.fill(); ctx.strokeStyle = color; ctx.lineWidth = 2 * px; ctx.stroke(); }
+  if (!erase && hover) outlineCell(hover, 'rgba(255,219,64,.7)', 1.5 * px);
+  outlineEdge(ek, color, 4 * px);
+}
+// A door that leads nowhere (or only one way) carries a red "?" on the map.
+function drawUnlinkedDoors(f) {
+  const px = 1 / view.s;
+  for (const it of f.items) {
+    if (!isDoor(it) || !doorLinkProblem(f, it)) continue;
+    const r = itemRect(it), x = r.x + r.w / 2, y = r.y + r.h / 2;
+    ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#c0392b'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2 * px; ctx.beginPath(); ctx.arc(x, y, 11 * px, 0, 7); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.font = `700 ${15 * px}px ${getComputedStyle(document.body).fontFamily}`; ctx.fillText('?', x, y + px);
+    if (view.s > 0.3) {
+      const t = '안 이어짐'; ctx.font = `700 ${11 * px}px ${getComputedStyle(document.body).fontFamily}`; const tw = ctx.measureText(t).width;
+      ctx.fillStyle = '#c0392b'; ctx.fillRect(x - tw / 2 - 4 * px, y + 14 * px, tw + 8 * px, 15 * px); ctx.fillStyle = '#fff'; ctx.fillText(t, x, y + 21.5 * px);
+    }
+    ctx.restore();
+  }
 }
 function smallPath(c) {
   const x = c.x * SUB, y = c.y * SUB, q = [[x, y], [x + SUB, y], [x + SUB, y + SUB], [x, y + SUB]].map(([a, b]) => planToScreen(a, b));
@@ -1248,7 +1386,7 @@ function drawItem(it) {
   const ps = personSprite(it), im = ps ? sprImg(ps.fr) : img(it.asset), r = itemRect(it), wi = isWallItem(it);
   if (!im) { ctx.fillStyle = '#555'; ctx.fillRect(r.x, r.y, r.w || 20, r.h || 20); return; }
   const lost = wi && !wallItemOk(F(), it);   // its wall was erased or covered: it will not be exported
-  ctx.save(); if (lost) ctx.globalAlpha = 0.4; else if (wi && edgeKey(it.wall, it.face) in (F().edges || {}) && isFrontWall(F(), it.wall)) ctx.globalAlpha = 0.65;
+  ctx.save(); if (lost) ctx.globalAlpha = 0.4; else if (wi && itemFront(F(), it)) ctx.globalAlpha = 0.65;
   if (ps ? ps.flip : it.flip) { ctx.translate(it.x, 0); ctx.scale(-1, 1); ctx.translate(-it.x, 0); }
   ctx.drawImage(im, r.x, r.y, r.w, r.h); ctx.restore();
   if (lost) { ctx.strokeStyle = '#ff6a5a'; ctx.lineWidth = 2 / view.s; ctx.strokeRect(r.x, r.y, r.w, r.h); }
@@ -1287,6 +1425,11 @@ function tintedFalloff(hex) {
 }
 function hexRgb(h) { const n = parseInt(String(h || '#ffffff').slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; }
 // The game's look, roughly: picture × (ambient + Σ light colour × energy × falloff).
+// The window's opening along its anchor face (0..1 = that face): the picture's width, kept on its span.
+function openingT(it) {
+  const half = wallItemSize(it).w / 2 / facePx(), n = itSpan(it), lo = it.face === 'sw' ? 1 - n : 0;
+  return [Math.max(lo, it.t - half), Math.min(lo + n, it.t + half)];
+}
 function drawLightPreview(f, ws) {
   if (lightCanvas.width !== cv.width || lightCanvas.height !== cv.height) { lightCanvas.width = cv.width; lightCanvas.height = cv.height; }
   const g = lightCanvas.getContext('2d');
@@ -1352,9 +1495,10 @@ function drawShafts(f, sun) {
   ctx.save(); ctx.globalCompositeOperation = 'lighter';
   for (const it of f.items) {
     if (!isWallItem(it) || !asset(it.asset)?.window || !wallItemOk(f, it)) continue;
-    const c = unkey(it.wall), { w, vert } = wallItemSize(it), half = w / 2 / (TW() / 2), t0 = Math.max(0, it.t - half), t1 = Math.min(1, it.t + half), S = PLAN_CELL;
+    const c = unkey(it.wall), { vert } = wallItemSize(it), [t0, t1] = openingT(it), S = PLAN_CELL;
     const se = it.face === 'se', into = se ? [1, 0] : [0, 1]; if (sun.dir[0] * into[0] + sun.dir[1] * into[1] <= 0) continue;
-    if (!(key({ x: c.x + into[0], y: c.y + into[1] }) in f.ground)) continue;   // the window looks out of the map, not into a room
+    const half = (t0 + t1) / 2, front = se ? { x: c.x + 1, y: Math.floor(c.y + 1 - half) } : { x: Math.floor(c.x + half), y: c.y + 1 };   // in front of the window's middle
+    if (!(key(front) in f.ground)) continue;   // the window looks out of the map, not into a room
     const gl = glassCanvas(asset(it.asset));   // the window's glass glows in the sun's colour, even when a thing inside blocks its floor patch
     if (gl) { const r0 = itemRect(it); ctx.save(); ctx.globalAlpha = WINDOW_GLOW; if (it.flip) { ctx.translate(it.x, 0); ctx.scale(-1, 1); ctx.translate(-it.x, 0); } ctx.drawImage(tintGlass(gl, sun.color), r0.x, r0.y, r0.w, r0.h); ctx.restore(); }
     const a = se ? [(c.x + 1) * S, (c.y + 1) * S - t1 * S] : [c.x * S + t0 * S, (c.y + 1) * S], e = se ? [(c.x + 1) * S, (c.y + 1) * S - t0 * S] : [c.x * S + t1 * S, (c.y + 1) * S];
@@ -1488,16 +1632,28 @@ function rectEdges(a, b) {
   for (let y = y0; y <= y1; y++) out.push(sideEdge({ x: x0, y }, 'nw'), sideEdge({ x: x1, y }, 'se'));
   return out;
 }
-// One paint / erase step of the wall layer at a world point. While dragging, corners (two sides about as near)
-// are skipped so a run along one side does not pick up stubs.
+// The side the wall brush would build on under a world point, or null outside the map.
+function brushEdge(f, m) { const c = cellAt(m.x, m.y); return inBounds(f, c) ? sideEdge(c, wallSide) : null; }
+// One paint / erase step of the wall layer at a world point. Painting builds only on the picked side; while
+// dragging, a cell the pointer only clips is skipped. Erasing takes the wall the pointer is near.
 function wallStep(m, erase, drag) {
   const f = F(), e = edgeAt(f, m);
-  if (!erase) return !!e && !(drag && (e.d > 0.3 || e.d2 < 0.22)) && setEdge(e.key, false);
+  if (!erase) {
+    const c = cellAt(m.x, m.y), p = screenToPlan(m.x, m.y);
+    if (drag && Math.max(Math.abs(p.x / PLAN_CELL - c.x - 0.5), Math.abs(p.y / PLAN_CELL - c.y - 0.5)) > WALL_DRAG_DEAD) return false;
+    return setEdge(brushEdge(f, m), false);
+  }
   if (e && e.d < 0.3 && setEdge(e.key, true)) return true;
   if (drag) { const c = cellAt(m.x, m.y); return key(c) in f.walls && setCell(c, true); }
   const fa = faceAt(f, m); if (fa && setEdge(edgeKey(fa.k, fa.face), true)) return true;
   return setCell(cellAt(m.x, m.y), true);   // an old block wall
 }
+const previewEdge = m => layer !== 'walls' || mode === 'select' || mode === 'rect' ? null : mode === 'paint' ? brushEdge(F(), m) : edgeAt(F(), m)?.key || null;
+function renderDirBar() {
+  const bar = $('dirBar'); bar.hidden = !(layer === 'walls' && mode === 'paint');
+  bar.innerHTML = WALL_SIDES.map(([id, label]) => `<button type="button" data-side="${id}" class="${wallSide === id ? 'on' : ''}" aria-pressed="${wallSide === id}">${label}</button>`).join('');
+}
+$('dirBar').onclick = e => { const b = e.target.closest('[data-side]'); if (!b) return; wallSide = b.dataset.side; renderDirBar(); dirty = true; };
 function hitItem(m, onlyKind = null) {
   const f = F(); const list = [...f.items].sort((a, b) => b.y - a.y);
   for (const it of list) {
@@ -1603,6 +1759,7 @@ cv.addEventListener('pointerdown', e => {
   cv.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, { x: e.offsetX, y: e.offsetY });
   if (ptrs.size === 2) {
     if (gest && gest.stroke && gest.changedAny) { applySnap(gest.stroke); undoStack.pop(); }   // first finger was the start of a pinch, not a stroke
+    hoverEdge = null;
     const [a, b] = [...ptrs.values()]; gest = { mode: 'pinch', d0: Math.hypot(a.x - b.x, a.y - b.y), s0: view.s, mid: toWorld((a.x + b.x) / 2, (a.y + b.y) / 2) }; dirty = true; return;
   }
   if (ptrs.size > 2) return;
@@ -1630,6 +1787,7 @@ cv.addEventListener('pointerdown', e => {
     return;
   }
   if ((mode === 'paint' || mode === 'erase') && layer === 'walls') {
+    hover = inBounds(F(), c) ? c : null; hoverEdge = previewEdge(m); dirty = true;   // a finger has no hover before it lands
     const s = snap(); gest = { mode: 'wall', stroke: s, changedAny: false, last: m };
     if (wallStep(m, mode === 'erase', false)) { pushUndoFrom(s); gest.changedAny = true; dirty = true; }
     return;
@@ -1661,7 +1819,10 @@ function itemStep(m) {
     const fa = faceAt(f, m); if (!fa) return;
     const k = fa.k + ':' + fa.face; if (gest.done.has(k)) return;
     gest.done.add(k);
-    if (f.items.some(i => i.asset === brush.wallitem && i.wall === fa.k && i.face === fa.face)) return;
+    const id = brush.wallitem; if (!id) { toast('먼저 아래에서 벽에 붙이는 물건 이미지를 골라요'); return; }
+    const n = spanOf(id), line = faceLineNo(fa.k, fa.face), r = fitSpan(f, fa.face, line, faceU(fa.k, fa.face) + fa.t, n);
+    if (r.u0 === null) { if (!gest.changedAny) toast(r.problem); return; }
+    if (f.items.some(i => i.asset === id && i.face === fa.face && faceLineNo(i.wall, i.face) === line && spanU0(i) < r.u0 + n && r.u0 < spanU0(i) + itSpan(i))) return;
     if (placeWallItem(m, true, fa)) gest.changedAny = true;
   }
 }
@@ -1672,7 +1833,7 @@ cv.addEventListener('pointermove', e => {
   if ((hover ? key(hover) : null) !== hk) { hover = hk ? c : null; dirty = true; }
   setHint(m, c);
   if (footItem()) { footHover = m; dirty = true; }
-  const he = layer === 'walls' && mode !== 'select' ? edgeAt(F(), m)?.key || null : null;
+  const he = previewEdge(m);
   if (he !== hoverEdge) { hoverEdge = he; dirty = true; }
   if (!ptrs.has(e.pointerId)) return;
   ptrs.set(e.pointerId, { x: e.offsetX, y: e.offsetY });
@@ -1707,9 +1868,14 @@ cv.addEventListener('pointermove', e => {
   if (gest.mode === 'drag') {
     if (!gest.moved && Math.abs(e.offsetX - gest.sx) + Math.abs(e.offsetY - gest.sy) < 4) return;
     if (!gest.moved) { pushUndo(); gest.moved = true; }
-    if (!gest.light && isWallItem(gest.it)) {   // slides on wall faces: the face under the dragged anchor
-      const f = F(), it = gest.it, fa = faceAt(f, { x: gest.x0 + m.x - gest.m0.x, y: gest.y0 + m.y - gest.m0.y });
-      if (fa) { it.wall = fa.k; it.face = fa.face; it.t = fa.t; it.v = fa.h; clampWallItem(f, it); syncWallItem(f, it); }
+    if (!gest.light && isWallItem(gest.it)) {   // jumps from spot to spot: the face under the dragged picture's middle
+      const f = F(), it = gest.it, lift = wallItemSize(it).vert / 2, fa = faceAt(f, { x: gest.x0 + m.x - gest.m0.x, y: gest.y0 - lift + m.y - gest.m0.y });
+      if (fa) {
+        const problem = hangAt(f, it, fa);
+        if (!problem) { if (!isDoor(it)) it.level = nearestLevel(f, it, fa.h - lift); syncWallItem(f, it); }
+        else if (problem !== gest.problem) toast(problem);
+        gest.problem = problem;
+      }
       dirty = true; return;
     }
     gest.it.x = Math.round(gest.x0 + m.x - gest.m0.x); gest.it.y = Math.round(gest.y0 + m.y - gest.m0.y);
@@ -1721,12 +1887,15 @@ function endPtr(e) {
   ptrs.delete(e.pointerId); if (!gest) return;
   if (gest.mode === 'pinch') { if (!ptrs.size) gest = null; return; }
   if (gest.mode === 'stroke' || gest.mode === 'wall' || gest.mode === 'foot') { if (gest.changedAny) changed(); }
-  if (gest.mode === 'items' && gest.changedAny) changed();
+  if (gest.mode === 'items' && gest.changedAny) {
+    const last = F().items[F().items.length - 1];
+    if (isDoor(last)) { sel = { type: 'item', uid: last.uid }; changed(); showPanelFor(last); } else changed();
+  }
   if (gest.mode === 'rect') {
     const s = snap(); let any = false; if (layer === 'walls') { for (const ek of rectEdges(gest.c0, gest.c1)) if (setEdge(ek, false)) any = true; } else forRect(gest.c0, gest.c1, c => { if (setCell(c, false)) any = true; });
     if (any) { pushUndoFrom(s); changed(); } else dirty = true;
   }
-  if (gest.mode === 'drag') { if (gest.moved) changed(); }
+  if (gest.mode === 'drag') { if (gest.moved) changed(); if (!gest.light && isDoor(gest.it) && sel) showPanelFor(gest.it); }
   if (gest.mode === 'pan' && !gest.moved && gest.m) tapSelect(gest.m, gest.c);
   gest = null;
 }
@@ -1856,14 +2025,14 @@ function tapSelect(m, c) {
     sel = inBounds(f, c) && f.ground[key(c)] ? { type: 'cell', layer: 'ground', key: key(c), floor: cur } : null;
   }
   renderSide(); dirty = true;
-  if (sel && innerWidth <= 900) openSide();
+  if (sel && isPhone()) openSide();
 }
 function setHint(m, c) {
   const inb = inBounds(F(), c);
   const layerLabel = KIND_KO[LAYER_KIND[layer]];
   const msg = {
     select: !isTileLayer(layer) ? `[${layerLabel}] 빈 곳을 눌러 놓고, 놓인 ${layerLabel}을 끌어 옮겨요.` : `[${layerLabel}] 칸을 눌러 이미지를 바꿔요.`,
-    paint: isStrokeItemLayer(layer) ? `[${layerLabel}] 누르거나 끌어서 ${layer === 'prop' ? '칸마다' : '벽 칸마다'} 쭉 놓아요.` : `[${layerLabel}] 누르거나 문질러 칠해요.`,
+    paint: layer === 'walls' ? `[벽] ${WALL_SIDES.find(s => s[0] === wallSide)[1]} 방향에 세워요. 칸을 누르거나 끌어요.` : isStrokeItemLayer(layer) ? `[${layerLabel}] 누르거나 끌어서 ${layer === 'prop' ? '칸마다' : '벽 칸마다'} 쭉 놓아요.` : `[${layerLabel}] 누르거나 문질러 칠해요.`,
     rect: `[${layerLabel}] 끌어서 사각형으로 채워요.`,
     erase: !isTileLayer(layer) ? `[${layerLabel}] 지울 ${layerLabel}을 눌러요.` : `[${layerLabel}] 누르거나 문질러 지워요.`,
   }[mode];
@@ -1872,7 +2041,15 @@ function setHint(m, c) {
 
 // ================= side panel =================
 const side = $('side'), sBody = $('sideBody');
-function openSide() { side.classList.remove('collapsed'); $('sideToggle').textContent = '접기'; }
+function openSide() { side.classList.remove('collapsed'); $('sideToggle').textContent = '접기'; if (sel) sBody.scrollTop = 0; }   // the pick's top, also after a folded panel
+const isPhone = () => matchMedia('(max-width:900px), (orientation:landscape) and (max-height:500px)').matches;
+// Shows the panel for a door and, on a phone, keeps the door on the part of the map still seen.
+function showPanelFor(it) {
+  if (!isPhone()) return;
+  openSide(); resize();
+  const y = view.oy + (it.y - wallItemSize(it).vert / 2) * view.s, x = view.ox + it.x * view.s;
+  if (x < 30 || x > W - 30 || y < 30 || y > H - 30) { view.ox += W / 2 - x; view.oy += H / 2 - y; dirty = true; }
+}
 $('sideToggle').onclick = () => { side.classList.toggle('collapsed'); $('sideToggle').textContent = side.classList.contains('collapsed') ? '펼치기' : '접기'; };
 function selValid() {
   if (!sel) return false;
@@ -1894,8 +2071,11 @@ function paletteHTML(kind, pickAttr) {
     return mine.length ? `<div class="grouphead">${esc(g)}</div><div class="grid" data-group="${esc(g)}">${mine.map(card).join('')}</div>` : '';
   }).join('') + `<div class="grid uploadrow">${upload}</div>`;
 }
+let shownSel = '';
 function renderSide() {
   if (sel && !selValid()) sel = null;
+  const now = sel ? `${sel.type}/${cur}/${sel.uid || sel.key || sel.id}` : '';
+  if (now !== shownSel) { shownSel = now; sBody.scrollTop = 0; }   // a new pick starts at the top (a door's link is there)
   if (footPaint && footPaint !== footKey()) footPaint = null;
   if (sel && sel.type === 'item') return renderItem();
   if (sel && sel.type === 'light') return renderLight();
@@ -1942,7 +2122,7 @@ function renderSide() {
     h += `</div>`;
     h += spritePanelHTML(sprTarget);
   } else {
-    const tip = { tile: '바닥: 고른 타일로 칠하기·사각 채우기를 해요.', wall: '벽: 바닥칸의 네 면 가운데 가까운 면에 얇은 벽을 세워요. 끌면 이어서 세우고, 사각 채우기는 사각형 둘레에 세워요. 뒤에 바닥이 있는 앞쪽 벽은 반투명하게 보여요.', prop: '바닥에 놓는 물건: 빈 곳을 눌러 놓고, 놓인 물건만 선택·이동할 수 있어요.', wallitem: '벽에 붙이는 물건: 벽의 드러난 면을 누르면 그 면에 붙어요. 끌면 면을 따라 옆·위아래로 움직이고, 다른 벽면으로도 옮겨 가요. 그림은 왼쪽 아래 면 각도로 그리고, 오른쪽 아래 면에서는 좌우반전돼요.' }[tab];
+    const tip = { tile: '바닥: 고른 타일로 칠하기·사각 채우기를 해요.', wall: '벽: 칠하기에서 맵 왼쪽 위의 버튼으로 방향 하나를 고른 뒤 칸을 누르거나 끌면, 그 방향에만 얇은 벽이 서요. 사각 채우기는 사각형 둘레에 세우고, 지우기는 벽을 눌러요. 뒤에 바닥이 있는 앞쪽 벽은 반투명하게 보여요.', prop: '바닥에 놓는 물건: 빈 곳을 눌러 놓고, 놓인 물건만 선택·이동할 수 있어요.', wallitem: '벽에 붙이는 물건: 벽의 드러난 면을 누르면 그 벽 가운데에 붙어요. 높이는 위·가운데·아래에서 고르고, 문은 늘 바닥에 붙어요. 벽 한 칸보다 넓은 그림은 이어진 벽 여러 칸을 차지해요. 그림은 왼쪽 아래 면 각도로 그리고, 오른쪽 아래 면에서는 좌우반전돼요.' }[tab];
     h += `<p class="note">${tip} 이름·소분류를 고치거나 새 PNG로 바꾸려면 아래 ✎를 눌러요.</p>`;
     h += paletteHTML(tab, 'pick');
     if (tab === 'wall' && blockCount()) h += `<div class="btns"><button data-act="convertBlocks" class="primary">예전 기둥 벽 ${blockCount()}칸을 면 벽으로 바꾸기</button></div>`;
@@ -2040,18 +2220,19 @@ function renderItem() {
     sBody.innerHTML = h;
     return;
   }
-  let h = `<div class="preview"><img alt="" src="${a ? a.data : ''}"><div><b>${esc(a ? a.label : '(이미지 없음)')}</b><div class="note">${a ? `${a.w}×${a.h}px · ${esc(a.file)}.png${a.temp ? ' · 임시 그림' : ''}` : ''}</div></div></div>`;
+  let h = kind === 'wallitem' && isDoorAsset(a) ? doorPanelHTML(F(), it) : '';   // story-092: where the door leads comes first
+  h += `<div class="preview"><img alt="" src="${a ? a.data : ''}"><div><b>${esc(a ? a.label : '(이미지 없음)')}</b><div class="note">${a ? `${a.w}×${a.h}px · ${esc(a.file)}.png${a.temp ? ' · 임시 그림' : ''}` : ''}</div></div></div>`;
   h += `<div class="h">이미지 바꾸기 — 이 ${KIND_KO[kind]}만</div>` + paletteHTML(kind, 'swap');
   if (kind === 'wallitem') {
     const f = F(), c = it.wall ? unkey(it.wall) : null, ok = wallItemOk(f, it);
+    const why = ok || !c ? '' : spanProblem(f, faceLineNo(it.wall, it.face), spanU0(it), it.face, itSpan(it)) || '그림 폭이 바뀌었어요';
     h += `<div class="h">정보</div>`;
     h += `<div class="row"><span>이름</span><input type="text" data-it="name" value="${esc(it.name)}"></div>`;
     h += `<div class="row"><span>id</span><input type="text" data-it="id" value="${esc(it.id)}"></div>`;
     h += `<div class="h">벽면</div>`;
-    h += `<p class="note">${c ? `벽 칸 ${c.x},${c.y} · ${FACE_KO[it.face]}` : '벽 없음'}${ok ? '' : ' · <b style="color:#ffb3a8">이 벽면이 없거나 다른 벽에 가려졌어요. 내보내지 않아요. 드러난 벽면으로 끌어 옮겨요.</b>'}</p>`;
-    h += `<div class="row"><span>면 위 위치</span><input type="number" data-wi="t" value="${(+it.t).toFixed(2)}" step="0.05" min="0" max="1"></div>`;
-    h += `<div class="row"><span>바닥에서 높이 px</span><input type="number" data-wi="v" value="${it.v}" step="2" min="0" max="${c ? faceHeight(f, it.wall, it.face) : 0}"></div>`;
-    if (isDoorAsset(a)) h += doorPanelHTML(f, it);
+    h += `<p class="note">${c ? `벽 ${itSpan(it)}칸 (${c.x},${c.y}) · ${FACE_KO[it.face]}` : '벽 없음'}${ok ? '' : ` · <b style="color:#ffb3a8">${esc(why)}. 내보내지 않아요. 드러난 벽면으로 끌어 옮겨요.</b>`}</p>`;
+    if (isDoorAsset(a)) h += `<p class="note">문은 늘 바닥에 붙어요.</p>`;
+    else h += `<div class="row"><span>높이</span><div class="triple">${WALL_LEVELS.map(l => `<button data-act="level" data-level="${l.id}" class="${it.level === l.id ? 'on' : ''}" aria-pressed="${it.level === l.id}">${l.label}</button>`).join('')}</div></div>`;
     if (a && a.window) h += `<p class="note">창문 · 벽에 뚫린 구멍이에요. 해가 이 벽 뒤쪽에서 오는 시간대에 그 구멍으로 햇빛이 들어와 바닥과 물건에 맺혀요(조명 미리보기에서 시간대별로 보여요). 높이 붙일수록, 해가 낮을수록 햇빛이 벽에서 멀리 떨어져요.</p>`;
     h += `<div class="btns"><button data-act="dupItem">복제</button><button data-act="delItem" class="danger">삭제</button><button data-act="deselect">닫기</button></div>`;
     sBody.innerHTML = h; return;
@@ -2083,16 +2264,17 @@ function renderItem() {
 }
 function doorPanelHTML(f, it) {
   const tm = it.target_map ? mapByKey(it.target_map) : null, prob = doorLinkProblem(f, it), cell = doorArrivalCell(it), auto = doorAutoCell(it);
-  let h = `<div class="h">문 (다른 맵으로 이어짐)</div>`;
+  let h = `<div class="doorlink"><b class="t">어디로 통하나요?</b>`;
   h += `<div class="row"><span>상대 맵</span><select data-door="map"><option value="">이어지지 않음</option>${P.floors.filter(m => m !== f).map(m => `<option value="${esc(m.key)}" ${m.key === it.target_map ? 'selected' : ''}>${esc(mapLabel(m))} (${esc(m.key)})</option>`).join('')}${it.target_map && !tm ? `<option value="${esc(it.target_map)}" selected>없는 맵 ${esc(it.target_map)}</option>` : ''}</select></div>`;
   if (tm && tm !== f) {
     const ds = tm.items.filter(isDoor);
     h += `<div class="row"><span>상대 문</span><select data-door="door"><option value="">고르기…</option>${ds.map(d => `<option value="${esc(d.id)}" ${d.id === it.target_door ? 'selected' : ''}>${esc(d.id)}${d.target_map ? ` → ${esc(d.target_map)}/${esc(d.target_door || '?')}` : ' (비어 있음)'}</option>`).join('')}${it.target_door && !ds.some(d => d.id === it.target_door) ? `<option value="${esc(it.target_door)}" selected>없는 문 ${esc(it.target_door)}</option>` : ''}<option value="__new">＋ ${esc(tm.name)}에 새 문 만들어 잇기</option></select></div>`;
   }
   h += `<p class="note">${prob ? `<b style="color:#ffb3a8">⚠ ${esc(prob)}</b>` : `✓ ${esc(mapLabel(tm))}의 문 ${esc(it.target_door)}과 서로 이어졌어요`}. 문을 고르면 그 문도 이 문을 가리키게 바뀌어요.</p>`;
+  h += `<div class="btns">${tm && doorRef(it.target_map, it.target_door) ? '<button data-act="gotoDoor">상대 문으로 가기 →</button>' : ''}</div>`;
   h += `<div class="row"><span>도착 칸</span><div class="pair"><input type="number" data-door="ax" value="${cell ? cell.x : ''}" step="1"><input type="number" data-door="ay" value="${cell ? cell.y : ''}" step="1"></div></div>`;
   h += `<p class="note">상대 문으로 들어온 기자가 이 맵에서 서는 칸(문 앞 걸을 수 있는 칸). ${it.arrival ? `직접 정했어요 (자동이면 ${auto ? `${auto.x},${auto.y}` : '없음'}).` : '문이 붙은 벽면 바로 앞 칸으로 자동 계산해요.'} 내보내기: metadata/arrival = 그 칸 가운데의 평면 좌표${cell ? ` (${planOfCell(cell).x}, ${planOfCell(cell).y})` : ''}.</p>`;
-  h += `<div class="btns">${it.arrival ? '<button data-act="doorAutoArrival">도착 칸 자동으로</button>' : ''}${tm && doorRef(it.target_map, it.target_door) ? '<button data-act="gotoDoor">상대 문으로 가기 →</button>' : ''}</div>`;
+  h += `<div class="btns">${it.arrival ? '<button data-act="doorAutoArrival">도착 칸 자동으로</button>' : ''}</div></div>`;
   return h;
 }
 function renderCell() {
@@ -2178,10 +2360,19 @@ sBody.addEventListener('click', e => {
   if (t.dataset.tab) { setLayer(KIND_LAYER[t.dataset.tab] || 'ground'); renderSide(); return; }
   if (t.dataset.pick) { brush[tab] = t.dataset.pick; if (isTileLayer(layer) && mode === 'select') setMode('paint'); if (!isTileLayer(layer) && mode !== 'select') setMode('select'); renderSide(); save(); return; }
   if (t.dataset.up) { uploadTarget = { kind: t.dataset.up }; $('upIn').multiple = true; $('upIn').click(); return; }
-  if (t.dataset.swap) { const it = F().items.find(i => i.uid === sel.uid); if (it.asset !== t.dataset.swap) { pushUndo(); it.asset = t.dataset.swap; changed(); } return; }
+  if (t.dataset.swap) {
+    const f = F(), it = f.items.find(i => i.uid === sel.uid); if (it.asset === t.dataset.swap) return;
+    if (!isWallItem(it)) { pushUndo(); it.asset = t.dataset.swap; changed(); return; }
+    const next = { ...it, asset: t.dataset.swap }; refitWallItem(f, next);
+    const problem = spanProblem(f, faceLineNo(next.wall, next.face), spanU0(next), next.face, itSpan(next));
+    if (problem && wallItemOk(f, it)) { toast(problem); return; }
+    pushUndo(); if (isDoor(it)) next.level = LEVEL_DEFAULT;
+    delete it.span; Object.assign(it, next); syncWallItem(f, it); changed(); return;
+  }
   if (t.dataset.cellswap) { const L = F()[sel.layer]; if (L[sel.key] !== t.dataset.cellswap) { pushUndo(); L[sel.key] = t.dataset.cellswap; changed(); } return; }
   if (t.dataset.edgeswap) { if (F().edges[sel.key] !== t.dataset.edgeswap) { pushUndo(); F().edges[sel.key] = t.dataset.edgeswap; changed(); } return; }
   const act = t.dataset.act;
+  if (act === 'level') { const f = F(), it = f.items.find(i => i.uid === sel.uid); if (it.level !== t.dataset.level) { pushUndo(); it.level = t.dataset.level; syncWallItem(f, it); changed(); } }
   if (act === 'delEdge') { pushUndo(); delete F().edges[sel.key]; sel = null; changed(); }
   if (act === 'convertBlocks') { pushUndo(); const r = convertBlocks(); sel = null; changed(); toast(`기둥 벽 ${r.cells}칸을 면 벽 ${r.edges}개로 바꿨어요 · 되돌리기 가능`); }
   if (act === 'deselect') { sel = null; renderSide(); dirty = true; }
@@ -2205,7 +2396,19 @@ sBody.addEventListener('click', e => {
     if (t.dataset.sure !== '1') { t.dataset.sure = '1'; t.textContent = `정말 지울까요?${n ? ` 놓인 물건·인물 ${n}개도 사라져요.` : ''}${refs ? ` 이 방을 가리키는 문 ${refs}개는 끊긴 문 경고가 돼요.` : ''}`; return; }
     pushUndo(); P.floors.splice(cur, 1); cur = Math.max(0, P.floors.indexOf(mapByKey(f.parent))); sel = null; renderTabs(); changed(); fit(); toast('방을 지웠어요'); return;
   }
-  if (act === 'dupItem') { pushUndo(); const it = F().items.find(i => i.uid === sel.uid); const n = { ...it, uid: nextId('i', F().items), x: it.x + 40, y: it.y + 20, id: it.id + '_copy' }; if (isDoor(it)) { n.id = newDoorId(F()); n.target_map = ''; n.target_door = ''; delete n.arrival; } if (isWallItem(it)) { n.v = it.v + wallItemSize(it).vert + 8; clampWallItem(F(), n); syncWallItem(F(), n); } F().items.push(n); sel = { type: 'item', uid: n.uid }; changed(); }
+  if (act === 'dupItem') {
+    const f = F(), it = f.items.find(i => i.uid === sel.uid), n = { ...it, uid: nextId('i', f.items), x: it.x + 40, y: it.y + 20, id: it.id + '_copy' };
+    if (isDoor(it)) { n.id = newDoorId(f); n.target_map = ''; n.target_door = ''; delete n.arrival; }
+    if (isWallItem(it)) {   // beside it (right, then left); with no room, on the same spot at another height
+      const line = faceLineNo(it.wall, it.face), span = itSpan(it);
+      const u0 = [spanU0(it) + span, spanU0(it) - span].find(u => !spanProblem(f, line, u, it.face, span));
+      if (u0 !== undefined) setSpan(n, line, u0, it.face, span);
+      else if (isDoor(it)) { toast('옆에 문을 놓을 벽이 없어요'); return; }
+      else n.level = WALL_LEVELS[(WALL_LEVELS.findIndex(l => l.id === it.level) + 1) % WALL_LEVELS.length].id;
+      syncWallItem(f, n);
+    }
+    pushUndo(); f.items.push(n); sel = { type: 'item', uid: n.uid }; changed();
+  }
   if (act === 'ambient') { pushUndo(); F().ambient = t.dataset.c; changed(); }
   if (act === 'lightPreview') setLightPreview(!lightPreview);
   if (act === 'previewPhase') { previewPhase = +t.dataset.p || 1; if (!lightPreview) setLightPreview(true); else { dirty = true; renderSide(); } }
@@ -2291,7 +2494,6 @@ sBody.addEventListener('change', e => {
     changed(); return;
   }
   if (t.dataset.awindow) { const a = asset(sel.id); pushUndo(); a.window = t.checked; changed(); return; }
-  if (t.dataset.wi) { const f = F(), it = f.items.find(i => i.uid === sel.uid); pushUndo(); it[t.dataset.wi] = +t.value || 0; clampWallItem(f, it); syncWallItem(f, it); changed(); return; }
   if (t.dataset.floorroof) { pushUndo(); F().roof = t.checked; changed(); return; }
   if (t.dataset.ashadow) { const a = asset(sel.id); pushUndo(); a.shadow = t.checked; changed(); return; }
   if (t.dataset.asgroup) { setGroup(asset(sel.id), t.value); return; }
@@ -2317,7 +2519,7 @@ $('upIn').onchange = async e => {
   if (uploadTarget && uploadTarget.replace) {
     const a = asset(uploadTarget.replace), r = await toPng(await read(files[0])); if (!r) return toast('이미지를 읽지 못했어요');
     Object.assign(a, r, { temp: false }); if (a.file.startsWith('tmp_')) a.file = uniqueFile(slug(files[0].name) || a.file.replace(/^tmp_/, ''));
-    images.delete(a.id); changed(); toast('이미지를 바꿨어요 · 쓰는 곳 ' + useCount(a.id) + '곳'); return;
+    images.delete(a.id); snapWallItems(); changed(); toast('이미지를 바꿨어요 · 쓰는 곳 ' + useCount(a.id) + '곳'); return;
   }
   const kind = uploadTarget.kind; let last = null;
   for (const f of files) {
@@ -2332,7 +2534,7 @@ $('upIn').onchange = async e => {
     else if (sel && sel.type === 'cell' && LAYER_KIND[sel.layer] === kind) F()[sel.layer][sel.key] = last.id;
     if ((kind === 'tile' || kind === 'wall') && last.w !== TW()) toast(`가로 ${last.w}px · 타일 기준 ${TW()}px와 달라요`); else toast(files.length > 1 ? files.length + '개 올렸어요' : '올렸어요');
   }
-  changed();
+  snapWallItems(); changed();
 };
 // Drag PNGs onto a compass cell or onto the idle / walk area of the sprite panel.
 const sprDropZone = e => e.target.closest ? e.target.closest('[data-sprpid] [data-sprdir], [data-sprpid] [data-sprdrop]') : null;
@@ -2373,6 +2575,7 @@ $('addRoomBtn').onclick = () => {
 };
 $('addFloorBtn').onclick = () => { pushUndo(); let n = P.floors.length + 1; while (P.floors.some(f => f.key === 'floor' + n)) n++; P.floors.push({ key: 'floor' + n, name: n + '층', cols: 30, rows: 30, ground: {}, walls: {}, items: [] }); cur = P.floors.length - 1; sel = null; changed(); renderTabs(); fit(); toast('빈 층을 만들었어요. 칠하기로 바닥을 깔아요'); };
 function updateModeButtons() {
+  renderDirBar(); hoverEdge = null;
   const tileOnly = isTileLayer(layer);
   document.querySelectorAll('#modeSeg button').forEach(b => {
     const m = b.dataset.mode;
@@ -2515,14 +2718,14 @@ mBody.addEventListener('click', async e => {
   }
   if (m === 'ghLoad') {
     const c = ghReadForm(), st = $('ghStatus'); ghSaveCfg(c, $('ghRemember').checked); b.disabled = true; st.style.color = ''; st.textContent = '불러오는 중…';
-    try { const o = await ghLoadProject(c, t => st.textContent = t); if (!o.P || !o.P.floors) throw new Error('프로젝트 파일 모양이 아니에요.'); pushUndo(); P = o.P; upgradeProject(); await measureAll(); cur = 0; sel = null; for (const k in brush) brush[k] = assetsOf(k)[0]?.id || null; modal.hidden = true; renderTabs(); changed(); fit(); toast('GitHub에서 불러왔어요 · ' + syncSummary(lastSync)); }
+    try { const o = await ghLoadProject(c, t => st.textContent = t); if (!o.P || !o.P.floors) throw new Error('프로젝트 파일 모양이 아니에요.'); pushUndo(); P = o.P; await adoptProject(); cur = 0; sel = null; for (const k in brush) brush[k] = assetsOf(k)[0]?.id || null; modal.hidden = true; renderTabs(); changed(); fit(); toast('GitHub에서 불러왔어요 · ' + syncSummary(lastSync)); }
     catch (err) { st.style.color = '#ff8a7a'; st.textContent = err.message; }
     b.disabled = false;
   }
 });
 $('projIn').onchange = async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-  try { const o = JSON.parse(await f.text()); if (!o.P || !o.P.floors) throw 0; pushUndo(); P = o.P; upgradeProject(); await measureAll(); cur = 0; sel = null; for (const k in brush) brush[k] = assetsOf(k)[0]?.id || null; modal.hidden = true; renderTabs(); changed(); fit(); toast('프로젝트를 열었어요'); }
+  try { const o = JSON.parse(await f.text()); if (!o.P || !o.P.floors) throw 0; pushUndo(); P = o.P; await adoptProject(); cur = 0; sel = null; for (const k in brush) brush[k] = assetsOf(k)[0]?.id || null; modal.hidden = true; renderTabs(); changed(); fit(); toast('프로젝트를 열었어요'); }
   catch (_) { toast('이 에디터의 프로젝트 파일이 아니에요'); }
 };
 function setTileSize(w, h) {
@@ -2929,7 +3132,7 @@ function sceneText(f) {
       if (it.flip) out.push('flip_h = true');
       const door = isDoorAsset(a);
       out.push(`offset = Vector2(0, ${+(a.w / 2 * TH() / TW() - a.h / 2).toFixed(2)})`, `metadata/id = ${JSON.stringify(it.id)}`, `metadata/kind = "${door ? 'door' : 'wall_item'}"`, `metadata/display_name = ${JSON.stringify(it.name)}`,
-        `metadata/wall_cell = Vector2i(${c.x}, ${c.y})`, `metadata/face = "${it.face}"`, `metadata/height = ${it.v}`, `metadata/window = ${a.window && !door ? 'true' : 'false'}`, `metadata/casts_shadow = false`);
+        `metadata/wall_cell = Vector2i(${c.x}, ${c.y})`, ...(itSpan(it) > 1 ? [`metadata/span = ${itSpan(it)}`] : []), `metadata/face = "${it.face}"`, `metadata/height = ${it.v}`, `metadata/window = ${a.window && !door ? 'true' : 'false'}`, `metadata/casts_shadow = false`);
       if (door) {   // story-118: target map / door and the plan point the player stands on when arriving through it
         const ac = doorArrivalCell(it), pl = planOfCell(ac);
         out.push(`metadata/target_map = ${JSON.stringify(it.target_map || '')}`, `metadata/target_door = ${JSON.stringify(it.target_door || '')}`, `metadata/arrival = Vector2(${pl.x}, ${pl.y})`);
@@ -2987,7 +3190,7 @@ function readmeText() {
   const sp = spritePeople(); if (!sp.length) L.push('- 이번 내보내기에는 8방향 그림이 없어요.');
   for (const pid of sp) { const s = sprOf(pid); L.push(`- ${personName(pid)} (${pid})${sprIdOk(pid) ? '' : ' — id에 쓸 수 없는 글자가 있어 내보내지 않았어요'}: ${DIRS.filter(d => sprHas(s, d)).map(d => `${d}(서기 ${s.dirs[d].idle.length}, 걷기 ${s.dirs[d].walk.length})`).join(', ')} · 서기 ${gdFloat(s.idle_fps)}fps · 걷기 ${gdFloat(s.walk_fps)}fps`); }
   L.push('');
-  L.push('## 좌표 규칙', `- 칸 (x, y)의 중심 = ((x−y)·${TW() / 2} + ${TW() / 2}, (x+y)·${TH() / 2} + ${TH() / 2}). Godot \`TileMapLayer.map_to_local\`과 같아요.`, '- Sprite2D의 position은 발 위치(이미지 아래 가운데). offset = (0, −높이/2).', '- 사물·인물 노드 metadata: id, kind(prop/person), display_name. 인물은 facing도.', '- 벽에 붙이는 물건(창문·간판 등) 노드: kind="wall_item", wall_cell(붙은 벽 칸), face(sw=왼쪽 아래 면, se=오른쪽 아래 면, se는 좌우반전), height(그림 아래 변의 바닥에서 높이 px), window(창문 여부). position은 그림 가운데 아래 변이 벽면에 닿는 점. 게임은 이 그림을 그 벽 칸과 같이 그리고, 해가 드는 창문(se 면, 앞이 방 바닥, 벽 뒤가 바깥)으로 바닥에 햇빛을 눕혀요.', '');
+  L.push('## 좌표 규칙', `- 칸 (x, y)의 중심 = ((x−y)·${TW() / 2} + ${TW() / 2}, (x+y)·${TH() / 2} + ${TH() / 2}). Godot \`TileMapLayer.map_to_local\`과 같아요.`, '- Sprite2D의 position은 발 위치(이미지 아래 가운데). offset = (0, −높이/2).', '- 사물·인물 노드 metadata: id, kind(prop/person), display_name. 인물은 facing도.', '- 벽에 붙이는 물건(창문·간판 등) 노드: kind="wall_item", wall_cell(붙은 벽 칸), face(sw=왼쪽 아래 면, se=오른쪽 아래 면, se는 좌우반전), height(그림 아래 변의 바닥에서 높이 px), window(창문 여부). 벽 한 칸보다 넓은 그림은 span(차지하는 벽 칸 수)도 있고, wall_cell은 그중 가장 앞 칸(sw면 x가 가장 큰 칸, se면 y가 가장 큰 칸)이에요. position은 그림 가운데 아래 변이 벽면에 닿는 점. 게임은 이 그림을 그 벽 칸과 같이 그리고, 해가 드는 창문(se 면, 앞이 방 바닥, 벽 뒤가 바깥)으로 바닥에 햇빛을 눕혀요.', '');
   L.push('## 맵 종류: 층과 방 (story-118)', '- 루트 노드 metadata/map_kind = "floor" 또는 "room", metadata/floor_label = 맵 이름. 방은 metadata/parent_floor = 속한 층 키(floorN)도 있어요. 방 키는 room_<영문>.', '- 문 노드(Sprite2D): metadata/kind = "door", id(맵 안에서 유일), target_map(상대 맵 키), target_door(상대 문 id), arrival(Vector2, 이 문으로 들어올 때 기자가 설 평면 좌표 = 문 앞 칸 가운데, 칸 (x, y) → ((x+0.5)·64, (y+0.5)·64)). 벽에 붙이는 물건과 같이 wall_cell·face·height도 있어요.', '');
   L.push('## 이동 영역 (story-117)', '- 걸을 수 있는 칸 = Ground에 타일이 있고 Walls에 타일이 없는 칸. 막는 물건 발밑과 인물(NPC)이 선 칸은 막혀요.', '- 물건 Sprite2D: metadata/blocks(bool, 기본 true), metadata/foot_cells(Array[Vector2i]). 작은 칸(평면 16px)으로 칠한 막는 모양이고, 발 위치가 든 작은 칸이 (0, 0)이에요. 빈 배열은 아무것도 막지 않아요.', '');
   L.push('## 개발 세션에서 할 일', '- 지금 게임 필드(`src/field/`)는 이 씬을 아직 읽지 않아요. FieldData의 사각형 좌표 대신 이 씬을 그리도록 연결해야 해요.',  '- metadata/id를 기존 사물·인물 id(대사·증거 데이터)와 맞춰 연결하세요.', '');
@@ -3059,7 +3262,7 @@ $('exportBtn').onclick = () => {
   let loaded = null; try { const s = await dbGet('project'); if (s) loaded = JSON.parse(s); } catch (_) { }
   if (loaded && loaded.P) { P = loaded.P; brush = loaded.brush || brush; cur = Math.min(loaded.cur || 0, P.floors.length - 1); }
   else seedProject();
-  upgradeProject(); await measureAll();
+  await adoptProject();
   setLayer('prop'); setMode('select');
   renderTabs(); renderSide(); fit(); loop();
   const cfg = ghCfg();
@@ -3069,7 +3272,7 @@ $('exportBtn').onclick = () => {
       const remote = await ghLoadProject(cfg, t => toast(t));
       if (remote && remote.P && remote.P.floors && remote.P.floors.length) {
         P = remote.P;
-        upgradeProject(); await measureAll();
+        await adoptProject();
         cur = Math.min(cur, P.floors.length - 1);
         sel = null;
         for (const k in brush) brush[k] = assetsOf(k)[0]?.id || null;
@@ -3083,7 +3286,7 @@ $('exportBtn').onclick = () => {
     toast('지난번 작업을 불러왔어요');
   }
   window.__ed = { get P() { return P; }, windowGlass, gitSha, slimProject, prepareCommit, ghSyncNow, syncArt, get lastSync() { return lastSync; }, spriteUnchanged: pid => spriteUnchanged(sprOf(pid)), sunOf, sunBake: () => sunBake(F(), sunOf(previewPhase)), screenToPlan, planToScreen, convertWallTile, faceAt: (x, y) => faceAt(F(), { x, y }), placeWallItem: (x, y) => { brush.wallitem = assetsOf('wallitem')[0]?.id; placeWallItem({ x, y }); return F().items[F().items.length - 1]; }, addAsset: a => { const n = { id: nextId('a', P.assets), temp: true, ...a }; P.assets.push(n); return n; }, makeWindow, setBrush: (k, id) => { brush[k] = id; }, setPreviewPhase: ph => { previewPhase = ph; dirty = true; }, exportFiles, sceneText, tilesetText, spriteFiles, resolveDir: (pid, d) => resolveDir(sprOf(pid), d), undo, redo, cellCenter, setMode, setLayer, placeItem: (k, x, y) => placeItem(k, { x, y }), F,
-    convertBlocks, placeLight: (preset, x, y) => { lightBrush = preset; placeLight({ x, y }); return F().lights[F().lights.length - 1]; }, setLightPreview, setFloor: i => { cur = i; sel = null; renderTabs(); renderSide(); fit(); }, fit, loadProject: async o => { P = o.P; upgradeProject(); await measureAll(); cur = 0; sel = null; renderTabs(); renderSide(); fit(); }, selectItem: uid => { sel = { type: 'item', uid }; renderSide(); dirty = true; },
+    convertBlocks, placeLight: (preset, x, y) => { lightBrush = preset; placeLight({ x, y }); return F().lights[F().lights.length - 1]; }, setLightPreview, setFloor: i => { cur = i; sel = null; renderTabs(); renderSide(); fit(); }, fit, loadProject: async o => { P = o.P; await adoptProject(); cur = 0; sel = null; renderTabs(); renderSide(); fit(); }, selectItem: uid => { sel = { type: 'item', uid }; renderSide(); dirty = true; },
     walkInfo: () => { const w = walkInfo(F()); return { walk: [...w.walk], blocked: [...w.blocked], warns: mapWarnings(F()).map(x => x.text) }; }, footprintCells, footCell, footSubCells, setWalkView, centerOn: (x, y) => { view.ox = W / 2 - x * view.s; view.oy = H / 2 - y * view.s; dirty = true; }, toScreen: (x, y) => ({ x: view.ox + x * view.s, y: view.oy + y * view.s }), cur: () => cur, addRoom, linkDoors, createDoorOn, moveItemToMap, mapWarnings, doorLinkProblem, renderTabs };
 })();
 }
