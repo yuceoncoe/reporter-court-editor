@@ -2943,10 +2943,30 @@ window.TresCore = (() => {
       });
     };
 
+    const wrapClausesInText = (viewText, clauses) => {
+      const found = textCuts.clausesIn(clauses, viewText);
+      if (!found.length) return { text: viewText, matchedClauses: [] };
+      let out = "";
+      let cursor = 0;
+      const matched = [];
+      for (const c of found) {
+        const at = viewText.indexOf(c.text, cursor);
+        if (at < 0) continue;
+        out += viewText.slice(cursor, at) + "[[" + c.text + "]]";
+        cursor = at + c.text.length;
+        matched.push(c);
+      }
+      out += viewText.slice(cursor);
+      return { text: out, matchedClauses: matched };
+    };
+
     // Story 247: 끊을 자리를 표시할 수 있는 글은 "/"가 든 모습으로 내보내고, 불러올 때 다시 나눠요.
-    const addCut = (category, file, section, prop, label, text, mark) => {
-      add(category, file, section, prop, "", label, textCuts.view(text, mark.original));
+    const addCut = (category, file, section, prop, label, text, mark, clauses = null) => {
+      const baseView = textCuts.view(text, mark.original);
+      const wrapped = clauses && clauses.length ? wrapClausesInText(baseView, clauses) : { text: baseView, matchedClauses: [] };
+      add(category, file, section, prop, "", label, wrapped.text);
       rows[rows.length - 1].mark = mark;
+      if (wrapped.matchedClauses.length) rows[rows.length - 1].clauses = wrapped.matchedClauses;
     };
     const rd247 = data.rediscovery || {};
 
@@ -3019,7 +3039,7 @@ window.TresCore = (() => {
         const stl = `${sl} 진술(${st.id})`;
         addCut("면담", sess.file, st.sub_id, "line", `${stl} 대사`, st.line, {
           file: sess.file, section: st.sub_id, prop: "line_marked", kind: "string", original: st.line_marked || "",
-        });
+        }, st.clauses);
         if (st.has_fallback_line) {
           addCut("면담", sess.file, st.sub_id, "fallback_line", `${stl} 대신할 말`, st.fallback_line, {
             file: sess.file, section: st.sub_id, prop: "fallback_line_marked", kind: "string", original: st.fallback_line_marked || "",
@@ -3247,10 +3267,27 @@ window.TresCore = (() => {
       if (newText === cur.text) continue;
       changes.push({ key, label: cur.label, old: cur.text, new: newText });
       if (cur.mark) {
-        const read = textCuts.read(newText);
+        const extracted = [];
+        const cleanForCut = cur.clauses && cur.clauses.length
+          ? newText.replace(/\[\[([^\[\]]+?)\]\]/g, (_, inner) => {
+            extracted.push(textCuts.read(inner).text);
+            return inner;
+          })
+          : newText;
+        const read = textCuts.read(cleanForCut);
         field_edits.push({ file: cur.file, section: cur.section, prop: cur.prop, kind: "string", value: read.text });
         const { original, ...where } = cur.mark;
         if (where.file && read.marked !== original) field_edits.push({ ...where, value: read.marked, delete_if_empty: true });
+        if (cur.clauses && cur.clauses.length && extracted.length) {
+          const n = Math.min(cur.clauses.length, extracted.length);
+          for (let i = 0; i < n; i++) {
+            const cl = cur.clauses[i];
+            const nextClause = extracted[i].trim();
+            if (nextClause && nextClause !== cl.text) {
+              field_edits.push({ file: cur.file, section: cl.sub_id, prop: "text", kind: "string", value: nextClause });
+            }
+          }
+        }
       } else if (cur.kind === "string") {
         field_edits.push({ file: cur.file, section: cur.section, prop: cur.prop, kind: "string", value: newText });
       } else {
