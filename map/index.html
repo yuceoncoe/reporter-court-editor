@@ -81,6 +81,9 @@ canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
 .lamp b{font-size:20px;line-height:1}
 .badge[hidden]{display:none!important}
 .badge.warn{background:#5a1f1a;border-color:#a3392c;color:#ffd0c8}
+.evcard{background:var(--ink);border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin:8px 0;overflow-wrap:anywhere}
+.evcard .btns{margin-top:6px}
+.evcard .grid{margin-top:8px}
 .warnlist{font-size:12.5px;padding-left:16px;margin:4px 0;color:#ffc9bf}
 .warnlist li{margin:2px 0;cursor:default}
 .warnlist li[data-warnsel]{cursor:pointer;text-decoration:underline dotted}
@@ -167,6 +170,7 @@ ul.files{font-size:13px;color:var(--muted);padding-left:18px}
       <button data-layer="prop">바닥에 놓는 물건</button>
       <button data-layer="walls">벽</button>
       <button data-layer="wallitem" title="창문·간판·게시판처럼 벽면에 붙는 그림">벽에 붙이는 물건</button>
+      <button data-layer="stairs" title="다른 층이나 방으로 가는 계단을 놓고 이어요">계단</button>
       <button data-layer="person">인물</button>
       <button data-layer="light" title="형광등·백열등 같은 광원을 놓고, 층의 어둡기를 정해요">조명</button>
     </div>
@@ -197,14 +201,14 @@ ul.files{font-size:13px;color:var(--muted);padding-left:18px}
 <script>
 {
 // ================= constants =================
-const KIND_KO = { tile: '바닥', wall: '벽', prop: '바닥에 놓는 물건', wallitem: '벽에 붙이는 물건', person: '인물', light: '조명' };
+const KIND_KO = { tile: '바닥', wall: '벽', prop: '바닥에 놓는 물건', wallitem: '벽에 붙이는 물건', person: '인물', light: '조명', stairs: '계단' };
 // story-241: the sub-groups of the four picture kinds, in the order shown. A picture's own `group`
 // (a string) may name one of these or a new one; without it the picture is listed under ETC_GROUP.
 const GROUPS = { tile: ['바닥재', '계단'], prop: ['진열·판매대', '가구', '기계·설비', '상자·짐'], wall: ['벽면', '셔터', '가게 앞면'], wallitem: ['문', '창문', '게시판·안내판', '간판', '벽 설비'] };
 const ETC_GROUP = '기타';
 const KIND_DIR = { tile: 'tiles', wall: 'tiles', prop: 'props', wallitem: 'wall_items', person: 'chars' };
-const LAYER_KIND = { ground: 'tile', walls: 'wall', prop: 'prop', wallitem: 'wallitem', person: 'person', light: 'light' };
-const KIND_LAYER = { tile: 'ground', wall: 'walls', prop: 'prop', wallitem: 'wallitem', person: 'person', light: 'light' };
+const LAYER_KIND = { ground: 'tile', walls: 'wall', prop: 'prop', wallitem: 'wallitem', person: 'person', light: 'light', stairs: 'stairs' };
+const KIND_LAYER = { tile: 'ground', wall: 'walls', prop: 'prop', wallitem: 'wallitem', person: 'person', light: 'light', stairs: 'stairs' };
 // Light presets (design/quick-specs/field-lighting-2026-12-10.md). color/energy/radius/flicker
 // become the PointLight2D's values; radius is in screen pixels at the map's logical size.
 const LIGHT_PRESETS = {
@@ -590,7 +594,7 @@ const edgeCount = () => P.floors.reduce((n, f) => n + Object.keys(f.edges || {})
 function wallItemSize(it) { const d = dims(it.asset); return { w: d.w, h: d.h, vert: Math.max(1, d.h - d.w * TH() / TW()) }; }   // vert: the face-upright height of the picture
 // Grow a map by n empty cells on one side (2026-12-25). Right and down just widen it; up and left move
 // everything already drawn n cells along, and add the shift to f.planOffset, which goes out as the scene's
-// metadata/plan_offset so the game moves the floor data's own points (start, stairs) along with it.
+// metadata/plan_offset so the game moves the floor data's own points (the start position) along with it.
 function growMap(f, side, n) {
   n = Math.max(1, Math.min(100, Math.round(n) || 1));
   if (side === 'right') { f.cols = Math.min(300, f.cols + n); return; }
@@ -603,6 +607,7 @@ function growMap(f, side, n) {
   const sx = (dx - dy) * TW() / 2, sy = (dx + dy) * TH() / 2;   // the same cell shift on the screen
   for (const it of f.items) { it.x += sx; it.y += sy; if (it.wall) it.wall = mv(it.wall); }
   for (const l of f.lights || []) { l.x += sx; l.y += sy; }
+  for (const s of stairsOf(f)) { s.x += dx; s.y += dy; if (s.arrival) s.arrival = mv(s.arrival); }
   f.cols = Math.min(300, f.cols + dx); f.rows = Math.min(300, f.rows + dy);
   const o = f.planOffset || { x: 0, y: 0 }; f.planOffset = { x: o.x + dx * PLAN_CELL, y: o.y + dy * PLAN_CELL };
 }
@@ -751,8 +756,8 @@ function ensureFootCells() {
   for (const f of P.floors) for (const it of f.items) if (asset(it.asset)?.kind === 'prop' && it.footprint && !Array.isArray(it.footCells)) { it.footCells = legacyFootCells(it); delete it.footprint; }
 }
 const planOfCell = c => ({ x: (c.x + 0.5) * PLAN_CELL, y: (c.y + 0.5) * PLAN_CELL });
-// Stairs: ground tiles whose picture is a stair (file or label says stair / 계단). The editor has no stairs element;
-// the game's stairs come from FieldData, so these tiles stand for them in the reachability check.
+// Stair tiles: ground pictures of a stair (file or label says stair / 계단). The first one is drawn under every stairs
+// element (story-130). On a map with no stairs element, painted stair tiles stand for stairs in the reachability check.
 const isStairAsset = a => !!a && a.kind === 'tile' && (a.stair === true || (a.stair !== false && /stair|계단/i.test(a.file + ' ' + a.label)));
 // Doors: wall items whose picture is marked as a door (asset.door). it.target_map, it.target_door; the arrival
 // cell is the cell in front of the face the door is on (sw face of (x, y) -> (x, y + 1), se face -> (x + 1, y)),
@@ -796,6 +801,131 @@ function doorLinkProblem(f, it) {
   if (f.items.filter(i => isDoor(i) && i.id === it.id).length > 1) return `이 맵에 id ${it.id}인 문이 여럿이에요`;
   return '';
 }
+// ================= stairs (story-130) =================
+// f.stairs = [{ uid, id, name, up, x, y, w, h, target_map, target_stairs, arrival }]: x,y top-left cell, w,h cells.
+// name, up and arrival ("x,y") are there only when set by hand. A map without stairs has no f.stairs at all, so its
+// save stays as it was. f.ground keeps the floor under the stairs; shownGround() lays the stair tile over it.
+const STAIRS_SIZE = 2;
+const stairsOf = f => f.stairs || [];
+const stairTile = () => P.assets.find(isStairAsset) || null;
+/** Every cell of a stairs footprint. */
+function stairsCells(s) { const out = []; for (let y = s.y; y < s.y + s.h; y++) for (let x = s.x; x < s.x + s.w; x++) out.push({ x, y }); return out; }
+/** Screen point of the footprint's centre: the exported node's position. */
+const stairsCentre = s => planToScreen((s.x + s.w / 2) * PLAN_CELL, (s.y + s.h / 2) * PLAN_CELL);
+/** The ground as drawn, walked and exported: f.ground with the stair tile on stairs cells. */
+function shownGround(f) {
+  const tile = stairTile(); if (!tile || !stairsOf(f).length) return f.ground;
+  const g = { ...f.ground }; for (const s of f.stairs) for (const c of stairsCells(s)) g[key(c)] = tile.id;
+  return g;
+}
+/** Load boundary: drops broken stairs and broken hand-set values of a project file, gives each its own uid. */
+function cleanStairs() {
+  for (const f of P.floors) {
+    if (!('stairs' in f)) continue;
+    const list = (Array.isArray(f.stairs) ? f.stairs : []).filter(s => s && typeof s.id === 'string' && s.id && [s.x, s.y].every(Number.isInteger)), seen = new Set();
+    for (const s of list) {
+      for (const k of ['w', 'h']) if (!Number.isInteger(s[k]) || s[k] < 1) s[k] = STAIRS_SIZE;
+      for (const k of ['target_map', 'target_stairs']) if (typeof s[k] !== 'string') s[k] = '';
+      if ('name' in s && (typeof s.name !== 'string' || !s.name)) delete s.name;
+      if ('up' in s && typeof s.up !== 'boolean') delete s.up;
+      if ('arrival' in s && !/^-?\d+,-?\d+$/.test(s.arrival)) delete s.arrival;
+      if (!s.uid || seen.has(s.uid)) s.uid = nextId('s', list); seen.add(s.uid);
+    }
+    if (list.length) f.stairs = list; else delete f.stairs;
+  }
+}
+/** A stairs id no other stairs of any map has. */
+function newStairsId(f) { let n = 1; const id = () => `stairs_${mapTag(f)}_${n}`; while (P.floors.some(m => stairsOf(m).some(s => s.id === id()))) n++; return id(); }
+/** The stairs with this id on map mk, or null. */
+function stairsRef(mk, id) { const m = mapByKey(mk), s = m && id ? stairsOf(m).find(o => o.id === id) : null; return s ? { m, s } : null; }
+/** The stairs s points at, when it points back at s. */
+function stairsPartner(f, s) { const p = stairsRef(s.target_map, s.target_stairs); return p && p.s.target_map === f.key && p.s.target_stairs === s.id ? p : null; }
+/** The stairs it points at stops pointing back at it. */
+function unlinkStairsPartner(f, s) { const p = stairsPartner(f, s); if (p) { p.s.target_map = ''; p.s.target_stairs = ''; } }
+/** Both stairs point at each other; their old partners are let go. */
+function linkStairs(fa, a, fb, b) {
+  unlinkStairsPartner(fa, a); unlinkStairsPartner(fb, b);
+  a.target_map = fb.key; a.target_stairs = b.id; b.target_map = fa.key; b.target_stairs = a.id;
+}
+/** Why a footprint cannot be there: off the map or over another stairs; '' when it can. */
+function stairsFit(f, r, self = null) {
+  if (r.x < 0 || r.y < 0 || r.x + r.w > f.cols || r.y + r.h > f.rows) return '맵 밖으로 나가요';
+  return stairsOf(f).some(o => o !== self && r.x < o.x + o.w && o.x < r.x + r.w && r.y < o.y + o.h && o.y < r.y + r.h) ? '다른 계단과 겹쳐요' : '';
+}
+/** Moves or resizes stairs; a hand-set arrival cell keeps its place beside them. Returns the problem, or ''. */
+function setStairsRect(f, s, r) {
+  const problem = stairsFit(f, r, s); if (problem) return problem;
+  if (s.arrival) { const a = unkey(s.arrival); s.arrival = key({ x: a.x + r.x - s.x, y: a.y + r.y - s.y }); }
+  s.x = r.x; s.y = r.y; s.w = r.w; s.h = r.h; return '';
+}
+/** The free footprint nearest the wanted one, on walkable cells if the map has such a place; null when nothing fits. */
+function stairsSpot(f, want) {
+  const w = Math.min(want.w, f.cols), h = Math.min(want.h, f.rows), walk = walkInfo(f).walk, OFF_FLOOR = 1e9;
+  let best = null, least = Infinity;
+  for (let y = 0; y + h <= f.rows; y++) for (let x = 0; x + w <= f.cols; x++) {
+    const r = { x, y, w, h }; if (stairsFit(f, r)) continue;
+    const d = (x - want.x) ** 2 + (y - want.y) ** 2 + (stairsCells(r).every(c => walk.has(key(c))) ? 0 : OFF_FLOOR);
+    if (d < least) { best = r; least = d; }
+  }
+  return best;
+}
+/** Adds unlinked stairs to a map. */
+function addStairs(f, r) {
+  const s = { uid: nextId('s', stairsOf(f)), id: newStairsId(f), x: r.x, y: r.y, w: r.w, h: r.h, target_map: '', target_stairs: '' };
+  (f.stairs || (f.stairs = [])).push(s); return s;
+}
+/** New stairs on map fb at the same place of the building as `from` on map fa (each map's own growth is taken off). */
+function createStairsOn(fb, fa, from) {
+  const o = m => m.planOffset || { x: 0, y: 0 };
+  const r = stairsSpot(fb, { x: from.x + (o(fb).x - o(fa).x) / PLAN_CELL, y: from.y + (o(fb).y - o(fa).y) / PLAN_CELL, w: from.w, h: from.h });
+  return r ? addStairs(fb, r) : null;
+}
+/** Takes stairs off a map; a map left without stairs loses the key. */
+function dropStairs(f, s) { f.stairs = f.stairs.filter(o => o !== s); if (!f.stairs.length) delete f.stairs; }
+/** Name shown on the stairs: set by hand, else the target map's name. */
+function stairsLabel(s) { return s.name || mapByKey(s.target_map)?.name || KIND_KO.stairs; }
+/** Arrow without a hand-set one: up unless the target map's floor comes before this one (a room counts as its floor). */
+function stairsAutoUp(f, s) {
+  const level = m => floorMaps().findIndex(x => x.key === (isRoom(m) ? m.parent : m.key)), t = mapByKey(s.target_map);
+  return !t || level(t) >= level(f);
+}
+const stairsIsUp = (f, s) => s.up ?? stairsAutoUp(f, s);
+/**
+ * The cell the reporter stands on when arriving at these stairs without a hand-set one: a walkable cell beside the
+ * footprint, not on stairs nor behind a face wall. Cells joined to the map's main area come first, then the one
+ * nearest the map's middle (the open side), then the topmost and leftmost. null when there is none.
+ */
+function stairsAutoArrival(f, s, wi = walkInfo(f)) {
+  const taken = new Set(stairsOf(f).flatMap(stairsCells).map(key)), cand = [];
+  for (const c of stairsCells(s)) for (const [dx, dy] of N4) { const n = { x: c.x + dx, y: c.y + dy }; if (wi.walk.has(key(n)) && !taken.has(key(n)) && !edgeBetween(f, c, dx, dy)) cand.push(n); }
+  const far = c => (c.x - (f.cols - 1) / 2) ** 2 + (c.y - (f.rows - 1) / 2) ** 2;
+  return cand.sort((a, b) => wi.reached(key(b)) - wi.reached(key(a)) || far(a) - far(b) || a.y - b.y || a.x - b.x)[0] || null;
+}
+const stairsArrivalCell = (f, s, wi) => s.arrival ? unkey(s.arrival) : stairsAutoArrival(f, s, wi);
+/** Link problem of one stairs, '' when both sides point at each other. */
+function stairsLinkProblem(f, s) {
+  if (!s.target_map) return '다른 맵의 계단과 이어지지 않았어요';
+  const m = mapByKey(s.target_map); if (!m) return `상대 맵 ${s.target_map}이 없어요`;
+  if (m === f) return '같은 맵의 계단을 가리켜요';
+  if (!s.target_stairs) return `${mapLabel(m)}에서 상대 계단을 고르지 않았어요`;
+  const p = stairsRef(s.target_map, s.target_stairs); if (!p) return `${mapLabel(m)}에 계단 ${s.target_stairs}이 없어요`;
+  if (!stairsPartner(f, s)) return `한쪽만 이어졌어요: ${mapLabel(m)}의 ${s.target_stairs}는 ${p.s.target_map ? `${p.s.target_map}/${p.s.target_stairs || '?'}` : '아무 데도 아닌 곳'}을 가리켜요`;
+  return '';
+}
+/** Every warning of a map's stairs besides reaching them: links, repeated ids, arrival cells. */
+function stairsWarnings(f, wi) {
+  const out = [], ground = stairsOf(f).length ? shownGround(f) : null;
+  for (const s of stairsOf(f)) {
+    const add = t => out.push({ text: `계단 ${s.id}: ${t}`, stairs: s.uid }), link = stairsLinkProblem(f, s), c = stairsArrivalCell(f, s, wi);
+    if (link) add(link);
+    const same = P.floors.filter(m => stairsOf(m).some(o => o !== s && o.id === s.id));
+    if (same.length) add(`같은 id의 계단이 또 있어요 (${same.map(mapLabel).join(', ')})`);
+    if (!c) add('옆에 도착할 수 있는 칸이 없어요');
+    else if (!wi.walk.has(key(c))) add(`도착 칸 ${c.x},${c.y}이 ${ground[key(c)] ? '막혀 있어요' : '바닥이 없어요'}`);
+    else if (!wi.reached(key(c))) add('도착 칸에서 다른 출입구로 걸어갈 수 없어요');
+  }
+  return out;
+}
 // Plan rect around whole grid squares of the given size.
 function squaresRect(cells, size) {
   const xs = cells.map(c => c.x), ys = cells.map(c => c.y), x0 = Math.min(...xs), y0 = Math.min(...ys);
@@ -812,13 +942,13 @@ function segmentHitsRect(a, b, r) {
 }
 // The game's blockers on small cells (FieldWalkArea.blocker_rects) and whether the player's feet fit at a plan point.
 function footGrid(f, people) {
-  let cols = 1, rows = 1;   // the game's map ends where the ground ends
-  for (const k of Object.keys(f.ground)) { const c = unkey(k); cols = Math.max(cols, c.x + 1); rows = Math.max(rows, c.y + 1); }
+  const ground = shownGround(f); let cols = 1, rows = 1;   // the game's map ends where the ground ends
+  for (const k of Object.keys(ground)) { const c = unkey(k); cols = Math.max(cols, c.x + 1); rows = Math.max(rows, c.y + 1); }
   const w = cols * FOOT_SUB, h = rows * FOOT_SUB, solid = new Uint8Array(w * h);
   const fill = (x, y) => { if (x >= 0 && y >= 0 && x < w && y < h) solid[y * w + x] = 1; };
   for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
     const k = x + ',' + y;
-    if (k in f.ground && !(k in f.walls) && !people.has(k)) continue;
+    if (k in ground && !(k in f.walls) && !people.has(k)) continue;
     for (let j = 0; j < FOOT_SUB; j++) for (let i = 0; i < FOOT_SUB; i++) fill(x * FOOT_SUB + i, y * FOOT_SUB + j);
   }
   for (const it of f.items) if (asset(it.asset)?.kind === 'prop' && itemBlocks(it)) for (const c of footSubCells(it)) fill(c.x, c.y);
@@ -838,8 +968,9 @@ function footGrid(f, people) {
   return { w, h, fits, strips };
 }
 // The map's walkable cells, the regions of the route grid and the reachability warnings.
-// The reference region holds the most start points (stairs tiles, door arrival cells); with none, the biggest region.
+// The reference region holds the most start points (stairs cells, door arrival cells); with none, the biggest region.
 function walkInfo(f) {
+  const ground = shownGround(f);
   const people = new Set(f.items.filter(it => asset(it.asset)?.kind === 'person').map(it => key(footCell(it))));
   const { w, h, fits, strips } = footGrid(f, people);
   const at = i => ({ x: (i % w + 0.5) * SUB, y: (Math.floor(i / w) + 0.5) * SUB });
@@ -854,7 +985,7 @@ function walkInfo(f) {
     sizes.push(n);
   }
   const walk = new Set(), blocked = new Set();
-  for (const k of Object.keys(f.ground)) { const c = planOfCell(unkey(k)); (!(k in f.walls) && !people.has(k) && fits(c.x, c.y) ? walk : blocked).add(k); }
+  for (const k of Object.keys(ground)) { const c = planOfCell(unkey(k)); (!(k in f.walls) && !people.has(k) && fits(c.x, c.y) ? walk : blocked).add(k); }
   for (const k of Object.keys(f.walls)) blocked.add(k);
   // The regions of a walkable cell: those of the route points around its centre.
   const regions = k => {
@@ -862,16 +993,17 @@ function walkInfo(f) {
     for (const dy of [-1, 0]) for (const dx of [-1, 0]) { const i = (c.y * FOOT_SUB + mid + dy) * w + c.x * FOOT_SUB + mid + dx; if (comp[i] >= 0) out.push(comp[i]); }
     return out;
   };
-  // stairs, grouped into runs of touching stair tiles
-  const stairKeys = Object.keys(f.ground).filter(k => isStairAsset(asset(f.ground[k]))), stairSet = new Set(stairKeys), seen = new Set(), stairs = [];
+  // the map's stairs; without any, runs of touching painted stair tiles
+  const where = c => `칸 ${c.x},${c.y}`, stairs = stairsOf(f).map(s => ({ keys: stairsCells(s).map(key), name: `계단 ${s.id}`, uid: s.uid }));
+  const stairKeys = stairs.length ? [] : Object.keys(f.ground).filter(k => isStairAsset(asset(f.ground[k]))), stairSet = new Set(stairKeys), seen = new Set();
   for (const k0 of stairKeys) {
     if (seen.has(k0)) continue; const g = [], st = [k0]; seen.add(k0);
     while (st.length) { const k = st.pop(), c = unkey(k); g.push(k); for (const [dx, dy] of N4) { const nk = (c.x + dx) + ',' + (c.y + dy); if (stairSet.has(nk) && !seen.has(nk)) { seen.add(nk); st.push(nk); } } }
-    stairs.push(g);
+    stairs.push({ keys: g, name: `계단 ${where(unkey(g[0]))}${g.length > 1 ? ` 외 ${g.length - 1}칸` : ''}` });
   }
   const doors = f.items.filter(isDoor).map(it => ({ it, cell: wallItemOk(f, it) ? doorArrivalCell(it) : null }));
   const seeds = [];
-  for (const g of stairs) for (const k of g) if (walk.has(k)) seeds.push(...regions(k).slice(0, 1));
+  for (const g of stairs) for (const k of g.keys) if (walk.has(k)) seeds.push(...regions(k).slice(0, 1));
   for (const d of doors) if (d.cell && walk.has(key(d.cell))) seeds.push(...regions(key(d.cell)).slice(0, 1));
   let ref = -1;
   if (seeds.length) { const cnt = new Map(); for (const s of seeds) cnt.set(s, (cnt.get(s) || 0) + 1); ref = [...cnt.keys()].sort((a, b) => cnt.get(b) - cnt.get(a) || sizes[b] - sizes[a])[0]; }
@@ -887,17 +1019,17 @@ function walkInfo(f) {
     }
     return false;
   };
-  const warns = [], where = c => `칸 ${c.x},${c.y}`;
+  const warns = [];
   if (!walk.size) warns.push({ text: '걸을 수 있는 칸이 없어요 (바닥 타일을 칠해요)' });
   for (const g of stairs) {
-    const c = unkey(g[0]), name = `계단 ${where(c)}${g.length > 1 ? ` 외 ${g.length - 1}칸` : ''}`;
-    if (!g.some(k => walk.has(k))) warns.push({ text: `${name}이 막혀 있어요 (벽·물건·인물)`, cell: c });
-    else if (!g.some(reached)) warns.push({ text: `${name}에 걸어서 닿을 수 없어요`, cell: c });
+    const at = { cell: unkey(g.keys[0]), stairs: g.uid };
+    if (!g.keys.some(k => walk.has(k))) warns.push({ text: `${g.name}이 막혀 있어요 (벽·물건·인물)`, ...at });
+    else if (!g.keys.some(reached)) warns.push({ text: `${g.name}에 걸어서 닿을 수 없어요`, ...at });
   }
   for (const d of doors) {
     const nm = `문 ${d.it.id}`;
     if (!d.cell) warns.push({ text: `${nm}: 붙은 벽면이 없거나 가려졌어요`, uid: d.it.uid });
-    else if (!walk.has(key(d.cell))) warns.push({ text: `${nm}: 도착 칸 ${d.cell.x},${d.cell.y}이 ${f.ground[key(d.cell)] ? '막혀 있어요' : '바닥이 없어요'}`, uid: d.it.uid });
+    else if (!walk.has(key(d.cell))) warns.push({ text: `${nm}: 도착 칸 ${d.cell.x},${d.cell.y}이 ${ground[key(d.cell)] ? '막혀 있어요' : '바닥이 없어요'}`, uid: d.it.uid });
     else if (!reached(key(d.cell))) warns.push({ text: `${nm}: 도착 칸에서 다른 출입구로 걸어갈 수 없어요`, uid: d.it.uid });
   }
   for (const it of f.items) {
@@ -908,12 +1040,12 @@ function walkInfo(f) {
   }
   return { walk, blocked, people, reached, doors, stairs, warns, start: seeds.length ? 'points' : 'largest' };
 }
-// Every warning of one map: walkable area plus the links of its doors.
+// Every warning of one map: walkable area plus the links of its doors and its stairs.
 function mapWarnings(f, wi = walkInfo(f)) {
   const w = wi.warns.slice();
   for (const it of f.items) if (isDoor(it)) { const p = doorLinkProblem(f, it); if (p) w.push({ text: `문 ${it.id}: ${p}`, uid: it.uid }); }
   for (const it of f.items) if (isWallItem(it) && !isDoor(it) && !wallItemOk(f, it)) w.push({ text: `${it.name || it.id}: 걸 벽이 모자라거나 없어서 내보내지 않아요`, uid: it.uid });
-  return w;
+  return w.concat(stairsWarnings(f, wi));
 }
 // Person 8-direction sprites (production/epics/chamgoin/story-113-person-8dir-sprites.md, "파일 규약";
 // the game reads the same files): assets/art/chars/<person_id>/idle_<dir>_<k>.png, walk_<dir>_<k>.png and
@@ -936,7 +1068,7 @@ let mode = 'select', layer = 'prop', tab = 'prop';
 let brush = { tile: null, wall: null, prop: null, wallitem: null, person: null };  // asset id per kind
 let rosterPeople = [];      // [{ id, name, asset }] designated game people
 let activePersonId = null;  // active person id for placement on map
-let sel = null;             // {type:'item', uid} | {type:'light', uid} | {type:'cell', layer, key} | {type:'asset', id}
+let sel = null;             // {type:'item', uid} | {type:'light', uid} | {type:'stairs', uid} | {type:'cell', layer, key} | {type:'asset', id}
 let wallSide = WALL_SIDES[0][0];   // story-092
 let lightBrush = 'fluorescent'; // light preset placed by a tap on the light layer
 let lightPreview = false;   // darken the map with the floor's ambient and add the lights
@@ -1090,7 +1222,7 @@ function upgradeProject() {
   P.assets.push({ id: nextId('a', P.assets), kind: 'wallitem', label: '문', file: uniqueFile('tmp_wallitem_door'), data: makeDoor(44, 80), temp: true, door: true, group: '문' });
 }
 // Every way a project is opened: bring it up to date, measure the pictures, then snap the wall items.
-async function adoptProject() { upgradeProject(); uniqueUids(); await measureAll(); snapWallItems(); }
+async function adoptProject() { upgradeProject(); cleanOmitted(); cleanStairs(); uniqueUids(); await measureAll(); snapWallItems(); }
 // Older saves can hold two things with one uid on a map (picking one picked the other).
 function uniqueUids() {
   for (const f of P.floors) { const seen = new Set(); for (const it of f.items) { if (seen.has(it.uid)) it.uid = nextId('i', f.items); seen.add(it.uid); } }
@@ -1102,12 +1234,13 @@ function save() { clearTimeout(saveT); saveT = setTimeout(() => dbPut('project',
 
 // ================= history =================
 // Sprite frames go in without their image data (kept in sprData by frame id) so undo stays small.
-const snap = () => JSON.stringify({ floors: P.floors, meta: P.assets.map(a => ({ ...a, data: undefined })), spr: sprStrip() });
+const snap = () => JSON.stringify({ floors: P.floors, meta: P.assets.map(a => ({ ...a, data: undefined })), spr: sprStrip(), omitted: P.eventsOmitted });
 function pushUndo() { undoStack.push(snap()); if (undoStack.length > 150) undoStack.shift(); redoStack = []; }
 function applySnap(s) {
   const o = JSON.parse(s); const data = new Map(P.assets.map(a => [a.id, a.data]));
   P.floors = o.floors; P.assets = o.meta.map(a => ({ ...a, data: a.data ?? data.get(a.id) ?? allData.get(a.id) }));
   if (o.spr) { sprStrip(); P.sprites = sprRestore(o.spr); }
+  if (o.omitted) P.eventsOmitted = o.omitted; else delete P.eventsOmitted;
   if (cur >= P.floors.length) cur = 0; if (sel && !selValid()) sel = null;
 }
 const allData = new Map();   // keeps image data of deleted assets so undo can bring them back
@@ -1290,7 +1423,7 @@ function draw() {
   ctx.beginPath(); ctx.moveTo(c0.x, c0.y - TH() / 2); ctx.lineTo(c1.x + TW() / 2, c1.y); ctx.lineTo(c2.x, c2.y + TH() / 2); ctx.lineTo(c3.x - TW() / 2, c3.y); ctx.closePath();
   ctx.fillStyle = '#1b1a20'; ctx.fill(); ctx.strokeStyle = '#3a3742'; ctx.lineWidth = 2 * px; ctx.stroke();
   // ground, back to front
-  const g = Object.entries(f.ground).map(([k, id]) => ({ c: unkey(k), id })).sort((a, b) => (a.c.x + a.c.y) - (b.c.x + b.c.y));
+  const g = Object.entries(shownGround(f)).map(([k, id]) => ({ c: unkey(k), id })).sort((a, b) => (a.c.x + a.c.y) - (b.c.x + b.c.y));
   for (const t of g) { const p = cellCenter(t.c.x, t.c.y); drawTileImg(t.id, p.x, p.y); }
   // grid
   if (showGrid && view.s > 0.18) {
@@ -1309,6 +1442,7 @@ function draw() {
   }
   ws.sort((a, b) => a.y - b.y).forEach(o => o.draw());
   if (lightPreview) drawLightPreview(f, ws);
+  drawStairs(f);
   drawUnlinkedDoors(f);
   if (walkView) drawWalkOverlay(f);
   if (footItem()) drawFootPaint(footItem());
@@ -1319,6 +1453,9 @@ function draw() {
   // hover cell (tile modes)
   if (hoverEdge && layer === 'walls' && mode !== 'rect') drawWallPreview(hoverEdge, px);
   else if (hover && layer === 'ground' && mode !== 'select' && inBounds(f, hover)) outlineCell(hover, mode === 'erase' ? '#ff6a5a' : '#ffdb40', 2.5 * px);
+  if (hover && layer === 'stairs' && mode === 'select' && !sel && !gest && !hitStairs(f, hover)) {   // where a tap would put new stairs
+    const r = newStairsRect(f, hover); stairsPath(r); ctx.strokeStyle = stairsFit(f, r) ? '#ff6a5a' : '#ffdb40'; ctx.lineWidth = 2 * px; ctx.stroke();
+  }
   // selection
   if (sel && sel.type === 'edge' && selValid()) { const e = unedge(sel.key); edgeFacePath(ctx, e, e.face, edgeHeight(f.edges[sel.key])); ctx.strokeStyle = '#ffdb40'; ctx.lineWidth = 3 * px; ctx.stroke(); }
   if (sel && sel.type === 'cell' && sel.floor === cur) outlineCell(unkey(sel.key), '#ffdb40', 3 * px);
@@ -1335,18 +1472,39 @@ function drawWallPreview(ek, px) {
 }
 // A door that leads nowhere (or only one way) carries a red "?" on the map.
 function drawUnlinkedDoors(f) {
-  const px = 1 / view.s;
   for (const it of f.items) {
     if (!isDoor(it) || !doorLinkProblem(f, it)) continue;
-    const r = itemRect(it), x = r.x + r.w / 2, y = r.y + r.h / 2;
-    ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#c0392b'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2 * px; ctx.beginPath(); ctx.arc(x, y, 11 * px, 0, 7); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#fff'; ctx.font = `700 ${15 * px}px ${getComputedStyle(document.body).fontFamily}`; ctx.fillText('?', x, y + px);
-    if (view.s > 0.3) {
-      const t = '안 이어짐'; ctx.font = `700 ${11 * px}px ${getComputedStyle(document.body).fontFamily}`; const tw = ctx.measureText(t).width;
-      ctx.fillStyle = '#c0392b'; ctx.fillRect(x - tw / 2 - 4 * px, y + 14 * px, tw + 8 * px, 15 * px); ctx.fillStyle = '#fff'; ctx.fillText(t, x, y + 21.5 * px);
-    }
-    ctx.restore();
+    const r = itemRect(it); drawUnlinkedMark(r.x + r.w / 2, r.y + r.h / 2);
+  }
+}
+/** The red "?" of a door or stairs that is not linked both ways, at a map point. */
+function drawUnlinkedMark(x, y) {
+  const px = 1 / view.s;
+  ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#c0392b'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2 * px; ctx.beginPath(); ctx.arc(x, y, 11 * px, 0, 7); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#fff'; ctx.font = `700 ${15 * px}px ${getComputedStyle(document.body).fontFamily}`; ctx.fillText('?', x, y + px);
+  if (view.s > 0.3) {
+    const t = '안 이어짐'; ctx.font = `700 ${11 * px}px ${getComputedStyle(document.body).fontFamily}`; const tw = ctx.measureText(t).width;
+    ctx.fillStyle = '#c0392b'; ctx.fillRect(x - tw / 2 - 4 * px, y + 14 * px, tw + 8 * px, 15 * px); ctx.fillStyle = '#fff'; ctx.fillText(t, x, y + 21.5 * px);
+  }
+  ctx.restore();
+}
+/** Outline of a stairs footprint on the floor. */
+function stairsPath(r) {
+  const x0 = r.x * PLAN_CELL, y0 = r.y * PLAN_CELL, x1 = x0 + r.w * PLAN_CELL, y1 = y0 + r.h * PLAN_CELL;
+  ctx.beginPath(); [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].forEach(([a, b], i) => { const p = planToScreen(a, b); i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y); }); ctx.closePath();
+}
+/** Name and arrow of every stairs, its outline on the stairs layer, and the "?" of an unlinked one. */
+function drawStairs(f) {
+  const px = 1 / view.s;
+  for (const s of stairsOf(f)) {
+    const on = sel && sel.type === 'stairs' && sel.uid === s.uid, p = stairsCentre(s);
+    if (on || layer === 'stairs') { stairsPath(s); if (on) { ctx.fillStyle = 'rgba(255,219,64,.25)'; ctx.fill(); } ctx.strokeStyle = on ? '#ffdb40' : '#5ab0ff'; ctx.lineWidth = (on ? 3 : 2) * px; ctx.stroke(); }
+    if (stairsLinkProblem(f, s)) drawUnlinkedMark(p.x, p.y);
+    if (view.s <= 0.3 && layer !== 'stairs') continue;
+    const t = `${stairsIsUp(f, s) ? '↑' : '↓'} ${stairsLabel(s)}`, y = p.y - 22 * px;
+    ctx.save(); ctx.font = `600 ${11 * px}px ${getComputedStyle(document.body).fontFamily}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const tw = ctx.measureText(t).width; ctx.fillStyle = 'rgba(20,50,90,.9)'; ctx.fillRect(p.x - tw / 2 - 4 * px, y - 8 * px, tw + 8 * px, 16 * px); ctx.fillStyle = '#dcefff'; ctx.fillText(t, p.x, y); ctx.restore();
   }
 }
 function smallPath(c) {
@@ -1368,11 +1526,11 @@ function drawFootPaint(it) {
   ctx.fillStyle = '#ffdb40'; ctx.beginPath(); ctx.arc(it.x, it.y, 4 * px, 0, 7); ctx.fill();
 }
 // story-117: walkable cells green, unreachable walkable cells amber, wall and person cells red;
-// props' shapes as red small cells (not blocking: white outlines), door arrival cells blue, warned things ringed.
+// props' shapes as red small cells (not blocking: white outlines), door and stairs arrival cells blue, warned things ringed.
 function drawWalkOverlay(f) {
-  const wi = walkInfo(f), px = 1 / view.s;
+  const wi = walkInfo(f), px = 1 / view.s, ground = shownGround(f);
   for (const k of wi.walk) { diamondPathC(unkey(k)); ctx.fillStyle = wi.reached(k) ? 'rgba(70,200,110,.38)' : 'rgba(240,175,40,.5)'; ctx.fill(); }
-  for (const k of wi.blocked) { if (k in f.ground && !(k in f.walls) && !wi.people.has(k)) continue; diamondPathC(unkey(k)); ctx.fillStyle = 'rgba(225,60,50,.42)'; ctx.fill(); }
+  for (const k of wi.blocked) { if (k in ground && !(k in f.walls) && !wi.people.has(k)) continue; diamondPathC(unkey(k)); ctx.fillStyle = 'rgba(225,60,50,.42)'; ctx.fill(); }
   for (const it of f.items) {
     const a = asset(it.asset); if (!a || (a.kind !== 'prop' && a.kind !== 'person')) continue;
     const block = a.kind === 'person' || itemBlocks(it);
@@ -1384,19 +1542,21 @@ function drawWalkOverlay(f) {
     ctx.fillStyle = block ? '#ff8a7a' : '#ffffff'; ctx.beginPath(); ctx.arc(it.x, it.y, 3 * px, 0, 7); ctx.fill();
   }
   ctx.font = `700 ${11 * px}px ${getComputedStyle(document.body).fontFamily}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  for (const d of wi.doors) {
-    if (!d.cell) continue; const p = cellCenter(d.cell.x, d.cell.y);
-    outlineCell(d.cell, '#5ab0ff', 3 * px); ctx.strokeStyle = '#5ab0ff'; ctx.lineWidth = 2 * px; ctx.beginPath(); ctx.moveTo(d.it.x, d.it.y); ctx.lineTo(p.x, p.y); ctx.stroke();
-    const t = `${d.it.id} 도착${d.it.arrival ? ' (직접)' : ''}`, tw = ctx.measureText(t).width;
+  const arrivals = wi.doors.map(d => ({ cell: d.cell, from: d.it, it: d.it })).concat(stairsOf(f).map(s => ({ cell: stairsArrivalCell(f, s, wi), from: stairsCentre(s), it: s })));
+  for (const { cell, from, it } of arrivals) {
+    if (!cell) continue; const p = cellCenter(cell.x, cell.y);
+    outlineCell(cell, '#5ab0ff', 3 * px); ctx.strokeStyle = '#5ab0ff'; ctx.lineWidth = 2 * px; ctx.beginPath(); ctx.moveTo(from.x, from.y); ctx.lineTo(p.x, p.y); ctx.stroke();
+    const t = `${it.id} 도착${it.arrival ? ' (직접)' : ''}`, tw = ctx.measureText(t).width;
     ctx.fillStyle = 'rgba(20,50,90,.9)'; ctx.fillRect(p.x - tw / 2 - 4 * px, p.y - 8 * px, tw + 8 * px, 16 * px); ctx.fillStyle = '#dcefff'; ctx.fillText(t, p.x, p.y);
   }
   for (const w of mapWarnings(f, wi)) {
     const it = w.uid && f.items.find(i => i.uid === w.uid), c = w.cell;
     if (it) { const r = itemRect(it); ctx.strokeStyle = '#ff5a4a'; ctx.lineWidth = 3 * px; ctx.setLineDash([6 * px, 4 * px]); ctx.strokeRect(r.x - 5 * px, r.y - 5 * px, r.w + 10 * px, r.h + 10 * px); ctx.setLineDash([]); }
+    else if (w.stairs) { stairsPath(stairsOf(f).find(s => s.uid === w.stairs)); ctx.strokeStyle = '#ff5a4a'; ctx.lineWidth = 3.5 * px; ctx.stroke(); }
     else if (c) outlineCell(c, '#ff5a4a', 3.5 * px);
   }
 }
-function walkWarnCount() { return P ? mapWarnings(F()).length : 0; }
+function walkWarnCount() { return P ? mapWarnings(F()).length + missingEvents().missing.length : 0; }
 function updateWalkBadge() { const n = walkWarnCount(), b = $('walkBadge'); b.hidden = !n; b.textContent = n ? `⚠ ${n}` : ''; b.className = 'badge warn'; $('walkBtn').classList.toggle('on', walkView); }
 function setWalkView(on) { walkView = !!on; updateWalkBadge(); dirty = true; if (!sel) renderSide(); }
 function drawItem(it) {
@@ -1718,6 +1878,32 @@ function placeItem(kind, m, quiet = false) {
   sel = { type: 'item', uid }; changed();
 }
 
+/** The stairs on a cell. */
+const hitStairs = (f, c) => stairsOf(f).find(s => c.x >= s.x && c.x < s.x + s.w && c.y >= s.y && c.y < s.y + s.h) || null;
+/** The footprint a tap on cell c places: the default size from that cell, pushed back inside the map. */
+function newStairsRect(f, c) { return { x: Math.min(c.x, f.cols - STAIRS_SIZE), y: Math.min(c.y, f.rows - STAIRS_SIZE), w: STAIRS_SIZE, h: STAIRS_SIZE }; }
+/** Places new stairs from a tapped cell and opens their panel, where the link comes first. */
+function placeStairs(c) {
+  const f = F(), r = newStairsRect(f, c), problem = inBounds(f, c) ? stairsFit(f, r) : '맵 안을 눌러요';
+  if (problem) { toast(problem); return null; }
+  pushUndo(); const s = addStairs(f, r); sel = { type: 'stairs', uid: s.uid }; changed(); showStairsPanel(s); return s;
+}
+/** Deletes stairs of the open map. The other side stays and gets a warning, as with doors. */
+function removeStairs(uid) {
+  const f = F(), s = stairsOf(f).find(o => o.uid === uid); if (!s) return;
+  pushUndo(); dropStairs(f, s); if (sel && sel.type === 'stairs' && sel.uid === uid) sel = null; changed(); toast('계단을 지웠어요');
+}
+/** Moves stairs to another map with their id and link; an arrival cell set by hand belonged to the old map and goes. */
+function moveStairsToMap(uid, idx) {
+  const f = F(), s = stairsOf(f).find(o => o.uid === uid), to = P.floors[idx]; if (!s || !to || to === f) return;
+  const r = stairsSpot(to, s); if (!r) { toast(`${mapLabel(to)}에 계단을 놓을 자리가 없어요`); renderSide(); return; }
+  pushUndo(); const p = stairsPartner(f, s); dropStairs(f, s);
+  if (p && p.m === to) { p.s.target_map = ''; p.s.target_stairs = ''; s.target_map = ''; s.target_stairs = ''; }   // both ends on one map cannot be linked
+  else if (p) p.s.target_map = to.key;
+  delete s.arrival; Object.assign(s, r, { uid: nextId('s', stairsOf(to)) }); (to.stairs || (to.stairs = [])).push(s);
+  cur = idx; sel = { type: 'stairs', uid: s.uid }; changed(); fit(); toast(`${stairsLabel(s)} 계단 → ${mapLabel(to)}`);
+}
+
 // ================= foot painting (story-238) =================
 let footPaint = null;        // 'map index/item uid' of the prop being painted
 let footErase = false, footBrush = BRUSH_SIZES[0], footHover = null;   // footHover: pointer, world coordinates
@@ -1831,9 +2017,15 @@ cv.addEventListener('pointerdown', e => {
     if (L) { if (!(sel && sel.type === 'light' && sel.uid === L.uid)) { sel = { type: 'light', uid: L.uid }; renderSide(); dirty = true; } gest = { mode: 'drag', it: L, light: true, m0: m, x0: L.x, y0: L.y, moved: false, sx: e.offsetX, sy: e.offsetY }; return; }
     gest = { mode: 'pan', sx: e.offsetX, sy: e.offsetY, ox: view.ox, oy: view.oy, moved: false, m, c }; return;
   }
+  if (layer === 'stairs') {
+    const s = hitStairs(F(), c);
+    if (mode === 'erase') { if (s) removeStairs(s.uid); return; }
+    if (s) { if (!(sel && sel.type === 'stairs' && sel.uid === s.uid)) { sel = { type: 'stairs', uid: s.uid }; renderSide(); dirty = true; } gest = { mode: 'stairs', it: s, c0: c, x0: s.x, y0: s.y, stroke: snap(), changedAny: false }; return; }
+    gest = { mode: 'pan', sx: e.offsetX, sy: e.offsetY, ox: view.ox, oy: view.oy, moved: false, m, c }; return;
+  }
   if (mode === 'erase' && !isTileLayer(layer)) {
     const it = hitItem(m, layer);
-    if (it) { pushUndo(); F().items = F().items.filter(i => i.uid !== it.uid); if (sel && sel.uid === it.uid) sel = null; changed(); toast(KIND_KO[layer] + '을 지웠어요'); }
+    if (it) removeItem(it.uid, () => toast(KIND_KO[layer] + '을 지웠어요'));
     return;
   }
   if (mode === 'paint' && isStrokeItemLayer(layer)) {
@@ -1918,6 +2110,12 @@ cv.addEventListener('pointermove', e => {
     for (let i = 1; i <= n; i++) { const p = { x: Math.round(a.x + (c.x - a.x) * i / n), y: Math.round(a.y + (c.y - a.y) * i / n) }; if (setCell(p, mode === 'erase')) { if (!gest.changedAny) pushUndoFrom(gest.stroke); gest.changedAny = true; dirty = true; } }
     return;
   }
+  if (gest.mode === 'stairs') {   // cell by cell; over another stairs it waits at the last free place
+    const f = F(), s = gest.it, at = (v, size, max) => Math.max(0, Math.min(max - size, v));
+    const r = { x: at(gest.x0 + c.x - gest.c0.x, s.w, f.cols), y: at(gest.y0 + c.y - gest.c0.y, s.h, f.rows), w: s.w, h: s.h };
+    if ((r.x !== s.x || r.y !== s.y) && !setStairsRect(f, s, r)) { if (!gest.changedAny) pushUndoFrom(gest.stroke); gest.changedAny = true; dirty = true; }
+    return;
+  }
   if (gest.mode === 'rect') { if (key(c) !== key(gest.c1)) { gest.c1 = c; dirty = true; } return; }
   if (gest.mode === 'pan') { const dx = e.offsetX - gest.sx, dy = e.offsetY - gest.sy; if (Math.abs(dx) + Math.abs(dy) > 6) gest.moved = true; if (gest.moved) { view.ox = gest.ox + dx; view.oy = gest.oy + dy; dirty = true; } return; }
   if (gest.mode === 'drag') {
@@ -1951,6 +2149,7 @@ function endPtr(e) {
     if (any) { pushUndoFrom(s); changed(); } else dirty = true;
   }
   if (gest.mode === 'drag') { if (gest.moved) changed(); if (!gest.light && isDoor(gest.it) && sel) showPanelFor(gest.it); }
+  if (gest.mode === 'stairs') { if (gest.changedAny) changed(); showStairsPanel(gest.it); }
   if (gest.mode === 'pan' && !gest.moved && gest.m) tapSelect(gest.m, gest.c);
   gest = null;
 }
@@ -2003,15 +2202,19 @@ function movePersonToFloor(personId, targetFloorIdx, pos = null) {
   const rp = rosterPeople.find(p => p.id === personId);
   if (!rp) return;
   const prev = findPersonPlacement(personId);
+  if (targetFloorIdx < 0 || targetFloorIdx >= P.floors.length) {
+    const all = P.floors.flatMap(fl => fl.items.filter(i => i.id === personId && asset(i.asset)?.kind === 'person'));
+    const run = () => {
+      pushUndo();
+      for (const fl of P.floors) fl.items = fl.items.filter(i => !all.includes(i));
+      sel = null; changed(); toast(`${rp.name}을(를) 배치에서 뺐어요`);
+    };
+    if (confirmLoss(all, run)) renderSide(); else run();   // renderSide: the dropdown shows the real map until confirmed
+    return;
+  }
   pushUndo();
   for (const fl of P.floors) {
     fl.items = fl.items.filter(i => !(i.id === personId && asset(i.asset)?.kind === 'person'));
-  }
-  if (targetFloorIdx < 0 || targetFloorIdx >= P.floors.length) {
-    sel = null;
-    changed();
-    toast(`${rp.name}을(를) 배치에서 뺐어요`);
-    return;
   }
   const fl = P.floors[targetFloorIdx];
   const personAssets = assetsOf('person');
@@ -2068,6 +2271,10 @@ function tapSelect(m, c) {
     if (sel) { sel = null; renderSide(); dirty = true; return; }
     return placeLight(m);
   }
+  if (layer === 'stairs') {
+    if (sel) { sel = null; renderSide(); dirty = true; return; }
+    placeStairs(c); return;
+  }
   const f = F();
   const fa = layer === 'walls' ? faceAt(f, m) : null, floorEdge = layer === 'walls' && !fa ? edgeAt(f, m) : null;
   const ek = fa ? edgeKey(fa.k, fa.face) : floorEdge && floorEdge.d < 0.3 ? floorEdge.key : null;
@@ -2091,7 +2298,168 @@ function setHint(m, c) {
     rect: `[${layerLabel}] 끌어서 사각형으로 채워요.`,
     erase: !isTileLayer(layer) ? `[${layerLabel}] 지울 ${layerLabel}을 눌러요.` : `[${layerLabel}] 누르거나 문질러 지워요.`,
   }[mode];
-  $('hint').textContent = (inb ? `칸 ${c.x},${c.y} · ` : '') + (footItem() ? `발밑 칠하기: ${footErase ? '누르거나 문질러 지워요' : '누르거나 문질러 칠해요. 그림에 반 이상 걸치는 칸만 칠해져요'}.` : msg);
+  $('hint').textContent = (inb ? `칸 ${c.x},${c.y} · ` : '') + (footItem() ? `발밑 칠하기: ${footErase ? '누르거나 문질러 지워요' : '누르거나 문질러 칠해요. 그림에 반 이상 걸치는 칸만 칠해져요'}.` : msg)
+    + (inb && layer === 'ground' && hitStairs(F(), c) ? ' 계단 밑 바닥이라 계단을 옮기거나 지우면 보여요.' : '');
+}
+
+// ================= events missing from every map (story-129) =================
+// The game places a data object / person on whichever map has a sprite with its id (field_scene.gd).
+// An id that no map has is an event the player can never reach.
+let eventData = null;    // [{ id, name, kind: 'prop'|'person', floor, required }]; null = game data not read
+let replaceOpen = null;  // id whose picture picker is open in the missing list
+let pendingLoss = null;  // { p, run }: the delete waiting in the confirm popup
+const EVENT_KIND_KO = { prop: '물건', person: '인물' };
+
+const PHOTO_TUNING_PATH = 'assets/data/photo/photo_tuning.tres';
+/**
+ * Reads the field data and photo tuning .tres texts into the list of objects and people that carry events.
+ * required: it gives evidence some time phase needs. An object: its own clue, or the clue of a
+ * photo shot it offers (its id, or a phase state's photo_shot_id). A person: a question's clue,
+ * evidence_id or "person/question" key. A state's required_clue is only a condition.
+ * @param {string[]} texts contents of assets/data/field/*.tres and PHOTO_TUNING_PATH
+ * @returns {object[]|null} null when nothing was found, so nothing is ever reported as complete
+ */
+function parseEventData(texts) {
+  const unq = v => v.replace(/\\(.)/g, '$1');
+  const str = (b, n) => { const m = b.match(new RegExp('^' + n + '\\s*=\\s*&?"((?:[^"\\\\]|\\\\.)*)"', 'm')); return m ? unq(m[1]) : ''; };
+  const line = (b, n) => (b.match(new RegExp('^' + n + '\\s*=.*$', 'm')) || [''])[0];
+  const needed = new Set();
+  for (const t of texts) for (const l of t.match(/^required_clues\s*=.*$/gm) || []) for (const m of l.matchAll(/&"([^"]*)"/g)) needed.add(m[1]);
+  const found = new Map(), shots = new Map(), photos = [];   // shots: shot object_id -> clue id
+  for (const t of texts) {
+    const ext = new Map();
+    for (const m of t.matchAll(/^\[ext_resource ([^\]]*)\]/gm)) {
+      const path = m[1].match(/(?:^|\s)path="([^"]*)"/), id = m[1].match(/(?:^|\s)id="([^"]*)"/);
+      if (path && id) ext.set(id[1], path[1]);
+    }
+    const blocks = t.split(/\n(?=\[(?:sub_resource|resource)\b)/);
+    const extOf = (b, n) => ext.get((line(b, n).match(/ExtResource\("([^"]+)"\)/) || [])[1]) || '';
+    const script = b => extOf(b, 'script').split('/').pop();
+    const clue = b => extOf(b, 'clue').split('/').pop().replace(/\.tres$/, '');   // a clue file is named after its id
+    const subs = new Map();
+    for (const b of blocks) { const m = b.match(/^\[sub_resource [^\]]*\bid="([^"]+)"/); if (m) subs.set(m[1], b); }
+    const floor = str(blocks.find(b => b.startsWith('[resource]')) || '', 'floor_label');
+    for (const b of subs.values()) {
+      if (script(b) === 'photo_shot.gd') shots.set(str(b, 'object_id'), clue(b));
+      const kind = { 'field_object.gd': 'prop', 'field_person.gd': 'person' }[script(b)], id = kind && str(b, 'id');
+      if (!id) continue;
+      let required = false;
+      if (kind === 'prop') {
+        required = needed.has(clue(b));
+        if (/^needs_photo\s*=\s*true/m.test(b)) {
+          const states = [...line(b, 'phase_states').matchAll(/SubResource\("([^"]+)"\)/g)].map(m => str(subs.get(m[1]) || '', 'photo_shot_id'));
+          photos.push({ id, shots: [id, ...states.filter(Boolean)] });
+        }
+      } else for (const m of line(b, 'questions').matchAll(/SubResource\("([^"]+)"\)/g)) {
+        const q = subs.get(m[1]) || '';
+        if (needed.has(clue(q)) || needed.has(str(q, 'evidence_id')) || needed.has(id + '/' + str(q, 'id'))) required = true;
+      }
+      const old = found.get(id);
+      if (old) old.required = old.required || required;
+      else found.set(id, { id, name: str(b, 'display_name') || id, kind, floor, required });
+    }
+  }
+  for (const p of photos) if (p.shots.some(s => needed.has(shots.get(s)))) found.get(p.id).required = true;
+  return found.size ? [...found.values()] : null;
+}
+/** Ids the game can place: things on any map except wall pictures, which cannot be investigated. */
+function placedIds(skip = new Set()) {
+  const out = new Set();
+  for (const f of P.floors) for (const it of f.items) { const a = asset(it.asset); if (a && a.kind !== 'wallitem' && !skip.has(it)) out.add(it.id); }
+  return out;
+}
+/** Events on no map, split into the ones to warn about and the ones left out on purpose. */
+function missingEvents() {
+  if (!eventData || !P) return { missing: [], omitted: [] };
+  const placed = placedIds(), off = new Set(P.eventsOmitted || []), gone = eventData.filter(e => !placed.has(e.id));
+  return { missing: gone.filter(e => !off.has(e.id)), omitted: gone.filter(e => off.has(e.id)) };
+}
+/** Sets or clears the "left out on purpose" mark. P.eventsOmitted exists only while some id is marked. */
+function setOmitted(id, on) {
+  const list = (P.eventsOmitted || []).filter(x => x !== id);
+  if (on) list.push(id);
+  if (list.length) P.eventsOmitted = list; else delete P.eventsOmitted;
+}
+/** Drops the mark of everything that is on a map again. */
+function pruneOmitted() {
+  if (!P.eventsOmitted) return;
+  const placed = placedIds();
+  for (const id of P.eventsOmitted) if (placed.has(id)) setOmitted(id, false);
+}
+/** Load boundary: keeps only string ids of a mark list from a project file. */
+function cleanOmitted() {
+  if (!('eventsOmitted' in P)) return;
+  const list = Array.isArray(P.eventsOmitted) ? P.eventsOmitted.filter(x => typeof x === 'string') : [];
+  if (list.length) P.eventsOmitted = list; else delete P.eventsOmitted;
+}
+/** The events that would be on no map once the given items are removed. */
+function eventsLost(removed) {
+  if (!eventData) return [];
+  const gone = new Set(removed), now = placedIds(), after = placedIds(gone);
+  return eventData.filter(e => now.has(e.id) && !after.has(e.id));
+}
+/**
+ * Asks before a removal that takes events off the map.
+ * @param {object[]} removed items about to be removed
+ * @param {Function} run does the removal (with its own undo step) once confirmed
+ * @param {string} extra another consequence to mention
+ * @returns {boolean} false when no event is at stake: the caller goes on as before
+ */
+function confirmLoss(removed, run, extra = '') {
+  const lost = eventsLost(removed);
+  if (!lost.length) return false;
+  openModal('이벤트가 사라져요', `<p>지우면 아래 이벤트가 게임에 나오지 않아요.</p>
+    <ul class="warnlist">${lost.map(e => `<li>${esc(e.name)} (${esc(e.id)}) · ${EVENT_KIND_KO[e.kind]}${e.required ? ' <span class="badge warn">필수 증거</span>' : ''}</li>`).join('')}</ul>
+    ${lost.some(e => e.required) ? '<p class="note">필수 증거가 빠지면 다음 시간대로 갈 수 없어요.</p>' : ''}${extra ? `<p class="note">${esc(extra)}</p>` : ''}
+    <div class="btns"><button data-m="lossOk" class="danger">그래도 지우기</button><button data-m="lossCancel">취소</button></div>
+    <p class="note">지운 뒤에도 되돌리기(↶)로 살릴 수 있어요.</p>`);
+  pendingLoss = { p: P, run };
+  mBody.querySelector('[data-m="lossCancel"]').focus();
+  return true;
+}
+/** Removes one item of the open map, asking first when its event would go with it. */
+function removeItem(uid, after) {
+  const it = F().items.find(i => i.uid === uid); if (!it) return;
+  const run = () => { pushUndo(); F().items = F().items.filter(i => i.uid !== uid); if (sel && sel.uid === uid) sel = null; changed(); if (after) after(); };
+  if (!confirmLoss([it], run)) run();
+}
+/** The ground cell nearest the middle of the view with no wall block and nothing standing on it. */
+function freeSpot(f) {
+  const mid = toWorld(W / 2, H / 2), taken = new Set(f.items.filter(i => !isWallItem(i)).map(i => key(footCell(i))));
+  let best = null, dist = Infinity;
+  for (const k in f.ground) {
+    if (k in f.walls || taken.has(k)) continue;
+    const c = unkey(k), p = cellCenter(c.x, c.y), d = Math.hypot(p.x - mid.x, p.y - mid.y);
+    if (d < dist) { best = p; dist = d; }
+  }
+  return best ? { x: Math.round(best.x), y: Math.round(best.y) } : defaultFloorCenter(f);
+}
+/** Puts a missing event back on the open map with its data id and name. */
+function placeMissing(id, assetId) {
+  const ev = missingEvents().missing.find(e => e.id === id), a = asset(assetId);
+  if (!ev || !a || a.kind !== ev.kind) return false;
+  pushUndo();
+  const f = F(), at = freeSpot(f), uid = nextId('i', f.items);
+  f.items.push({ uid, asset: a.id, name: ev.name, id: ev.id, x: at.x, y: at.y, scale: 1, flip: false, ...(ev.kind === 'person' ? { facing: FACING_DEFAULT } : {}) });
+  replaceOpen = null; footPaint = null; layer = ev.kind; tab = ev.kind; mode = 'select'; updateModeButtons();
+  sel = { type: 'item', uid }; changed();
+  toast(`${ev.name} → ${mapLabel(f)} 배치 완료`);
+  return true;
+}
+/** Side panel section: what is in the game data but on no map. */
+function missingPanelHTML() {
+  if (!eventData) return `<div class="h">맵에 없는 이벤트</div><p class="note"><b>불러와야 확인할 수 있어요</b><br>메뉴(⋯)의 "GitHub에서 프로젝트 불러오기"를 하면 게임 데이터를 읽어요.</p>`;
+  const { missing, omitted } = missingEvents();
+  const card = (e, buttons, more = '') => `<div class="evcard" data-ev="${esc(e.id)}"><b>${esc(e.name)}</b> ${e.required ? '<span class="badge warn">필수 증거</span>' : ''}<div class="note">${esc(e.id)} · ${EVENT_KIND_KO[e.kind]} · 원래 ${esc(e.floor || '층 모름')}</div><div class="btns">${buttons}</div>${more}</div>`;
+  const picker = e => {
+    const list = shownAssets(e.kind);
+    if (!list.length) return `<p class="note">쓸 수 있는 ${EVENT_KIND_KO[e.kind]} 그림이 없어요. 먼저 PNG를 올려요.</p>`;
+    return `<p class="note">그림을 고르면 지금 연 맵(${esc(mapLabel(F()))})에 놓여요.</p><div class="grid">${list.map(a => assetCard(a, false, `data-act="evPlace" data-id="${esc(e.id)}" data-asset="${esc(a.id)}"`)).join('')}</div>`;
+  };
+  let h = `<div class="h">맵에 없는 이벤트 ${missing.length ? `<span class="badge warn">⚠ ${missing.length}</span>` : '<span class="badge">빠진 것이 없어요</span>'}</div>`;
+  h += missing.map(e => card(e, `<button data-act="evOpen" data-id="${esc(e.id)}" class="${replaceOpen === e.id ? 'on' : ''}" aria-expanded="${replaceOpen === e.id}">다시 놓기</button><button data-act="evOmit" data-id="${esc(e.id)}">일부러 뺐어요</button>`, replaceOpen === e.id ? picker(e) : '')).join('');
+  if (omitted.length) h += `<p class="note">일부러 뺀 것 ${omitted.length}개 (경고에서 빠져요)</p>` + omitted.map(e => card(e, `<button data-act="evUnomit" data-id="${esc(e.id)}">표시 풀기</button>`)).join('');
+  return h;
 }
 
 // ================= side panel =================
@@ -2099,10 +2467,13 @@ const side = $('side'), sBody = $('sideBody');
 function openSide() { side.classList.remove('collapsed'); $('sideToggle').textContent = '접기'; if (sel) sBody.scrollTop = 0; }   // the pick's top, also after a folded panel
 const isPhone = () => matchMedia('(max-width:900px), (orientation:landscape) and (max-height:500px)').matches;
 // Shows the panel for a door and, on a phone, keeps the door on the part of the map still seen.
-function showPanelFor(it) {
+function showPanelFor(it) { showPanelAt(it.x, it.y - wallItemSize(it).vert / 2); }
+/** The same for stairs. */
+function showStairsPanel(s) { const p = stairsCentre(s); showPanelAt(p.x, p.y); }
+function showPanelAt(wx, wy) {
   if (!isPhone()) return;
   openSide(); resize();
-  const y = view.oy + (it.y - wallItemSize(it).vert / 2) * view.s, x = view.ox + it.x * view.s;
+  const y = view.oy + wy * view.s, x = view.ox + wx * view.s;
   if (x < 30 || x > W - 30 || y < 30 || y > H - 30) { view.ox += W / 2 - x; view.oy += H / 2 - y; dirty = true; }
 }
 $('sideToggle').onclick = () => { side.classList.toggle('collapsed'); $('sideToggle').textContent = side.classList.contains('collapsed') ? '펼치기' : '접기'; };
@@ -2110,16 +2481,21 @@ function selValid() {
   if (!sel) return false;
   if (sel.type === 'item') return F().items.some(i => i.uid === sel.uid);
   if (sel.type === 'light') return F().lights.some(l => l.uid === sel.uid);
+  if (sel.type === 'stairs') return stairsOf(F()).some(s => s.uid === sel.uid);
   if (sel.type === 'cell') return sel.floor === cur && !!F()[sel.layer][sel.key];
   if (sel.type === 'edge') return sel.floor === cur && !!(F().edges || {})[sel.key];
   if (sel.type === 'asset') return !!asset(sel.id);
   return false;
 }
 function assetCard(a, on, attrs) { const uses = useCount(a.id); return `<div class="asset ${on ? 'on' : ''}" ${attrs}><span class="n">${uses || ''}</span><img alt="" src="${a.data}"><span>${esc(a.label)}</span></div>`; }
-function useCount(id) { let n = 0; for (const f of P.floors) { for (const v of Object.values(f.ground)) if (v === id) n++; for (const v of Object.values(f.walls)) if (v === id) n++; for (const v of Object.values(f.edges || {})) if (v === id) n++; for (const i of f.items) if (i.asset === id) n++; } return n; }
+function useCount(id) { let n = 0; for (const f of P.floors) { for (const v of Object.values(f.ground)) if (v === id) n++; for (const v of Object.values(f.walls)) if (v === id) n++; for (const v of Object.values(f.edges || {})) if (v === id) n++; for (const i of f.items) if (i.asset === id) n++; if (stairTile()?.id === id) for (const s of stairsOf(f)) n += s.w * s.h; } return n; }
+/** The pictures of a kind as the lists show them: a four-way prop is one card (its brush direction, else sw). */
+function shownAssets(kind) {
+  const shown = a => { const ts = kind === 'prop' && turnSet(a); if (!ts) return true; const cur = Object.values(ts.sibs).find(x => x.id === brush[kind]); return a === (cur || ts.sibs.sw || Object.values(ts.sibs)[0]); };
+  return assetsOf(kind).filter(shown);
+}
 function paletteHTML(kind, pickAttr) {
-  const shown = a => { const ts = kind === 'prop' && turnSet(a); if (!ts) return true; const cur = Object.values(ts.sibs).find(x => x.id === brush[kind]); return a === (cur || ts.sibs.sw || Object.values(ts.sibs)[0]); };   // a four-way prop shows as one card
-  const list = assetsOf(kind).filter(shown), card = a => assetCard(a, brush[kind] === a.id, `data-${pickAttr}="${a.id}"`);
+  const list = shownAssets(kind), card = a => assetCard(a, brush[kind] === a.id, `data-${pickAttr}="${a.id}"`);
   const upload = `<div class="asset upload" data-up="${kind}">＋ PNG<br>올리기</div>`;
   if (!GROUPS[kind]) return `<div class="grid">${list.map(card).join('')}${upload}</div>`;
   return groupNames(kind).concat(ETC_GROUP).map(g => {
@@ -2137,15 +2513,18 @@ function renderSide() {
   if (footPaint && footPaint !== footKey()) footPaint = null;
   if (sel && sel.type === 'item') return renderItem();
   if (sel && sel.type === 'light') return renderLight();
+  if (sel && sel.type === 'stairs') return renderStairs();
   if (sel && sel.type === 'cell') return renderCell();
   if (sel && sel.type === 'edge') return renderEdge();
   if (sel && sel.type === 'asset') return renderAsset();
   syncRosterFromProject();
-  $('sideTitle').textContent = tab === 'person' ? '인물 배치 (지정된 인물)' : tab === 'light' ? '조명' : '이미지 팔레트';
-  const tabs = ['tile', 'prop', 'wall', 'wallitem', 'person', 'light'].map(k => [k, KIND_KO[k]]);
+  $('sideTitle').textContent = tab === 'person' ? '인물 배치 (지정된 인물)' : tab === 'light' ? '조명' : tab === 'stairs' ? '계단' : '이미지 팔레트';
+  const tabs = ['tile', 'prop', 'wall', 'wallitem', 'stairs', 'person', 'light'].map(k => [k, KIND_KO[k]]);
   let h = `<div class="tabs">${tabs.map(([k, l]) => `<button data-tab="${k}" class="${tab === k ? 'on' : ''}">${l}</button>`).join('')}</div>`;
   if (tab === 'light') {
     h += lightPaletteHTML();
+  } else if (tab === 'stairs') {
+    h += stairsListHTML(F());
   } else if (tab === 'person') {
     h += `<p class="note">게임에 등록된 모든 인물의 층과 위치만 배치합니다. 인물을 고른 뒤 맵 빈 곳을 누르면 현재 층(${esc(F().name)})으로 이동하고, 아래 드롭다운으로 다른 층으로도 바로 옮길 수 있어요. 고른 인물의 8방향 그림은 목록 아래에서 올려요.</p>`;
     const sprTarget = sprFor && (sprFor === REPORTER.id || rosterPeople.some(p => p.id === sprFor)) ? sprFor : (activePersonId || REPORTER.id);
@@ -2192,24 +2571,25 @@ function renderSide() {
   if (room) {
     h += `<div class="row"><span>영문 키</span><input type="text" data-room="slug" value="${esc(fm.key.slice(ROOM_PREFIX.length))}" autocapitalize="off" title="내보내기 파일 assets/maps/room_<영문>.tscn"></div>`;
     h += `<div class="row"><span>속한 층</span><select data-room="parent">${floorMaps().map(fl => `<option value="${esc(fl.key)}" ${fl.key === fm.parent ? 'selected' : ''}>${esc(fl.name)} (${esc(fl.key)})</option>`).join('')}</select></div>`;
-    h += `<p class="note">게임은 이 방의 설정(속도 등)을 속한 층의 데이터에서 가져와요. 내보내기: <code>${mapDir}/${esc(fm.key)}.tscn</code>. 영문 키를 바꾸면 이 방을 가리키는 문도 같이 고쳐요.</p>`;
+    h += `<p class="note">게임은 이 방의 설정(속도 등)을 속한 층의 데이터에서 가져와요. 내보내기: <code>${mapDir}/${esc(fm.key)}.tscn</code>. 영문 키를 바꾸면 이 방을 가리키는 문과 계단도 같이 고쳐요.</p>`;
   }
   h += `<div class="row"><span>칸 수</span><div class="pair"><input type="number" data-floor="cols" value="${fm.cols}" min="4" max="300"><input type="number" data-floor="rows" value="${fm.rows}" min="4" max="300"></div></div>`;
   h += `<div class="row"><span>칸 늘리기</span><div class="btns"><input type="number" id="growN" value="${growN}" min="1" max="100" style="width:56px">${[['up', '위'], ['left', '왼쪽'], ['right', '오른쪽'], ['down', '아래']].map(([sd, lb]) => `<button data-act="grow" data-side="${sd}">${lb}으로</button>`).join('')}</div></div>`;
-  h += `<p class="note">고른 쪽으로 빈 칸을 늘려요. 위·왼쪽으로 늘리면 그려 둔 바닥·벽·물건·조명이 같이 옮겨지고, 게임 데이터의 시작 위치와 계단도 게임이 같이 옮겨요${fm.planOffset ? ` (지금까지 옮긴 거리: 평면 ${fm.planOffset.x}, ${fm.planOffset.y})` : ''}.</p>`;
+  h += `<p class="note">고른 쪽으로 빈 칸을 늘려요. 위·왼쪽으로 늘리면 그려 둔 바닥·벽·물건·계단·조명이 같이 옮겨지고, 게임 데이터의 시작 위치도 게임이 같이 옮겨요${fm.planOffset ? ` (지금까지 옮긴 거리: 평면 ${fm.planOffset.x}, ${fm.planOffset.y})` : ''}.</p>`;
   if (room) h += `<div class="btns"><button data-act="delRoom" class="danger">이 방 삭제</button></div>`;
   const propCount = F().items.filter(i => asset(i.asset)?.kind === 'prop').length, wallItemCount = F().items.filter(isWallItem).length;
   const personCount = F().items.filter(i => asset(i.asset)?.kind === 'person').length;
-  h += `<p class="note">바닥 ${Object.keys(F().ground).length}칸 · 벽 ${Object.keys(F().edges || {}).length}면${Object.keys(F().walls).length ? ` · 기둥 벽 ${Object.keys(F().walls).length}칸` : ''} · 바닥에 놓는 물건 ${propCount}개 · 벽에 붙이는 물건 ${wallItemCount}개 · 인물 ${personCount}명</p>`;
+  h += `<p class="note">바닥 ${Object.keys(F().ground).length}칸 · 벽 ${Object.keys(F().edges || {}).length}면${Object.keys(F().walls).length ? ` · 기둥 벽 ${Object.keys(F().walls).length}칸` : ''} · 바닥에 놓는 물건 ${propCount}개 · 벽에 붙이는 물건 ${wallItemCount}개 · 인물 ${personCount}명${stairsOf(F()).length ? ` · 계단 ${stairsOf(F()).length}개` : ''}</p>`;
   h += walkPanelHTML();
+  h += missingPanelHTML();
   sBody.innerHTML = h;
 }
-// story-117/118: the map's walkable area summary and every warning (reachability and door links).
+// story-117/118: the map's walkable area summary and every warning (reachability, door and stairs links).
 function walkPanelHTML() {
   const f = F(), wi = walkInfo(f), w = mapWarnings(f, wi);
-  let h = `<div class="h">이동 영역·문 점검 ${w.length ? `<span class="badge warn">⚠ ${w.length}</span>` : '<span class="badge">문제 없음</span>'}</div>`;
+  let h = `<div class="h">이동 영역·문·계단 점검 ${w.length ? `<span class="badge warn">⚠ ${w.length}</span>` : '<span class="badge">문제 없음</span>'}</div>`;
   h += `<p class="note">걸을 수 있는 칸 ${wi.walk.size} · 막힌 칸 ${wi.blocked.size}. 기준: ${wi.start === 'points' ? '계단 칸·문 도착 칸이 가장 많이 모인 영역' : '계단·문이 없어 가장 큰 걸을 수 있는 영역'} (작은 칸 길의 4방향, 게임의 길찾기와 같아요).</p>`;
-  if (w.length) h += `<ul class="warnlist">${w.map(x => `<li ${x.uid ? `data-warnsel="${esc(x.uid)}"` : ''}>${esc(x.text)}</li>`).join('')}</ul>`;
+  if (w.length) h += `<ul class="warnlist">${w.map(x => `<li ${x.uid ? `data-warnsel="${esc(x.uid)}"` : x.stairs ? `data-warnsel="" data-stairs="${esc(x.stairs)}"` : ''}>${esc(x.text)}</li>`).join('')}</ul>`;
   const others = P.floors.filter(m => m !== f).map(m => [m, mapWarnings(m).length]).filter(([, n]) => n);
   if (others.length) h += `<p class="note">다른 맵 경고: ${others.map(([m, n]) => `${esc(mapLabel(m))} ${n}개`).join(' · ')}</p>`;
   h += `<div class="btns"><button data-act="walkView" class="${walkView ? 'on' : ''}">이동 영역 보기 ${walkView ? '켬' : '끔'}</button></div>`;
@@ -2235,6 +2615,73 @@ function lightPaletteHTML() {
   h += `<p class="note">미리보기는 고른 시간대의 해로 그려요: 해의 방향·높이·색, 벽과 바닥에 놓는 물건이 드리우는 그림자(바닥·벽·물건·사람 위로 떨어져요), 창문 구멍으로 드는 햇빛. 사람은 그림자를 받기만 하고 드리우지 않아요. 게임보다 거칠게 계산해요(그림자 칸 ${SHADOW.texel} 대 4).</p>`;
   h += `<p class="note">이 층 조명 ${f.lights.length}개 · 켜짐 ${lit}개.${lit > LIGHT_CAP ? ` <b style="color:#ffb3a8">폰 성능 때문에 게임은 한 화면에 ${LIGHT_CAP}개까지만 켜요(화면 가운데에서 먼 것부터 꺼짐).</b>` : ` 게임은 한 화면에 ${LIGHT_CAP}개까지 켜요.`}</p>`;
   return h;
+}
+/** Side panel of the stairs layer with nothing picked: how to place, and this map's stairs. */
+function stairsListHTML(f) {
+  let h = `<p class="note">맵의 바닥을 누르면 ${STAIRS_SIZE}×${STAIRS_SIZE}칸 계단이 놓여요. 놓은 뒤 "어디로 통하나요?"에서 상대 맵과 계단을 골라 이어요. 놓인 계단은 끌어 옮겨요.${stairTile() ? '' : ' <b style="color:#ffb3a8">계단 판 그림이 없어서 바닥은 그대로 보여요. 바닥 그림의 이름에 "계단"을 넣어 올려요.</b>'}</p>`;
+  h += `<div class="h">이 맵의 계단 ${stairsOf(f).length}개</div>`;
+  return h + stairsOf(f).map(s => { const p = stairsLinkProblem(f, s); return `<div class="evcard" data-act="stPick" data-uid="${esc(s.uid)}" style="cursor:pointer"><b>${stairsIsUp(f, s) ? '↑' : '↓'} ${esc(stairsLabel(s))}</b><div class="note">${esc(s.id)} · 칸 ${s.x},${s.y} · ${s.w}×${s.h}칸${p ? ` · <b style="color:#ffb3a8">⚠ ${esc(p)}</b>` : ` · → ${esc(mapLabel(mapByKey(s.target_map)))}`}</div></div>`; }).join('');
+}
+/** Panel of the picked stairs: the link first, then name, arrow, size, place and arrival cell. */
+function renderStairs() {
+  const f = F(), s = stairsOf(f).find(o => o.uid === sel.uid), tm = mapByKey(s.target_map), prob = stairsLinkProblem(f, s), wi = walkInfo(f);
+  const cell = stairsArrivalCell(f, s, wi), auto = stairsAutoArrival(f, s, wi), autoName = stairsLabel({ ...s, name: '' }), arrow = up => up ? '↑ 위로' : '↓ 아래로';
+  const num = (k, v, min) => `<input type="number" data-st="${k}" value="${v}" min="${min}" step="1">`;
+  $('sideTitle').innerHTML = `<span class="badge">계단</span> ${esc(stairsLabel(s))}`;
+  let h = `<div class="doorlink"><b class="t">어디로 통하나요?</b>`;
+  h += `<div class="row"><span>상대 맵</span><select data-st="map"><option value="">이어지지 않음</option>${P.floors.filter(m => m !== f).map(m => `<option value="${esc(m.key)}" ${m.key === s.target_map ? 'selected' : ''}>${esc(mapLabel(m))} (${esc(m.key)})</option>`).join('')}${s.target_map && (!tm || tm === f) ? `<option value="${esc(s.target_map)}" selected>${tm ? '같은' : '없는'} 맵 ${esc(s.target_map)}</option>` : ''}</select></div>`;
+  if (tm && tm !== f) {
+    const list = stairsOf(tm);
+    h += `<div class="row"><span>상대 계단</span><select data-st="stairs"><option value="">고르기…</option>${list.map(o => `<option value="${esc(o.id)}" ${o.id === s.target_stairs ? 'selected' : ''}>${esc(o.id)}${o.target_map ? ` → ${esc(o.target_map)}/${esc(o.target_stairs || '?')}` : ' (비어 있음)'}</option>`).join('')}${s.target_stairs && !list.some(o => o.id === s.target_stairs) ? `<option value="${esc(s.target_stairs)}" selected>없는 계단 ${esc(s.target_stairs)}</option>` : ''}<option value="__new">＋ ${esc(tm.name)}의 같은 자리에 새 계단 만들어 잇기</option></select></div>`;
+  }
+  h += `<p class="note">${prob ? `<b style="color:#ffb3a8">⚠ ${esc(prob)}</b>` : `✓ ${esc(mapLabel(tm))}의 계단 ${esc(s.target_stairs)}과 서로 이어졌어요`}. 계단을 고르면 그 계단도 이 계단을 가리키게 바뀌어요.</p>`;
+  h += `<div class="btns">${tm && stairsRef(s.target_map, s.target_stairs) ? '<button data-act="gotoStairs">상대 계단으로 가기 →</button>' : ''}</div></div>`;
+  h += `<div class="h">게임에 보이는 것</div>`;
+  h += `<div class="row"><span>이름표</span><input type="text" data-st="name" value="${esc(s.name || '')}" placeholder="자동: ${esc(autoName)}"></div>`;
+  h += `<div class="row"><span>화살표</span><select data-st="up"><option value="" ${s.up === undefined ? 'selected' : ''}>자동: ${arrow(stairsAutoUp(f, s))}</option>${[true, false].map(v => `<option value="${v}" ${s.up === v ? 'selected' : ''}>${arrow(v)}</option>`).join('')}</select></div>`;
+  h += `<p class="note">이름표를 비우면 상대 맵 이름이 나와요. 화살표는 상대 층이 더 위면 위로예요.</p>`;
+  h += `<div class="h">자리</div>`;
+  h += `<div class="row"><span>크기 (칸)</span><div class="pair">${num('w', s.w, 1)}${num('h', s.h, 1)}</div></div>`;
+  h += `<div class="row"><span>맨 위 칸</span><div class="pair">${num('x', s.x, 0)}${num('y', s.y, 0)}</div></div>`;
+  h += `<div class="row"><span>놓인 맵</span><select data-st="onmap">${P.floors.map((m, i) => `<option value="${i}" ${m === f ? 'selected' : ''}>${esc(mapLabel(m))}</option>`).join('')}</select></div>`;
+  h += `<div class="row"><span>도착 칸</span><div class="pair">${num('ax', cell ? cell.x : '', 0)}${num('ay', cell ? cell.y : '', 0)}</div></div>`;
+  h += `<p class="note">상대 계단에서 온 기자가 이 맵에서 서는 칸. ${s.arrival ? `직접 정했어요 (자동이면 ${auto ? `${auto.x},${auto.y}` : '없음'}). 계단을 옮기면 같이 옮겨져요.` : '계단 옆의 걸을 수 있는 칸으로 자동으로 정해요.'}</p>`;
+  h += `<div class="btns">${s.arrival ? '<button data-act="stAutoArrival">도착 칸 자동으로</button>' : ''}</div>`;
+  h += `<div class="h">정보</div><div class="row"><span>id</span><input type="text" data-st="id" value="${esc(s.id)}" autocapitalize="off"></div>`;
+  h += `<div class="btns"><button data-act="delStairs" class="danger">삭제</button><button data-act="deselect">닫기</button></div>`;
+  h += `<p class="note">계단 밑의 바닥은 그대로 남아 있어서, 계단을 옮기거나 지우거나 줄이면 다시 보여요.</p>`;
+  sBody.innerHTML = h;
+}
+/** One changed input of the stairs panel. */
+function editStairs(k, value) {
+  const f = F(), s = stairsOf(f).find(o => o.uid === sel.uid), n = Math.round(+value) || 0;
+  if (k === 'onmap') { moveStairsToMap(s.uid, +value); return; }
+  if (k === 'stairs') {
+    const tm = mapByKey(s.target_map); if (!tm || !value) { renderSide(); return; }
+    pushUndo(); const made = value === '__new', o = made ? createStairsOn(tm, f, s) : stairsOf(tm).find(x => x.id === value);
+    if (!o) { undoStack.pop(); if (made) toast(`${tm.name}에 계단을 놓을 자리가 없어요`); renderSide(); return; }
+    linkStairs(f, s, tm, o); changed(); toast(made ? `${tm.name}에 ${o.id}를 만들어 이었어요` : `${tm.name}의 ${o.id}와 이었어요`); return;
+  }
+  if (k === 'id') {   // one id over all maps; stairs pointing at the old id follow
+    const id = slug(value); if (!id || id === s.id) { renderSide(); return; }
+    if (P.floors.some(m => stairsOf(m).some(o => o.id === id))) { toast(`이미 ${id}이 있어요`); renderSide(); return; }
+    pushUndo(); if (!stairsOf(f).some(o => o !== s && o.id === s.id)) for (const m of P.floors) for (const o of stairsOf(m)) if (o.target_map === f.key && o.target_stairs === s.id) o.target_stairs = id;
+    s.id = id; changed(); return;
+  }
+  if (['x', 'y', 'w', 'h'].includes(k)) {
+    const r = { x: s.x, y: s.y, w: s.w, h: s.h, [k]: Math.max(k === 'w' || k === 'h' ? 1 : 0, n) }, problem = stairsFit(f, r, s);
+    if (problem) { toast(problem); renderSide(); return; }
+    pushUndo(); setStairsRect(f, s, r); changed(); return;
+  }
+  pushUndo();
+  if (k === 'map') { unlinkStairsPartner(f, s); s.target_map = value; s.target_stairs = ''; }
+  if (k === 'name') { const t = value.trim(); delete s.name; if (t && t !== stairsLabel(s)) s.name = t; }
+  if (k === 'up') { if (value) s.up = value === 'true'; else delete s.up; }
+  if (k === 'ax' || k === 'ay') {
+    const wi = walkInfo(f), c = stairsArrivalCell(f, s, wi) || { x: s.x, y: s.y }, a = stairsAutoArrival(f, s, wi), t = key(k === 'ax' ? { x: n, y: c.y } : { x: c.x, y: n });
+    if (a && key(a) === t) delete s.arrival; else s.arrival = t;
+  }
+  changed();
 }
 function renderLight() {
   const L = F().lights.find(l => l.uid === sel.uid), pr = LIGHT_PRESETS[L.preset];
@@ -2419,6 +2866,7 @@ sBody.addEventListener('click', e => {
     return;
   }
   const ws = e.target.closest('[data-warnsel]');
+  if (ws && ws.dataset.stairs) { setLayer('stairs'); if (mode !== 'select') setMode('select'); sel = { type: 'stairs', uid: ws.dataset.stairs }; renderSide(); dirty = true; return; }
   if (ws) { const it = F().items.find(i => i.uid === ws.dataset.warnsel); if (it) { const k = asset(it.asset)?.kind; setLayer(KIND_LAYER[k] || 'prop'); if (mode !== 'select') setMode('select'); sel = { type: 'item', uid: it.uid }; renderSide(); dirty = true; } return; }
   const t = e.target.closest('[data-tab],[data-pick],[data-swap],[data-cellswap],[data-edgeswap],[data-up],[data-act],[data-lpreset]'); if (!t) return;
   if (t.dataset.lpreset) { lightBrush = t.dataset.lpreset; if (mode !== 'select') setMode('select'); renderSide(); save(); return; }
@@ -2444,7 +2892,10 @@ sBody.addEventListener('click', e => {
   if (act === 'editAsset') { sel = { type: 'asset', id: t.dataset.id }; renderSide(); }
   if (act === 'newGroup') openNewGroup(t.dataset.id);
   if (act === 'replaceImg') { uploadTarget = { replace: t.dataset.id }; $('upIn').multiple = false; $('upIn').click(); }
-  if (act === 'delItem') { pushUndo(); F().items = F().items.filter(i => i.uid !== sel.uid); sel = null; changed(); }
+  if (act === 'delItem') removeItem(sel.uid);
+  if (act === 'evOpen') { replaceOpen = replaceOpen === t.dataset.id ? null : t.dataset.id; renderSide(); }
+  if (act === 'evPlace') placeMissing(t.dataset.id, t.dataset.asset);
+  if (act === 'evOmit' || act === 'evUnomit') { pushUndo(); setOmitted(t.dataset.id, act === 'evOmit'); replaceOpen = null; changed(); }
   if (act === 'walkView') setWalkView(!walkView);
   if (act === 'footPaint') { footPaint = footPaint === footKey() ? null : footKey(); footHover = null; renderSide(); dirty = true; }
   if (act === 'footDraw' || act === 'footErase') { footErase = act === 'footErase'; renderSide(); dirty = true; }
@@ -2457,11 +2908,19 @@ sBody.addEventListener('click', e => {
   if (act === 'footClear') { const it = F().items.find(i => i.uid === sel.uid); if (footOffsets(it).length || it.footCells?.length) { pushUndo(); setOwnFoot(it, []); changed(); } }
   if (act === 'doorAutoArrival') { const it = F().items.find(i => i.uid === sel.uid); pushUndo(); delete it.arrival; changed(); }
   if (act === 'gotoDoor') { const it = F().items.find(i => i.uid === sel.uid), r = doorRef(it.target_map, it.target_door); if (r) { cur = P.floors.indexOf(r.m); sel = { type: 'item', uid: r.d.uid }; renderTabs(); renderSide(); fit(); updateWalkBadge(); save(); } }
+  if (act === 'stPick') { sel = { type: 'stairs', uid: t.dataset.uid }; renderSide(); dirty = true; showStairsPanel(stairsOf(F()).find(s => s.uid === sel.uid)); }
+  if (act === 'delStairs') removeStairs(sel.uid);
+  if (act === 'stAutoArrival') { pushUndo(); delete stairsOf(F()).find(s => s.uid === sel.uid).arrival; changed(); }
+  if (act === 'gotoStairs') { const s = stairsOf(F()).find(o => o.uid === sel.uid), r = stairsRef(s.target_map, s.target_stairs); if (r) { cur = P.floors.indexOf(r.m); sel = { type: 'stairs', uid: r.s.uid }; renderTabs(); renderSide(); fit(); save(); } }
   if (act === 'delRoom') {
     const f = F(); if (!isRoom(f)) return;
     const n = f.items.filter(i => ['prop', 'person'].includes(asset(i.asset)?.kind)).length, refs = P.floors.filter(m => m !== f).flatMap(m => m.items.filter(i => isDoor(i) && i.target_map === f.key)).length;
-    if (t.dataset.sure !== '1') { t.dataset.sure = '1'; t.textContent = `정말 지울까요?${n ? ` 놓인 물건·인물 ${n}개도 사라져요.` : ''}${refs ? ` 이 방을 가리키는 문 ${refs}개는 끊긴 문 경고가 돼요.` : ''}`; return; }
-    pushUndo(); P.floors.splice(cur, 1); cur = Math.max(0, P.floors.indexOf(mapByKey(f.parent))); sel = null; renderTabs(); changed(); fit(); toast('방을 지웠어요'); return;
+    const own = stairsOf(f).length, srefs = P.floors.filter(m => m !== f).flatMap(m => stairsOf(m).filter(s => s.target_map === f.key)).length;
+    const cost = `${n ? ` 놓인 물건·인물 ${n}개도 사라져요.` : ''}${own ? ` 놓인 계단 ${own}개도 사라져요.` : ''}${refs ? ` 이 방을 가리키는 문 ${refs}개는 끊긴 문 경고가 돼요.` : ''}${srefs ? ` 이 방을 가리키는 계단 ${srefs}개는 끊긴 계단 경고가 돼요.` : ''}`;
+    const run = () => { pushUndo(); P.floors.splice(P.floors.indexOf(f), 1); cur = Math.max(0, P.floors.indexOf(mapByKey(f.parent))); sel = null; renderTabs(); changed(); fit(); toast('방을 지웠어요'); };
+    if (confirmLoss(f.items, run, cost.trim())) return;
+    if (t.dataset.sure !== '1') { t.dataset.sure = '1'; t.textContent = `정말 지울까요?${cost}`; return; }
+    run(); return;
   }
   if (act === 'dupItem') {
     const f = F(), it = f.items.find(i => i.uid === sel.uid), n = { ...it, uid: nextId('i', f.items), x: it.x + 40, y: it.y + 20, id: it.id + '_copy' };
@@ -2490,12 +2949,16 @@ sBody.addEventListener('click', e => {
   if (act === 'delCell') { pushUndo(); delete F()[sel.layer][sel.key]; sel = null; changed(); }
   if (act === 'delAsset') {
     const id = t.dataset.id, n = useCount(id);
+    const run = () => {
+      pushUndo(); const a = asset(id); allData.set(id, a.data);
+      if (a.file && KIND_DIR[a.kind]) P.artIgnore = [...new Set([...(P.artIgnore || []), artBase(a)])];   // repo sync will not bring it back
+      for (const f of P.floors) { for (const L of [f.ground, f.walls, edgesOf(f)]) for (const k of Object.keys(L)) if (L[k] === id) delete L[k]; f.items = f.items.filter(i => i.asset !== id); }
+      P.assets = P.assets.filter(x => x.id !== id); for (const k in brush) if (brush[k] === id) brush[k] = assetsOf(k)[0]?.id || null;
+      sel = null; changed(); toast('이미지를 지웠어요');
+    };
+    if (confirmLoss(P.floors.flatMap(f => f.items.filter(i => i.asset === id)), run, `이 그림은 ${n}곳에서 쓰는 중이에요.`)) return;
     if (t.dataset.sure !== '1') { t.dataset.sure = '1'; t.textContent = n ? `${n}곳에서 쓰는 중이에요. 같이 지울까요?` : '정말 삭제할까요?'; return; }
-    pushUndo(); const a = asset(id); allData.set(id, a.data);
-    if (a.file && KIND_DIR[a.kind]) P.artIgnore = [...new Set([...(P.artIgnore || []), artBase(a)])];   // repo sync will not bring it back
-    for (const f of P.floors) { for (const L of [f.ground, f.walls, edgesOf(f)]) for (const k of Object.keys(L)) if (L[k] === id) delete L[k]; f.items = f.items.filter(i => i.asset !== id); }
-    P.assets = P.assets.filter(x => x.id !== id); for (const k in brush) if (brush[k] === id) brush[k] = assetsOf(k)[0]?.id || null;
-    sel = null; changed(); toast('이미지를 지웠어요');
+    run();
   }
 });
 sBody.addEventListener('change', e => {
@@ -2528,8 +2991,10 @@ sBody.addEventListener('change', e => {
     if (nk === f.key) { renderSide(); return; }
     if (mapByKey(nk)) { toast(`${nk}은 이미 있어요`); renderSide(); return; }
     pushUndo(); for (const m of P.floors) for (const i of m.items) if (isDoor(i) && i.target_map === f.key) i.target_map = nk;
+    for (const m of P.floors) for (const s of stairsOf(m)) if (s.target_map === f.key) s.target_map = nk;
     f.key = nk; changed(); renderTabs(); return;
   }
+  if (t.dataset.st) { editStairs(t.dataset.st, t.value); return; }
   if (t.dataset.door) {
     const f = F(), it = f.items.find(i => i.uid === sel.uid), k = t.dataset.door;
     if (k === 'map') { pushUndo(); unlinkPartner(f, it); it.target_map = t.value; it.target_door = ''; changed(); return; }
@@ -2655,7 +3120,7 @@ function updateModeButtons() {
 function setMode(m) {
   if (!isTileLayer(layer) && (m === 'rect' || (m === 'paint' && !isStrokeItemLayer(layer)))) m = 'select';
   mode = m;
-  if (m !== 'select' && sel && sel.type === 'item') sel = null;
+  if (m !== 'select' && sel && (sel.type === 'item' || sel.type === 'stairs')) sel = null;
   updateModeButtons(); renderSide(); dirty = true;
 }
 function setLayer(l) {
@@ -2665,6 +3130,7 @@ function setLayer(l) {
     if (sel.type === 'cell' && sel.layer !== l) sel = null;
     else if (sel.type === 'item' && asset(F().items.find(i => i.uid === sel.uid)?.asset)?.kind !== l) sel = null;
     else if (sel.type === 'light' && l !== 'light') sel = null;
+    else if (sel.type === 'stairs' && l !== 'stairs') sel = null;
   }
   document.querySelectorAll('#layerSeg button').forEach(b => b.classList.toggle('on', b.dataset.layer === l));
   if (!isTileLayer(l) && (mode === 'rect' || (mode === 'paint' && !isStrokeItemLayer(l)))) mode = 'select';
@@ -2697,6 +3163,7 @@ document.addEventListener('keydown', e => {
     else if (e.key === 'Enter' && e.target.id === 'newGroupName') { e.preventDefault(); confirmNewGroup(); }
     return;
   }
+  if (!modal.hidden && pendingLoss) { if (e.key === 'Escape') modal.hidden = true; return; }   // story-129: keys stay off the map behind the popup
   if (e.target.matches('input,select,textarea')) return;
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
   if (e.key === ' ') { panKey = true; e.preventDefault(); }
@@ -2708,15 +3175,16 @@ document.addEventListener('keydown', e => {
   if (e.key.toLowerCase() === 't' && !e.metaKey && !e.ctrlKey) {   // turn a four-way prop clockwise: the selected one, or the one about to be placed
     const pt = propTurnTarget(); if (pt) { turnPropTo(nextTurnDir(pt.ts)); return; }
   }
-  if ((e.key === 'Delete' || e.key === 'Backspace') && sel && sel.type === 'item') { pushUndo(); F().items = F().items.filter(i => i.uid !== sel.uid); sel = null; changed(); }
+  if ((e.key === 'Delete' || e.key === 'Backspace') && sel && sel.type === 'item') removeItem(sel.uid);
+  if ((e.key === 'Delete' || e.key === 'Backspace') && sel && sel.type === 'stairs') { removeStairs(sel.uid); return; }
   if (e.key === 'Escape') { sel = null; renderSide(); dirty = true; }
 });
 document.addEventListener('keyup', e => { if (e.key === ' ') panKey = false; });
-function changed() { dirty = true; geomRev++; renderSide(); renderTabs(); save(); }
+function changed() { pruneOmitted(); dirty = true; geomRev++; renderSide(); renderTabs(); save(); }
 
 // ================= modal: menu / export =================
 const modal = $('modal'), mBody = $('modalBody');
-function openModal(t, h, top = false) { $('modalTitle').textContent = t; mBody.innerHTML = h; modal.classList.toggle('top', top); modal.hidden = false; }
+function openModal(t, h, top = false) { pendingLoss = null; $('modalTitle').textContent = t; mBody.innerHTML = h; modal.classList.toggle('top', top); modal.hidden = false; }
 // story-241: top-aligned so a phone's on-screen keyboard does not cover 확인 / 취소.
 function openNewGroup(id) {
   openModal('새 소분류', `<div class="row"><span>이름</span><input type="text" id="newGroupName" placeholder="새 소분류 이름" autocomplete="off" enterkeyhint="done"></div>
@@ -2752,6 +3220,8 @@ mBody.addEventListener('click', async e => {
   const b = e.target.closest('[data-m]'); if (!b) return;
   const m = b.dataset.m;
   if (m === 'addRoom') { const err = addRoom($('roomName').value, $('roomSlug').value, $('roomParent').value); if (err) { $('roomStatus').textContent = err; return; } modal.hidden = true; toast('빈 방을 만들었어요. 칠하기로 바닥과 벽을 그려요'); return; }
+  if (m === 'lossOk') { const l = pendingLoss; pendingLoss = null; modal.hidden = true; if (l && l.p === P) l.run(); }
+  if (m === 'lossCancel') modal.hidden = true;
   if (m === 'groupOk') confirmNewGroup();
   if (m === 'groupCancel') modal.hidden = true;
   if (m === 'saveProj') saveFile(`맵에디터-${P.name}.json`, JSON.stringify({ P }), b);
@@ -2914,6 +3384,10 @@ async function ghLoadProject(c, onStep) {
   try {
     const fieldFiles = (t.tree || []).filter(x => x.type === 'blob' && x.path.startsWith('assets/data/field/') && x.path.endsWith('.tres'));
     const blobs = await Promise.all(fieldFiles.map(f => ghApi(c, `/git/blobs/${f.sha}`).catch(() => null)));
+    // every file or nothing: a part read could leave events or "required" marks out unnoticed
+    const photo = (t.tree || []).find(x => x.path === PHOTO_TUNING_PATH);
+    const shots = photo && await ghApi(c, `/git/blobs/${photo.sha}`).catch(() => null);
+    eventData = shots && blobs.every(Boolean) ? parseEventData([...blobs, shots].map(decodeGhBlobText)) : null;
     const found = [];
     for (const fb of blobs) {
       if (!fb) continue;
@@ -2936,7 +3410,7 @@ async function ghLoadProject(c, onStep) {
       }));
       activePersonId = rosterPeople[0]?.id || null;
     }
-  } catch (_) { /* keep project-derived roster */ }
+  } catch (_) { eventData = null; /* keep project-derived roster */ }
   return proj;
 }
 // ================= repo art sync (2026-12-16) =================
@@ -3183,7 +3657,7 @@ function sceneText(f) {
   if (f.planOffset && (f.planOffset.x || f.planOffset.y)) out.push(`metadata/plan_offset = Vector2(${f.planOffset.x}, ${f.planOffset.y})`);   // grown up/left: the game moves the floor data's points by this
   if (isRoom(f)) out.push(`metadata/parent_floor = ${JSON.stringify(f.parent || '')}`);   // story-118
   out.push( `metadata/ambient_color = ${gdColor(f.ambient)}`, `metadata/key_color = ${gdColor(f.keyColor)}`, `metadata/key_energy = ${+(+f.keyEnergy || 0).toFixed(3)}`, `metadata/roof = ${f.roof !== false ? 'true' : 'false'}`, '');
-  out.push(`[node name="Ground" type="TileMapLayer" parent="."]`, `tile_map_data = PackedByteArray(${cellBytes(f.ground).join(', ')})`, `tile_set = ExtResource("ts")`, '');
+  out.push(`[node name="Ground" type="TileMapLayer" parent="."]`, `tile_map_data = PackedByteArray(${cellBytes(shownGround(f)).join(', ')})`, `tile_set = ExtResource("ts")`, '');
   out.push(`[node name="World" type="Node2D" parent="."]`, `y_sort_enabled = true`, '');
   out.push(`[node name="Walls" type="TileMapLayer" parent="World"]`, `y_sort_enabled = true`, `tile_map_data = PackedByteArray(${cellBytes(f.walls).join(', ')})`, `tile_set = ExtResource("ts")`, '');
   // Face walls: one hidden tile layer per side (src/field/field_edge_walls.gd reads them).
@@ -3222,6 +3696,13 @@ function sceneText(f) {
     out.push(`metadata/casts_shadow = ${castsShadow(a) ? 'true' : 'false'}`);   // SunShadowBake: props cast, people never
     out.push('');
   }
+  const wi = stairsOf(f).length ? walkInfo(f) : null;
+  for (const s of stairsOf(f)) {   // story-130: no picture of its own, the stair tile is in Ground
+    const p = stairsCentre(s), ac = planOfCell(stairsArrivalCell(f, s, wi) || s);
+    let n = nodeName(s.id), base = n, i = 2; while (names.has(n)) n = base + '_' + i++; names.add(n);
+    out.push(`[node name="${n}" type="Node2D" parent="World"]`, `position = Vector2(${p.x}, ${p.y})`, `metadata/id = ${JSON.stringify(s.id)}`, `metadata/kind = "stairs"`, `metadata/display_name = ${JSON.stringify(stairsLabel(s))}`,
+      `metadata/is_up = ${stairsIsUp(f, s)}`, `metadata/cells = Rect2i(${s.x}, ${s.y}, ${s.w}, ${s.h})`, `metadata/target_map = ${JSON.stringify(s.target_map)}`, `metadata/target_stairs = ${JSON.stringify(s.target_stairs)}`, `metadata/arrival = Vector2(${ac.x}, ${ac.y})`, '');
+  }
   for (const L of f.lights) {
     let n = nodeName(L.name || L.id), base = n, i = 2; while (names.has(n)) n = base + '_' + i++; names.add(n);
     out.push(`[node name="${n}" type="PointLight2D" parent="World"]`, `position = Vector2(${Math.round(L.x)}, ${Math.round(L.y)})`, `color = ${gdColor(L.color)}`, `energy = ${+(+L.energy || 0).toFixed(3)}`,
@@ -3254,7 +3735,7 @@ function spriteFiles() { return spritePeople().filter(sprIdOk).filter(pid => !sp
 function readmeText() {
   const L = [`# 맵 에디터 내보내기 (${stamp()})`, '', '## 파일'];
   L.push(`- \`${mapDir}/${P.name}_tileset.tres\`: TileSet (2:1 아이소메트릭, 다이아몬드 아래 배치, 칸 ${TW()}×${TH()}). 이미지 하나가 소스 하나.`);
-  P.floors.forEach(f => L.push(`- \`${mapDir}/${f.key}.tscn\`: ${f.name}${isRoom(f) ? ` (방, 속한 층 ${f.parent})` : ''}. Ground(바닥 TileMapLayer) 아래, World(y_sort)에 Walls(벽 TileMapLayer)와 사물·인물·문 Sprite2D.`));
+  P.floors.forEach(f => L.push(`- \`${mapDir}/${f.key}.tscn\`: ${f.name}${isRoom(f) ? ` (방, 속한 층 ${f.parent})` : ''}. Ground(바닥 TileMapLayer) 아래, World(y_sort)에 Walls(벽 TileMapLayer)와 사물·인물·문 Sprite2D, 계단 Node2D.`));
   L.push(`- \`assets/art/…\`: 쓰인 이미지 PNG. \`tmp_\`로 시작하는 것은 에디터의 임시 그림.`, `- \`editor/맵에디터-${P.name}.json\`: 에디터 프로젝트(이미지 포함). 에디터 메뉴에서 열면 이어서 고칠 수 있어요.`, '');
   L.push('## 조명', '- 조명은 각 층 World 아래 PointLight2D 노드예요. metadata: id, kind="light", display_name, preset, radius(화면 px), flicker(0~1), on, first_phase·last_phase(0=제한 없음), required_clue.', '- 층의 어둡기는 루트 노드의 metadata/ambient_color, 주광은 metadata/key_color·key_energy예요. 게임(FieldLighting)이 CanvasModulate와 DirectionalLight2D로 씁니다.', '- 그림 옆의 이름_n.png는 노멀맵이에요. 게임이 자동으로 붙여요(LitTexture).', '');
   L.push('## 인물 8방향 그림', `- \`${CHAR_DIR}/<인물 id>/\`: idle_<방향>_<k>.png(서기(정지) 프레임, k=0부터), walk_<방향>_<k>.png(걷기 프레임, k=0부터), <인물 id>_frames.tres(SpriteFrames, 애니메이션 idle_<방향>·walk_<방향>). 기자는 id \`reporter\`.`, '- 방향은 화면 기준 s·sw·w·nw·n·ne·e·se. 올린 방향만 들어 있어요. 빈 방향은 게임이 반대쪽 좌우 반전(sw↔se, w↔e, nw↔ne), 그래도 없으면 가장 가까운 방향으로 채워요.', `- idle·walk 모두 loop 켜짐. idle speed = 인물마다 정한 서기 fps(기본 ${IDLE_FPS_DEFAULT}), walk speed = 걷기 fps(기본 ${WALK_FPS_DEFAULT}). 게임은 서 있는 동안 idle_<방향>을, 걷는 동안 walk_<방향>을 반복해요. 서기가 없는 방향은 걷기 첫 프레임을 멈춘 그림으로 써요.`, '- 층 씬의 인물 Sprite2D에 metadata/facing = "<방향>"(기본 sw). NPC가 평소에 보는 쪽이에요.');
@@ -3262,12 +3743,14 @@ function readmeText() {
   for (const pid of sp) { const s = sprOf(pid); L.push(`- ${personName(pid)} (${pid})${sprIdOk(pid) ? '' : ' — id에 쓸 수 없는 글자가 있어 내보내지 않았어요'}: ${DIRS.filter(d => sprHas(s, d)).map(d => `${d}(서기 ${s.dirs[d].idle.length}, 걷기 ${s.dirs[d].walk.length})`).join(', ')} · 서기 ${gdFloat(s.idle_fps)}fps · 걷기 ${gdFloat(s.walk_fps)}fps`); }
   L.push('');
   L.push('## 좌표 규칙', `- 칸 (x, y)의 중심 = ((x−y)·${TW() / 2} + ${TW() / 2}, (x+y)·${TH() / 2} + ${TH() / 2}). Godot \`TileMapLayer.map_to_local\`과 같아요.`, '- Sprite2D의 position은 발 위치(이미지 아래 가운데). offset = (0, −높이/2).', '- 사물·인물 노드 metadata: id, kind(prop/person), display_name. 인물은 facing도.', '- 벽에 붙이는 물건(창문·간판 등) 노드: kind="wall_item", wall_cell(붙은 벽 칸), face(sw=왼쪽 아래 면, se=오른쪽 아래 면, se는 좌우반전), height(그림 아래 변의 바닥에서 높이 px), window(창문 여부). 벽 한 칸보다 넓은 그림은 span(차지하는 벽 칸 수)도 있고, wall_cell은 그중 가장 앞 칸(sw면 x가 가장 큰 칸, se면 y가 가장 큰 칸)이에요. position은 그림 가운데 아래 변이 벽면에 닿는 점. 게임은 이 그림을 그 벽 칸과 같이 그리고, 해가 드는 창문(se 면, 앞이 방 바닥, 벽 뒤가 바깥)으로 바닥에 햇빛을 눕혀요.', '');
-  L.push('## 맵 종류: 층과 방 (story-118)', '- 루트 노드 metadata/map_kind = "floor" 또는 "room", metadata/floor_label = 맵 이름. 위·왼쪽으로 칸을 늘린 맵은 metadata/plan_offset(평면 px)도 있고, 게임은 층 데이터의 시작 위치·계단 좌표를 이만큼 옮겨 써요. 방은 metadata/parent_floor = 속한 층 키(floorN)도 있어요. 방 키는 room_<영문>.', '- 문 노드(Sprite2D): metadata/kind = "door", id(맵 안에서 유일), target_map(상대 맵 키), target_door(상대 문 id), arrival(Vector2, 이 문으로 들어올 때 기자가 설 평면 좌표 = 문 앞 칸 가운데, 칸 (x, y) → ((x+0.5)·64, (y+0.5)·64)). 벽에 붙이는 물건과 같이 wall_cell·face·height도 있어요.', '');
+  L.push('## 맵 종류: 층과 방 (story-118)', '- 루트 노드 metadata/map_kind = "floor" 또는 "room", metadata/floor_label = 맵 이름. 위·왼쪽으로 칸을 늘린 맵은 metadata/plan_offset(평면 px)도 있고, 게임은 층 데이터의 시작 위치를 이만큼 옮겨 써요(계단 노드의 좌표는 이미 옮긴 값이라 더하지 않아요). 방은 metadata/parent_floor = 속한 층 키(floorN)도 있어요. 방 키는 room_<영문>.', '- 문 노드(Sprite2D): metadata/kind = "door", id(맵 안에서 유일), target_map(상대 맵 키), target_door(상대 문 id), arrival(Vector2, 이 문으로 들어올 때 기자가 설 평면 좌표 = 문 앞 칸 가운데, 칸 (x, y) → ((x+0.5)·64, (y+0.5)·64)). 벽에 붙이는 물건과 같이 wall_cell·face·height도 있어요.', '');
+  L.push('## 계단 (story-130)', '- 계단 노드(Node2D, World 아래, 그림 없음)의 position = 계단 칸 묶음 가운데의 화면 좌표. 계단 판 그림은 Ground 타일로 나가요. 계단은 기자의 길을 막지 않아요.', '- metadata: kind = "stairs", id(모든 맵에서 유일), display_name(이름표), is_up(화살표가 위인지), cells(Rect2i, 맨 위 칸 x, y와 가로·세로 칸 수), target_map(상대 맵 키), target_stairs(상대 계단 id), arrival(Vector2, 상대 계단에서 이 계단으로 온 기자가 설 평면 좌표 = 도착 칸 가운데). 이어지지 않은 계단은 target_map·target_stairs가 빈 글자예요.', '');
   L.push('## 이동 영역 (story-117)', '- 걸을 수 있는 칸 = Ground에 타일이 있고 Walls에 타일이 없는 칸. 막는 물건 발밑과 인물(NPC)이 선 칸은 막혀요.', '- 물건 Sprite2D: metadata/blocks(bool, 기본 true), metadata/foot_cells(Array[Vector2i]). 작은 칸(평면 16px)으로 칠한 막는 모양이고, 발 위치가 든 작은 칸이 (0, 0)이에요. 빈 배열은 아무것도 막지 않아요.', '');
   L.push('## 개발 세션에서 할 일', '- 지금 게임 필드(`src/field/`)는 이 씬을 아직 읽지 않아요. FieldData의 사각형 좌표 대신 이 씬을 그리도록 연결해야 해요.',  '- metadata/id를 기존 사물·인물 id(대사·증거 데이터)와 맞춰 연결하세요.', '');
   for (const f of P.floors) {
     L.push(`### ${f.name} (${f.key}${isRoom(f) ? `, 방 · 속한 층 ${f.parent}` : ''})`, `- 바닥 ${Object.keys(f.ground).length}칸, 벽 ${Object.keys(f.walls).length}칸`);
     f.items.forEach(i => { const k = asset(i.asset)?.kind, door = isDoor(i); L.push(`- ${door ? `문 "${i.name}"` : `${KIND_KO[k] || ''} ${i.name}`} (id: ${i.id}) ${door ? `→ ${i.target_map || '(없음)'}/${i.target_door || '(없음)'}` : `발 위치 (${i.x}, ${i.y})`}${+i.scale !== 1 ? ' 크기 ' + i.scale : ''}${i.flip && !door ? ' 좌우반전' : ''}${k === 'person' ? ` 방향 ${DIRS.includes(i.facing) ? i.facing : FACING_DEFAULT}` : ''}${k === 'prop' ? ` ${itemBlocks(i) ? '막음' : '안 막음'} 작은 칸 ${footOffsets(i).length}개` : ''}`); });
+    stairsOf(f).forEach(s => L.push(`- 계단 "${stairsLabel(s)}" ${stairsIsUp(f, s) ? '↑' : '↓'} (id: ${s.id}) → ${s.target_map || '(없음)'}/${s.target_stairs || '(없음)'} 칸 ${s.x},${s.y} 크기 ${s.w}×${s.h}`));
     const w = mapWarnings(f); if (w.length) { L.push(`- 경고 ${w.length}개:`); w.forEach(x => L.push(`  - ${x.text}`)); }
     L.push('');
   }
@@ -3314,6 +3797,7 @@ $('exportBtn').onclick = () => {
     <p>층·방마다 Godot 씬(.tscn) 하나, 공용 TileSet 하나, 쓰인 이미지 PNG를 만들어요. GitHub 저장소에 바로 커밋하거나 zip으로 받아요.</p>
     <div class="h">GitHub에 바로 커밋</div>
     ${ghFormHTML(true)}
+    ${P.floors.some(f => stairsOf(f).length) ? '' : '<p class="note" id="noStairs"><b style="color:#ffb3a8">⚠ 맵에 놓인 계단이 하나도 없어요. 이대로 내보내면 게임에 계단이 없어요.</b></p>'}
     <div class="btns"><button data-m="ghCommit" class="primary">커밋하기</button></div>
     <p class="note" id="ghStatus"></p>
     <div class="h">zip으로 받기</div>
@@ -3322,8 +3806,9 @@ $('exportBtn').onclick = () => {
     ${temps.length ? `<p class="note">임시 그림 ${temps.length}종이 쓰이고 있어요 (tmp_…png). 나중에 PNG로 교체하면 같은 경로·같은 노드에 그대로 바뀌어요.</p>` : ''}
     <details><summary class="note">들어가는 파일 ${files.length}개</summary><ul class="files">${files.map(f => `<li>${esc(f.name)}</li>`).join('')}</ul></details>
     <div class="h">씬 텍스트만 복사</div>
-    ${(() => { const n = P.floors.reduce((s, f) => s + mapWarnings(f).length, 0); return n ? `<p class="note"><b style="color:#ffb3a8">⚠ 이동 영역·문 경고 ${n}개</b> (${P.floors.filter(f => mapWarnings(f).length).map(f => esc(mapLabel(f))).join(', ')}). 내보내기는 되지만 게임에서 막히는 곳이 생길 수 있어요.</p>` : ''; })()}
+    ${(() => { const n = P.floors.reduce((s, f) => s + mapWarnings(f).length, 0); return n ? `<p class="note"><b style="color:#ffb3a8">⚠ 이동 영역·문·계단 경고 ${n}개</b> (${P.floors.filter(f => mapWarnings(f).length).map(f => esc(mapLabel(f))).join(', ')}). 내보내기는 되지만 게임에서 막히는 곳이 생길 수 있어요.</p>` : ''; })()}
     <div class="btns">${P.floors.map((f, i) => `<button data-m="copyScene" data-f="${i}">${esc(f.name)} .tscn</button>`).join('')}<button data-m="copyTs">TileSet .tres</button></div>
+    ${missingEvents().missing.length ? `<p class="note"><b style="color:#ffb3a8">⚠ 맵에 없는 이벤트 ${missingEvents().missing.length}개</b>. 내보내기는 되지만 게임에서 그 이벤트는 나오지 않아요.</p>` : ''}
     <p class="note">커밋하면 게임의 1~3층 바닥·벽 타일·벽 충돌·사물/인물 그림과 위치가 바로 반영돼요.</p>`);
 };
 
@@ -3356,9 +3841,9 @@ $('exportBtn').onclick = () => {
   } else if (loaded) {
     toast('지난번 작업을 불러왔어요');
   }
-  window.__ed = { get P() { return P; }, exportFiles: () => exportFiles(), measureAll: () => measureAll(), upgradeProject: () => upgradeProject(), growMap, windowGlass, gitSha, slimProject, prepareCommit, ghSyncNow, syncArt, get lastSync() { return lastSync; }, spriteUnchanged: pid => spriteUnchanged(sprOf(pid)), sunOf, sunBake: () => sunBake(F(), sunOf(previewPhase)), screenToPlan, planToScreen, convertWallTile, faceAt: (x, y) => faceAt(F(), { x, y }), placeWallItem: (x, y) => { brush.wallitem = assetsOf('wallitem')[0]?.id; placeWallItem({ x, y }); return F().items[F().items.length - 1]; }, addAsset: a => { const n = { id: nextId('a', P.assets), temp: true, ...a }; P.assets.push(n); return n; }, makeWindow, setBrush: (k, id) => { brush[k] = id; }, setPreviewPhase: ph => { previewPhase = ph; dirty = true; }, exportFiles, sceneText, tilesetText, spriteFiles, resolveDir: (pid, d) => resolveDir(sprOf(pid), d), undo, redo, cellCenter, setMode, setLayer, placeItem: (k, x, y) => placeItem(k, { x, y }), F,
+  window.__ed = { get P() { return P; }, loadEventData: texts => { eventData = parseEventData(texts); changed(); return eventData; }, missingEvents, placeMissing, exportFiles: () => exportFiles(), measureAll: () => measureAll(), upgradeProject: () => upgradeProject(), growMap, windowGlass, gitSha, slimProject, prepareCommit, ghSyncNow, syncArt, get lastSync() { return lastSync; }, spriteUnchanged: pid => spriteUnchanged(sprOf(pid)), sunOf, sunBake: () => sunBake(F(), sunOf(previewPhase)), screenToPlan, planToScreen, convertWallTile, faceAt: (x, y) => faceAt(F(), { x, y }), placeWallItem: (x, y) => { brush.wallitem = assetsOf('wallitem')[0]?.id; placeWallItem({ x, y }); return F().items[F().items.length - 1]; }, addAsset: a => { const n = { id: nextId('a', P.assets), temp: true, ...a }; P.assets.push(n); return n; }, makeWindow, setBrush: (k, id) => { brush[k] = id; }, setPreviewPhase: ph => { previewPhase = ph; dirty = true; }, exportFiles, sceneText, tilesetText, spriteFiles, resolveDir: (pid, d) => resolveDir(sprOf(pid), d), undo, redo, cellCenter, setMode, setLayer, placeItem: (k, x, y) => placeItem(k, { x, y }), F,
     convertBlocks, placeLight: (preset, x, y) => { lightBrush = preset; placeLight({ x, y }); return F().lights[F().lights.length - 1]; }, setLightPreview, setFloor: i => { cur = i; sel = null; renderTabs(); renderSide(); fit(); }, fit, loadProject: async o => { P = o.P; await adoptProject(); cur = 0; sel = null; renderTabs(); renderSide(); fit(); }, selectItem: uid => { sel = { type: 'item', uid }; renderSide(); dirty = true; },
-    walkInfo: () => { const w = walkInfo(F()); return { walk: [...w.walk], blocked: [...w.blocked], warns: mapWarnings(F()).map(x => x.text) }; }, footprintCells, footCell, footSubCells, setWalkView, centerOn: (x, y) => { view.ox = W / 2 - x * view.s; view.oy = H / 2 - y * view.s; dirty = true; }, toScreen: (x, y) => ({ x: view.ox + x * view.s, y: view.oy + y * view.s }), cur: () => cur, addRoom, linkDoors, createDoorOn, moveItemToMap, mapWarnings, doorLinkProblem, renderTabs };
+    walkInfo: () => { const w = walkInfo(F()); return { walk: [...w.walk], blocked: [...w.blocked], warns: mapWarnings(F()).map(x => x.text) }; }, footprintCells, footCell, footSubCells, setWalkView, centerOn: (x, y) => { view.ox = W / 2 - x * view.s; view.oy = H / 2 - y * view.s; dirty = true; }, toScreen: (x, y) => ({ x: view.ox + x * view.s, y: view.oy + y * view.s }), cur: () => cur, addRoom, linkDoors, createDoorOn, placeStairs: (x, y) => placeStairs({ x, y }), linkStairs, createStairsOn, removeStairs, moveStairsToMap, setStairsRect, stairsRef, stairsLabel, stairsIsUp, stairsArrivalCell, stairsAutoArrival, stairsLinkProblem, stairsWarnings: (f = F()) => mapWarnings(f).filter(w => w.stairs).map(w => w.text), stairTile, isStairAsset, shownGround, selectStairs: uid => { setLayer('stairs'); setMode('select'); sel = { type: 'stairs', uid }; renderSide(); dirty = true; }, sel: () => sel, moveItemToMap, mapWarnings, doorLinkProblem, renderTabs };
 })();
 }
 </script>

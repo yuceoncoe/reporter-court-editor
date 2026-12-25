@@ -1589,7 +1589,7 @@ window.TresCore = (() => {
 
     const IGNORED_KEYS = new Set([
       "id", "script", "path", "uid", "resource_name", "floor_id", "region_id", "clue_id",
-      "evidence_id", "record_id", "required_clue", "source_clue_id", "target_floor_id", "person_id",
+      "evidence_id", "record_id", "required_clue", "source_clue_id", "person_id",
       "reveal_statement_id", "available_after_statement_id", "variant_until_clue",
       "return_clue", "appear_clue", "required_clues", "culprit_clue_id", "wrong_suspect_clue_id",
       "point_id", "correct_chip_id", "unlock_target", "paragraph_id", "axis",

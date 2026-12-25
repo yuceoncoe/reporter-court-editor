@@ -9231,7 +9231,6 @@
     defense_name: "변호인 이름",
     intro_line: "개정 선언",
     defense_rebuttal_line: "변호인의 반박",
-    display_name: "계단 이름",
     empty_refill_notice_format: "필름 재지급 알림",
     chars_root: "인물 그림 폴더",
     success_line: "맞혔을 때 기자의 말",
