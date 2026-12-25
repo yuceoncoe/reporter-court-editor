@@ -1727,6 +1727,17 @@ function paintFoot(it, m) {
 // Own cells as they are on the map now (made at the prop's current flip and size).
 function setOwnFoot(it, cells) { it.footCells = cells; delete it.footAt; delete it.footprint; }
 function dropOwnFoot(it) { delete it.footCells; delete it.footAt; delete it.footprint; }
+// Four-way props (2026-12-25): pictures named <name>_sw/_se/_ne/_nw are one prop seen with its front toward the
+// lower left, lower right, upper right and upper left. Turning swaps the picture; each picture keeps its own
+// footprint (the art shape), so a prop's own painted shape is dropped when it turns.
+const TURN_DIRS = ['sw', 'se', 'ne', 'nw'];   // clockwise as seen on the screen
+const TURN_LABEL = { sw: '왼쪽 아래', se: '오른쪽 아래', ne: '오른쪽 위', nw: '왼쪽 위' };
+function turnSet(a) {
+  const m = /^(.*)_(sw|se|ne|nw)$/.exec(a?.file || ''); if (!m) return null;
+  const sibs = {}; for (const d of TURN_DIRS) { const s = P.assets.find(x => x.file === m[1] + '_' + d); if (s) sibs[d] = s; }
+  return Object.keys(sibs).length > 1 ? { dir: m[2], sibs } : null;
+}
+function turnItem(it, dir) { const ts = turnSet(asset(it.asset)); if (!ts || !ts.sibs[dir] || ts.dir === dir) return false; it.asset = ts.sibs[dir].id; dropOwnFoot(it); it.flip = false; return true; }
 // The first shape from the picture as it is on the map (story-239): the lowest opaque pixel of every column is
 // taken to stand on the floor; these points and the back corner (least plan x, least plan y) close the area, and
 // the small cells whose centre is inside and that pass artCover are the shape. null while the picture is still loading.
@@ -2242,7 +2253,12 @@ function renderItem() {
   h += `<div class="row"><span>id</span><input type="text" data-it="id" value="${esc(it.id)}"></div>`;
   h += `<div class="row"><span>발 위치</span><div class="pair"><input type="number" data-it="x" value="${it.x}"><input type="number" data-it="y" value="${it.y}"></div></div>`;
   h += `<div class="row"><span>크기</span><select data-it="scale">${[0.25, 0.5, 0.75, 1, 1.25, 1.5, 2].map(v => `<option value="${v}" ${+it.scale === v ? 'selected' : ''}>${v * 100}%</option>`).join('')}${[0.25, 0.5, 0.75, 1, 1.25, 1.5, 2].includes(+it.scale) ? '' : `<option selected value="${it.scale}">${Math.round(it.scale * 100)}%</option>`}</select></div>`;
-  h += `<div class="row"><span>방향</span><label><input type="checkbox" data-it="flip" ${it.flip ? 'checked' : ''}> 좌우 반전</label></div>`;
+  const ts = kind === 'prop' ? turnSet(a) : null;
+  if (ts) {
+    const nxt = TURN_DIRS.slice(TURN_DIRS.indexOf(ts.dir) + 1).concat(TURN_DIRS).find(d => ts.sibs[d] && d !== ts.dir);
+    h += `<div class="row"><span>정면</span><div class="btns">${TURN_DIRS.filter(d => ts.sibs[d]).map(d => `<button data-act="turn" data-dir="${d}" ${d === ts.dir ? 'class="primary" disabled' : ''}>${TURN_LABEL[d]}</button>`).join('')}<button data-act="turn" data-dir="${nxt}" title="T 키">↻ 돌리기</button></div></div>`;
+    h += `<p class="note">물건을 네 방향으로 돌려요. 좌우 반전 대신 이걸 쓰면 노멀맵(빛)도 맞게 붙어요. 막는 발밑은 그림 기본 모양을 따라가요.</p>`;
+  } else h += `<div class="row"><span>방향</span><label><input type="checkbox" data-it="flip" ${it.flip ? 'checked' : ''}> 좌우 반전</label></div>`;
   if (kind === 'prop') {
     const painting = footPaint === footKey(), source = footSource(it), hasArt = Array.isArray(a?.footCells);
     h += `<div class="h">이동 막기</div>`;
@@ -2386,6 +2402,7 @@ sBody.addEventListener('click', e => {
   if (act === 'footBrush') { footBrush = +t.dataset.n; renderSide(); dirty = true; }
   if (act === 'footAuto') { const it = F().items.find(i => i.uid === sel.uid), cells = autoFootCells(it); if (cells && !cells.length) toast('그림 아래에 칠할 칸이 없어 모양을 그대로 뒀어요'); else if (cells) { pushUndo(); setOwnFoot(it, cells); changed(); } }
   if (act === 'footSaveArt') { const it = F().items.find(i => i.uid === sel.uid); pushUndo(); const uses = saveArtFoot(it); changed(); toast(uses ? '그림 기본 모양으로 저장했어요' : '그림 기본 모양으로 저장했어요 · 이 물건은 지금 모양을 그대로 둬요'); }
+  if (act === 'turn') { const it = F().items.find(i => i.uid === sel.uid), ts = turnSet(asset(it.asset)); if (ts && ts.sibs[t.dataset.dir] && ts.dir !== t.dataset.dir) { pushUndo(); turnItem(it, t.dataset.dir); changed(); } }
   if (act === 'footRevert') { const it = F().items.find(i => i.uid === sel.uid); pushUndo(); dropOwnFoot(it); changed(); }
   if (act === 'footClear') { const it = F().items.find(i => i.uid === sel.uid); if (footOffsets(it).length || it.footCells?.length) { pushUndo(); setOwnFoot(it, []); changed(); } }
   if (act === 'doorAutoArrival') { const it = F().items.find(i => i.uid === sel.uid); pushUndo(); delete it.arrival; changed(); }
@@ -2638,6 +2655,10 @@ document.addEventListener('keydown', e => {
   if ((e.key === 'Delete' || e.key === 'Backspace') && sel && sel.type === 'light') { pushUndo(); F().lights = F().lights.filter(l => l.uid !== sel.uid); sel = null; changed(); return; }
   if (e.key.toLowerCase() === 'l' && !e.metaKey && !e.ctrlKey) { setLightPreview(!lightPreview); return; }
   if (e.key.toLowerCase() === 'w' && !e.metaKey && !e.ctrlKey) { setWalkView(!walkView); return; }
+  if (e.key.toLowerCase() === 't' && !e.metaKey && !e.ctrlKey && sel && sel.type === 'item') {   // turn a four-way prop clockwise (T)
+    const it = F().items.find(i => i.uid === sel.uid), ts = it && turnSet(asset(it.asset));
+    if (ts) { const d = TURN_DIRS.slice(TURN_DIRS.indexOf(ts.dir) + 1).concat(TURN_DIRS).find(x => ts.sibs[x] && x !== ts.dir); pushUndo(); turnItem(it, d); changed(); return; }
+  }
   if ((e.key === 'Delete' || e.key === 'Backspace') && sel && sel.type === 'item') { pushUndo(); F().items = F().items.filter(i => i.uid !== sel.uid); sel = null; changed(); }
   if (e.key === 'Escape') { sel = null; renderSide(); dirty = true; }
 });
