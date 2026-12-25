@@ -588,6 +588,24 @@ function convertBlocks() {
 const blockCount = () => P.floors.reduce((n, f) => n + Object.keys(f.walls).length, 0);
 const edgeCount = () => P.floors.reduce((n, f) => n + Object.keys(f.edges || {}).length, 0);
 function wallItemSize(it) { const d = dims(it.asset); return { w: d.w, h: d.h, vert: Math.max(1, d.h - d.w * TH() / TW()) }; }   // vert: the face-upright height of the picture
+// Grow a map by n empty cells on one side (2026-12-25). Right and down just widen it; up and left move
+// everything already drawn n cells along, and add the shift to f.planOffset, which goes out as the scene's
+// metadata/plan_offset so the game moves the floor data's own points (start, stairs) along with it.
+function growMap(f, side, n) {
+  n = Math.max(1, Math.min(100, Math.round(n) || 1));
+  if (side === 'right') { f.cols = Math.min(300, f.cols + n); return; }
+  if (side === 'down') { f.rows = Math.min(300, f.rows + n); return; }
+  const dx = side === 'left' ? n : 0, dy = side === 'up' ? n : 0;
+  const mv = k => { const c = unkey(k); return key({ x: c.x + dx, y: c.y + dy }); };
+  const remap = o => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [mv(k), v]));
+  f.ground = remap(f.ground); f.walls = remap(f.walls);
+  f.edges = Object.fromEntries(Object.entries(f.edges || {}).map(([ek, v]) => { const e = unedge(ek); return [edgeKey(mv(e.k), e.face), v]; }));
+  const sx = (dx - dy) * TW() / 2, sy = (dx + dy) * TH() / 2;   // the same cell shift on the screen
+  for (const it of f.items) { it.x += sx; it.y += sy; if (it.wall) it.wall = mv(it.wall); }
+  for (const l of f.lights || []) { l.x += sx; l.y += sy; }
+  f.cols = Math.min(300, f.cols + dx); f.rows = Math.min(300, f.rows + dy);
+  const o = f.planOffset || { x: 0, y: 0 }; f.planOffset = { x: o.x + dx * PLAN_CELL, y: o.y + dy * PLAN_CELL };
+}
 function syncWallItem(f, it) {   // height step, anchor and mirror from the placement
   if (!it.wall) return;
   it.t = anchorT(it.face, itSpan(it));
@@ -1019,6 +1037,7 @@ function makePerson(coat, hair, seed) {
   g.fillStyle = hair; g.beginPath(); g.arc(w / 2, h - 89, 10.5, Math.PI * 0.95, Math.PI * 2.05); g.fill();
   return c.toDataURL('image/png');
 }
+const WALL_UPRIGHT = 156;   // a temp wall's upright height before the 1.46x of the repo walls: 2.8 m, 228 px (2026-12-25)
 function placeholderAssets() {
   const L = [];
   const add = (kind, label, file, data, group) => L.push({ id: 'a' + (L.length + 1), kind, label, file, data, temp: true, ...(group ? { group } : {}) });
@@ -1027,9 +1046,9 @@ function placeholderAssets() {
   add('tile', '리놀륨', 'tmp_tile_linoleum', makeTile('#7b878b', 'check', 3), '바닥재');
   add('tile', '나무 마루', 'tmp_tile_wood', makeTile('#8a6b4e', 'plank', 4), '바닥재');
   add('tile', '계단 판', 'tmp_tile_stair', makeTile('#9a9387', 'step', 5), '계단');
-  add('wall', '벽', 'tmp_wall_plain', makeBlock('#8f8678', TW(), TH(), 96, '', 6), '벽면');
-  add('wall', '셔터 가게', 'tmp_wall_shutter', makeBlock('#7d8186', TW(), TH(), 96, 'shutter', 7), '셔터');
-  add('wall', '창문 벽', 'tmp_wall_window', makeBlock('#8a7c6c', TW(), TH(), 96, 'window', 8), '벽면');
+  add('wall', '벽', 'tmp_wall_plain', makeBlock('#8f8678', TW(), TH(), WALL_UPRIGHT, '', 6), '벽면');
+  add('wall', '셔터 가게', 'tmp_wall_shutter', makeBlock('#7d8186', TW(), TH(), WALL_UPRIGHT, 'shutter', 7), '셔터');
+  add('wall', '창문 벽', 'tmp_wall_window', makeBlock('#8a7c6c', TW(), TH(), WALL_UPRIGHT, 'window', 8), '벽면');
   add('wallitem', '창문', 'tmp_wallitem_window', makeWindow(40, 64), '창문'); L[L.length - 1].window = true;
   add('prop', '상자', 'tmp_prop_crate', makeBlock('#8b6d4c', 56, 28, 34, 'crate', 9), '상자·짐');
   add('prop', '과일 진열대', 'tmp_prop_fruit_stand', makeBlock('#7a5c42', 110, 55, 30, 'fruit', 10), '진열·판매대');
@@ -1649,11 +1668,36 @@ function wallStep(m, erase, drag) {
   return setCell(cellAt(m.x, m.y), true);   // an old block wall
 }
 const previewEdge = m => layer !== 'walls' || mode === 'select' || mode === 'rect' ? null : mode === 'paint' ? brushEdge(F(), m) : edgeAt(F(), m)?.key || null;
+// The bar also turns four-way props (2026-12-25): with a four-way prop selected it turns that prop, otherwise it
+// sets which way the next placed prop faces (the brush). Same 2x2 layout as the wall sides.
+function propTurnTarget() {
+  if (layer !== 'prop' || tab !== 'prop') return null;
+  const it = sel && sel.type === 'item' ? F().items.find(i => i.uid === sel.uid) : null;
+  if (it && asset(it.asset)?.kind === 'prop') { const ts = turnSet(asset(it.asset)); return ts ? { it, ts } : null; }
+  const ts = turnSet(asset(brush.prop)); return ts ? { it: null, ts } : null;
+}
 function renderDirBar() {
-  const bar = $('dirBar'); bar.hidden = !(layer === 'walls' && mode === 'paint');
+  const bar = $('dirBar'), pt = propTurnTarget();
+  if (pt) {
+    bar.hidden = false; bar.setAttribute('aria-label', pt.it ? '고른 물건의 정면 방향' : '놓을 물건의 정면 방향');
+    bar.innerHTML = WALL_SIDES.map(([id, label]) => `<button type="button" data-face="${id}" class="${pt.ts.dir === id ? 'on' : ''}" aria-pressed="${pt.ts.dir === id}" ${pt.ts.sibs[id] ? '' : 'disabled'} title="정면 ${label} · T 키로 돌리기">${label}</button>`).join('');
+    return;
+  }
+  bar.setAttribute('aria-label', '벽을 세울 방향');
+  bar.hidden = !(layer === 'walls' && mode === 'paint');
   bar.innerHTML = WALL_SIDES.map(([id, label]) => `<button type="button" data-side="${id}" class="${wallSide === id ? 'on' : ''}" aria-pressed="${wallSide === id}">${label}</button>`).join('');
 }
-$('dirBar').onclick = e => { const b = e.target.closest('[data-side]'); if (!b) return; wallSide = b.dataset.side; renderDirBar(); dirty = true; };
+function turnPropTo(dir) {
+  const pt = propTurnTarget(); if (!pt || !pt.ts.sibs[dir] || pt.ts.dir === dir) return;
+  if (pt.it) { pushUndo(); turnItem(pt.it, dir); changed(); }
+  else { brush.prop = pt.ts.sibs[dir].id; renderSide(); save(); }
+  renderDirBar(); dirty = true;
+}
+const nextTurnDir = ts => TURN_DIRS.slice(TURN_DIRS.indexOf(ts.dir) + 1).concat(TURN_DIRS).find(d => ts.sibs[d] && d !== ts.dir);
+$('dirBar').onclick = e => {
+  const f = e.target.closest('[data-face]'); if (f) { turnPropTo(f.dataset.face); return; }
+  const b = e.target.closest('[data-side]'); if (!b) return; wallSide = b.dataset.side; renderDirBar(); dirty = true;
+};
 function hitItem(m, onlyKind = null) {
   const f = F(); const list = [...f.items].sort((a, b) => b.y - a.y);
   for (const it of list) {
@@ -2074,7 +2118,8 @@ function selValid() {
 function assetCard(a, on, attrs) { const uses = useCount(a.id); return `<div class="asset ${on ? 'on' : ''}" ${attrs}><span class="n">${uses || ''}</span><img alt="" src="${a.data}"><span>${esc(a.label)}</span></div>`; }
 function useCount(id) { let n = 0; for (const f of P.floors) { for (const v of Object.values(f.ground)) if (v === id) n++; for (const v of Object.values(f.walls)) if (v === id) n++; for (const v of Object.values(f.edges || {})) if (v === id) n++; for (const i of f.items) if (i.asset === id) n++; } return n; }
 function paletteHTML(kind, pickAttr) {
-  const list = assetsOf(kind), card = a => assetCard(a, brush[kind] === a.id, `data-${pickAttr}="${a.id}"`);
+  const shown = a => { const ts = kind === 'prop' && turnSet(a); if (!ts) return true; const cur = Object.values(ts.sibs).find(x => x.id === brush[kind]); return a === (cur || ts.sibs.sw || Object.values(ts.sibs)[0]); };   // a four-way prop shows as one card
+  const list = assetsOf(kind).filter(shown), card = a => assetCard(a, brush[kind] === a.id, `data-${pickAttr}="${a.id}"`);
   const upload = `<div class="asset upload" data-up="${kind}">＋ PNG<br>올리기</div>`;
   if (!GROUPS[kind]) return `<div class="grid">${list.map(card).join('')}${upload}</div>`;
   return groupNames(kind).concat(ETC_GROUP).map(g => {
@@ -2083,8 +2128,10 @@ function paletteHTML(kind, pickAttr) {
   }).join('') + `<div class="grid uploadrow">${upload}</div>`;
 }
 let shownSel = '';
+let growN = 4;   // cells the grow buttons add
 function renderSide() {
   if (sel && !selValid()) sel = null;
+  renderDirBar();
   const now = sel ? `${sel.type}/${cur}/${sel.uid || sel.key || sel.id}` : '';
   if (now !== shownSel) { shownSel = now; sBody.scrollTop = 0; }   // a new pick starts at the top (a door's link is there)
   if (footPaint && footPaint !== footKey()) footPaint = null;
@@ -2133,7 +2180,7 @@ function renderSide() {
     h += `</div>`;
     h += spritePanelHTML(sprTarget);
   } else {
-    const tip = { tile: '바닥: 고른 타일로 칠하기·사각 채우기를 해요.', wall: '벽: 칠하기에서 맵 왼쪽 위의 버튼으로 방향 하나를 고른 뒤 칸을 누르거나 끌면, 그 방향에만 얇은 벽이 서요. 사각 채우기는 사각형 둘레에 세우고, 지우기는 벽을 눌러요. 뒤에 바닥이 있는 앞쪽 벽은 반투명하게 보여요.', prop: '바닥에 놓는 물건: 빈 곳을 눌러 놓고, 놓인 물건만 선택·이동할 수 있어요.', wallitem: '벽에 붙이는 물건: 벽의 드러난 면을 누르면 그 벽 가운데에 붙어요. 높이는 위·가운데·아래에서 고르고, 문은 늘 바닥에 붙어요. 벽 한 칸보다 넓은 그림은 이어진 벽 여러 칸을 차지해요. 그림은 왼쪽 아래 면 각도로 그리고, 오른쪽 아래 면에서는 좌우반전돼요.' }[tab];
+    const tip = { tile: '바닥: 고른 타일로 칠하기·사각 채우기를 해요.', wall: '벽: 칠하기에서 맵 왼쪽 위의 버튼으로 방향 하나를 고른 뒤 칸을 누르거나 끌면, 그 방향에만 얇은 벽이 서요. 사각 채우기는 사각형 둘레에 세우고, 지우기는 벽을 눌러요. 뒤에 바닥이 있는 앞쪽 벽은 반투명하게 보여요.', prop: '바닥에 놓는 물건: 빈 곳을 눌러 놓고, 놓인 물건만 선택·이동할 수 있어요. 네 방향 그림이 있는 물건은 맵 왼쪽 위 버튼(또는 T 키)으로 정면 방향을 골라 놓고, 놓은 물건을 고르면 같은 버튼으로 돌려요.', wallitem: '벽에 붙이는 물건: 벽의 드러난 면을 누르면 그 벽 가운데에 붙어요. 높이는 위·가운데·아래에서 고르고, 문은 늘 바닥에 붙어요. 벽 한 칸보다 넓은 그림은 이어진 벽 여러 칸을 차지해요. 그림은 왼쪽 아래 면 각도로 그리고, 오른쪽 아래 면에서는 좌우반전돼요.' }[tab];
     h += `<p class="note">${tip} 이름·소분류를 고치거나 새 PNG로 바꾸려면 아래 ✎를 눌러요.</p>`;
     h += paletteHTML(tab, 'pick');
     if (tab === 'wall' && blockCount()) h += `<div class="btns"><button data-act="convertBlocks" class="primary">예전 기둥 벽 ${blockCount()}칸을 면 벽으로 바꾸기</button></div>`;
@@ -2147,7 +2194,9 @@ function renderSide() {
     h += `<div class="row"><span>속한 층</span><select data-room="parent">${floorMaps().map(fl => `<option value="${esc(fl.key)}" ${fl.key === fm.parent ? 'selected' : ''}>${esc(fl.name)} (${esc(fl.key)})</option>`).join('')}</select></div>`;
     h += `<p class="note">게임은 이 방의 설정(속도 등)을 속한 층의 데이터에서 가져와요. 내보내기: <code>${mapDir}/${esc(fm.key)}.tscn</code>. 영문 키를 바꾸면 이 방을 가리키는 문도 같이 고쳐요.</p>`;
   }
-  h += `<div class="row"><span>칸 수</span><div class="pair"><input type="number" data-floor="cols" value="${fm.cols}" min="4" max="200"><input type="number" data-floor="rows" value="${fm.rows}" min="4" max="200"></div></div>`;
+  h += `<div class="row"><span>칸 수</span><div class="pair"><input type="number" data-floor="cols" value="${fm.cols}" min="4" max="300"><input type="number" data-floor="rows" value="${fm.rows}" min="4" max="300"></div></div>`;
+  h += `<div class="row"><span>칸 늘리기</span><div class="btns"><input type="number" id="growN" value="${growN}" min="1" max="100" style="width:56px">${[['up', '위'], ['left', '왼쪽'], ['right', '오른쪽'], ['down', '아래']].map(([sd, lb]) => `<button data-act="grow" data-side="${sd}">${lb}으로</button>`).join('')}</div></div>`;
+  h += `<p class="note">고른 쪽으로 빈 칸을 늘려요. 위·왼쪽으로 늘리면 그려 둔 바닥·벽·물건·조명이 같이 옮겨지고, 게임 데이터의 시작 위치와 계단도 게임이 같이 옮겨요${fm.planOffset ? ` (지금까지 옮긴 거리: 평면 ${fm.planOffset.x}, ${fm.planOffset.y})` : ''}.</p>`;
   if (room) h += `<div class="btns"><button data-act="delRoom" class="danger">이 방 삭제</button></div>`;
   const propCount = F().items.filter(i => asset(i.asset)?.kind === 'prop').length, wallItemCount = F().items.filter(isWallItem).length;
   const personCount = F().items.filter(i => asset(i.asset)?.kind === 'person').length;
@@ -2255,7 +2304,7 @@ function renderItem() {
   h += `<div class="row"><span>크기</span><select data-it="scale">${[0.25, 0.5, 0.75, 1, 1.25, 1.5, 2].map(v => `<option value="${v}" ${+it.scale === v ? 'selected' : ''}>${v * 100}%</option>`).join('')}${[0.25, 0.5, 0.75, 1, 1.25, 1.5, 2].includes(+it.scale) ? '' : `<option selected value="${it.scale}">${Math.round(it.scale * 100)}%</option>`}</select></div>`;
   const ts = kind === 'prop' ? turnSet(a) : null;
   if (ts) {
-    const nxt = TURN_DIRS.slice(TURN_DIRS.indexOf(ts.dir) + 1).concat(TURN_DIRS).find(d => ts.sibs[d] && d !== ts.dir);
+    const nxt = nextTurnDir(ts);
     h += `<div class="row"><span>정면</span><div class="btns">${TURN_DIRS.filter(d => ts.sibs[d]).map(d => `<button data-act="turn" data-dir="${d}" ${d === ts.dir ? 'class="primary" disabled' : ''}>${TURN_LABEL[d]}</button>`).join('')}<button data-act="turn" data-dir="${nxt}" title="T 키">↻ 돌리기</button></div></div>`;
     h += `<p class="note">물건을 네 방향으로 돌려요. 좌우 반전 대신 이걸 쓰면 노멀맵(빛)도 맞게 붙어요. 막는 발밑은 그림 기본 모양을 따라가요.</p>`;
   } else h += `<div class="row"><span>방향</span><label><input type="checkbox" data-it="flip" ${it.flip ? 'checked' : ''}> 좌우 반전</label></div>`;
@@ -2402,6 +2451,7 @@ sBody.addEventListener('click', e => {
   if (act === 'footBrush') { footBrush = +t.dataset.n; renderSide(); dirty = true; }
   if (act === 'footAuto') { const it = F().items.find(i => i.uid === sel.uid), cells = autoFootCells(it); if (cells && !cells.length) toast('그림 아래에 칠할 칸이 없어 모양을 그대로 뒀어요'); else if (cells) { pushUndo(); setOwnFoot(it, cells); changed(); } }
   if (act === 'footSaveArt') { const it = F().items.find(i => i.uid === sel.uid); pushUndo(); const uses = saveArtFoot(it); changed(); toast(uses ? '그림 기본 모양으로 저장했어요' : '그림 기본 모양으로 저장했어요 · 이 물건은 지금 모양을 그대로 둬요'); }
+  if (act === 'grow') { growN = Math.max(1, Math.min(100, Math.round(+$('growN').value) || growN)); pushUndo(); growMap(F(), t.dataset.side, growN); changed(); renderTabs(); fit(); toast(`${{ up: '위', left: '왼쪽', right: '오른쪽', down: '아래' }[t.dataset.side]}으로 ${growN}칸 늘렸어요 · 되돌리기 가능`); }
   if (act === 'turn') { const it = F().items.find(i => i.uid === sel.uid), ts = turnSet(asset(it.asset)); if (ts && ts.sibs[t.dataset.dir] && ts.dir !== t.dataset.dir) { pushUndo(); turnItem(it, t.dataset.dir); changed(); } }
   if (act === 'footRevert') { const it = F().items.find(i => i.uid === sel.uid); pushUndo(); dropOwnFoot(it); changed(); }
   if (act === 'footClear') { const it = F().items.find(i => i.uid === sel.uid); if (footOffsets(it).length || it.footCells?.length) { pushUndo(); setOwnFoot(it, []); changed(); } }
@@ -2515,7 +2565,7 @@ sBody.addEventListener('change', e => {
   if (t.dataset.ashadow) { const a = asset(sel.id); pushUndo(); a.shadow = t.checked; changed(); return; }
   if (t.dataset.asgroup) { setGroup(asset(sel.id), t.value); return; }
   if (t.dataset.as) { const a = asset(sel.id); pushUndo(); if (t.dataset.as === 'file') a.file = uniqueFile(slug(t.value) || a.file); else a.label = t.value || a.label; a.temp = t.dataset.as === 'file' ? a.temp : a.temp; changed(); return; }
-  if (t.dataset.floor) { pushUndo(); const f = F(), k = t.dataset.floor; if (k === 'name') f.name = t.value || f.name; else f[k] = Math.max(4, Math.min(200, Math.round(+t.value) || f[k])); changed(); renderTabs(); }
+  if (t.dataset.floor) { pushUndo(); const f = F(), k = t.dataset.floor; if (k === 'name') f.name = t.value || f.name; else f[k] = Math.max(4, Math.min(300, Math.round(+t.value) || f[k])); changed(); renderTabs(); }
 });
 $('upIn').onchange = async e => {
   const files = [...e.target.files]; e.target.value = ''; if (!files.length) return;
@@ -2655,9 +2705,8 @@ document.addEventListener('keydown', e => {
   if ((e.key === 'Delete' || e.key === 'Backspace') && sel && sel.type === 'light') { pushUndo(); F().lights = F().lights.filter(l => l.uid !== sel.uid); sel = null; changed(); return; }
   if (e.key.toLowerCase() === 'l' && !e.metaKey && !e.ctrlKey) { setLightPreview(!lightPreview); return; }
   if (e.key.toLowerCase() === 'w' && !e.metaKey && !e.ctrlKey) { setWalkView(!walkView); return; }
-  if (e.key.toLowerCase() === 't' && !e.metaKey && !e.ctrlKey && sel && sel.type === 'item') {   // turn a four-way prop clockwise (T)
-    const it = F().items.find(i => i.uid === sel.uid), ts = it && turnSet(asset(it.asset));
-    if (ts) { const d = TURN_DIRS.slice(TURN_DIRS.indexOf(ts.dir) + 1).concat(TURN_DIRS).find(x => ts.sibs[x] && x !== ts.dir); pushUndo(); turnItem(it, d); changed(); return; }
+  if (e.key.toLowerCase() === 't' && !e.metaKey && !e.ctrlKey) {   // turn a four-way prop clockwise: the selected one, or the one about to be placed
+    const pt = propTurnTarget(); if (pt) { turnPropTo(nextTurnDir(pt.ts)); return; }
   }
   if ((e.key === 'Delete' || e.key === 'Backspace') && sel && sel.type === 'item') { pushUndo(); F().items = F().items.filter(i => i.uid !== sel.uid); sel = null; changed(); }
   if (e.key === 'Escape') { sel = null; renderSide(); dirty = true; }
@@ -3131,6 +3180,7 @@ function sceneText(f) {
   used.forEach((a, i) => out.push(`[ext_resource type="Texture2D" path="${artPath(a)}" id="img_${i}"]`));
   const tid = new Map(used.map((a, i) => [a.id, 'img_' + i]));
   out.push('', `[node name="${nodeName(pascal(f.key) || f.name)}" type="Node2D"]`, `metadata/map_kind = "${isRoom(f) ? 'room' : 'floor'}"`, `metadata/floor_label = ${JSON.stringify(f.name)}`);
+  if (f.planOffset && (f.planOffset.x || f.planOffset.y)) out.push(`metadata/plan_offset = Vector2(${f.planOffset.x}, ${f.planOffset.y})`);   // grown up/left: the game moves the floor data's points by this
   if (isRoom(f)) out.push(`metadata/parent_floor = ${JSON.stringify(f.parent || '')}`);   // story-118
   out.push( `metadata/ambient_color = ${gdColor(f.ambient)}`, `metadata/key_color = ${gdColor(f.keyColor)}`, `metadata/key_energy = ${+(+f.keyEnergy || 0).toFixed(3)}`, `metadata/roof = ${f.roof !== false ? 'true' : 'false'}`, '');
   out.push(`[node name="Ground" type="TileMapLayer" parent="."]`, `tile_map_data = PackedByteArray(${cellBytes(f.ground).join(', ')})`, `tile_set = ExtResource("ts")`, '');
@@ -3212,7 +3262,7 @@ function readmeText() {
   for (const pid of sp) { const s = sprOf(pid); L.push(`- ${personName(pid)} (${pid})${sprIdOk(pid) ? '' : ' — id에 쓸 수 없는 글자가 있어 내보내지 않았어요'}: ${DIRS.filter(d => sprHas(s, d)).map(d => `${d}(서기 ${s.dirs[d].idle.length}, 걷기 ${s.dirs[d].walk.length})`).join(', ')} · 서기 ${gdFloat(s.idle_fps)}fps · 걷기 ${gdFloat(s.walk_fps)}fps`); }
   L.push('');
   L.push('## 좌표 규칙', `- 칸 (x, y)의 중심 = ((x−y)·${TW() / 2} + ${TW() / 2}, (x+y)·${TH() / 2} + ${TH() / 2}). Godot \`TileMapLayer.map_to_local\`과 같아요.`, '- Sprite2D의 position은 발 위치(이미지 아래 가운데). offset = (0, −높이/2).', '- 사물·인물 노드 metadata: id, kind(prop/person), display_name. 인물은 facing도.', '- 벽에 붙이는 물건(창문·간판 등) 노드: kind="wall_item", wall_cell(붙은 벽 칸), face(sw=왼쪽 아래 면, se=오른쪽 아래 면, se는 좌우반전), height(그림 아래 변의 바닥에서 높이 px), window(창문 여부). 벽 한 칸보다 넓은 그림은 span(차지하는 벽 칸 수)도 있고, wall_cell은 그중 가장 앞 칸(sw면 x가 가장 큰 칸, se면 y가 가장 큰 칸)이에요. position은 그림 가운데 아래 변이 벽면에 닿는 점. 게임은 이 그림을 그 벽 칸과 같이 그리고, 해가 드는 창문(se 면, 앞이 방 바닥, 벽 뒤가 바깥)으로 바닥에 햇빛을 눕혀요.', '');
-  L.push('## 맵 종류: 층과 방 (story-118)', '- 루트 노드 metadata/map_kind = "floor" 또는 "room", metadata/floor_label = 맵 이름. 방은 metadata/parent_floor = 속한 층 키(floorN)도 있어요. 방 키는 room_<영문>.', '- 문 노드(Sprite2D): metadata/kind = "door", id(맵 안에서 유일), target_map(상대 맵 키), target_door(상대 문 id), arrival(Vector2, 이 문으로 들어올 때 기자가 설 평면 좌표 = 문 앞 칸 가운데, 칸 (x, y) → ((x+0.5)·64, (y+0.5)·64)). 벽에 붙이는 물건과 같이 wall_cell·face·height도 있어요.', '');
+  L.push('## 맵 종류: 층과 방 (story-118)', '- 루트 노드 metadata/map_kind = "floor" 또는 "room", metadata/floor_label = 맵 이름. 위·왼쪽으로 칸을 늘린 맵은 metadata/plan_offset(평면 px)도 있고, 게임은 층 데이터의 시작 위치·계단 좌표를 이만큼 옮겨 써요. 방은 metadata/parent_floor = 속한 층 키(floorN)도 있어요. 방 키는 room_<영문>.', '- 문 노드(Sprite2D): metadata/kind = "door", id(맵 안에서 유일), target_map(상대 맵 키), target_door(상대 문 id), arrival(Vector2, 이 문으로 들어올 때 기자가 설 평면 좌표 = 문 앞 칸 가운데, 칸 (x, y) → ((x+0.5)·64, (y+0.5)·64)). 벽에 붙이는 물건과 같이 wall_cell·face·height도 있어요.', '');
   L.push('## 이동 영역 (story-117)', '- 걸을 수 있는 칸 = Ground에 타일이 있고 Walls에 타일이 없는 칸. 막는 물건 발밑과 인물(NPC)이 선 칸은 막혀요.', '- 물건 Sprite2D: metadata/blocks(bool, 기본 true), metadata/foot_cells(Array[Vector2i]). 작은 칸(평면 16px)으로 칠한 막는 모양이고, 발 위치가 든 작은 칸이 (0, 0)이에요. 빈 배열은 아무것도 막지 않아요.', '');
   L.push('## 개발 세션에서 할 일', '- 지금 게임 필드(`src/field/`)는 이 씬을 아직 읽지 않아요. FieldData의 사각형 좌표 대신 이 씬을 그리도록 연결해야 해요.',  '- metadata/id를 기존 사물·인물 id(대사·증거 데이터)와 맞춰 연결하세요.', '');
   for (const f of P.floors) {
@@ -3306,7 +3356,7 @@ $('exportBtn').onclick = () => {
   } else if (loaded) {
     toast('지난번 작업을 불러왔어요');
   }
-  window.__ed = { get P() { return P; }, windowGlass, gitSha, slimProject, prepareCommit, ghSyncNow, syncArt, get lastSync() { return lastSync; }, spriteUnchanged: pid => spriteUnchanged(sprOf(pid)), sunOf, sunBake: () => sunBake(F(), sunOf(previewPhase)), screenToPlan, planToScreen, convertWallTile, faceAt: (x, y) => faceAt(F(), { x, y }), placeWallItem: (x, y) => { brush.wallitem = assetsOf('wallitem')[0]?.id; placeWallItem({ x, y }); return F().items[F().items.length - 1]; }, addAsset: a => { const n = { id: nextId('a', P.assets), temp: true, ...a }; P.assets.push(n); return n; }, makeWindow, setBrush: (k, id) => { brush[k] = id; }, setPreviewPhase: ph => { previewPhase = ph; dirty = true; }, exportFiles, sceneText, tilesetText, spriteFiles, resolveDir: (pid, d) => resolveDir(sprOf(pid), d), undo, redo, cellCenter, setMode, setLayer, placeItem: (k, x, y) => placeItem(k, { x, y }), F,
+  window.__ed = { get P() { return P; }, exportFiles: () => exportFiles(), measureAll: () => measureAll(), upgradeProject: () => upgradeProject(), growMap, windowGlass, gitSha, slimProject, prepareCommit, ghSyncNow, syncArt, get lastSync() { return lastSync; }, spriteUnchanged: pid => spriteUnchanged(sprOf(pid)), sunOf, sunBake: () => sunBake(F(), sunOf(previewPhase)), screenToPlan, planToScreen, convertWallTile, faceAt: (x, y) => faceAt(F(), { x, y }), placeWallItem: (x, y) => { brush.wallitem = assetsOf('wallitem')[0]?.id; placeWallItem({ x, y }); return F().items[F().items.length - 1]; }, addAsset: a => { const n = { id: nextId('a', P.assets), temp: true, ...a }; P.assets.push(n); return n; }, makeWindow, setBrush: (k, id) => { brush[k] = id; }, setPreviewPhase: ph => { previewPhase = ph; dirty = true; }, exportFiles, sceneText, tilesetText, spriteFiles, resolveDir: (pid, d) => resolveDir(sprOf(pid), d), undo, redo, cellCenter, setMode, setLayer, placeItem: (k, x, y) => placeItem(k, { x, y }), F,
     convertBlocks, placeLight: (preset, x, y) => { lightBrush = preset; placeLight({ x, y }); return F().lights[F().lights.length - 1]; }, setLightPreview, setFloor: i => { cur = i; sel = null; renderTabs(); renderSide(); fit(); }, fit, loadProject: async o => { P = o.P; await adoptProject(); cur = 0; sel = null; renderTabs(); renderSide(); fit(); }, selectItem: uid => { sel = { type: 'item', uid }; renderSide(); dirty = true; },
     walkInfo: () => { const w = walkInfo(F()); return { walk: [...w.walk], blocked: [...w.blocked], warns: mapWarnings(F()).map(x => x.text) }; }, footprintCells, footCell, footSubCells, setWalkView, centerOn: (x, y) => { view.ox = W / 2 - x * view.s; view.oy = H / 2 - y * view.s; dirty = true; }, toScreen: (x, y) => ({ x: view.ox + x * view.s, y: view.oy + y * view.s }), cur: () => cur, addRoom, linkDoors, createDoorOn, moveItemToMap, mapWarnings, doorLinkProblem, renderTabs };
 })();
