@@ -184,15 +184,12 @@ window.TresCore = (() => {
   }
 
   // -------------------------------------------------------------------------
-  // Story 247: 조각 나누기. 게임과 같은 규칙이에요 (src/interview/text_cuts.gd,
-  // interview_statement.gd get_pieces, record_point_picker.gd split_phrases). 함께 고치세요.
+  // Story 247: 메모 나누기. 게임과 같은 규칙이에요 (src/interview/text_cuts.gd,
+  // record_point_picker.gd split_phrases). 함께 고치세요.
   // -------------------------------------------------------------------------
   const textCuts = (() => {
     // GDScript strip_edges()처럼 32번 이하 글자만 떼어요.
     const strip = (t) => String(t).replace(/^[\x00-\x20]+|[\x00-\x20]+$/g, "");
-    const letters = (t) => [...String(t).replace(/ /g, "")].length;
-    const BREAKS = [". ", "? ", "! ", ", ", "… "];
-    const MIN_PIECE_LETTERS = 4;
 
     function parse(marked) {
       const src = String(marked || "");
@@ -258,78 +255,6 @@ window.TresCore = (() => {
       return { text: parsed.text, marked: parsed.cuts.length ? String(value) : "" };
     }
 
-    function clausesIn(clauses, text) {
-      const found = (clauses || [])
-        .filter((c) => c.text && text.indexOf(c.text) >= 0)
-        .map((c) => [text.indexOf(c.text), c])
-        .sort((a, b) => a[0] - b[0]);
-      const out = [];
-      let end = 0;
-      for (const [at, c] of found) {
-        if (at >= end) {
-          out.push(c);
-          end = at + c.text.length;
-        }
-      }
-      return out;
-    }
-
-    function splitOther(out, text) {
-      const pieces = [];
-      let rest = text;
-      while (rest !== "") {
-        let cut = -1;
-        for (const mark of BREAKS) {
-          const at = rest.indexOf(mark);
-          if (at >= 0 && (cut < 0 || at + mark.length < cut)) cut = at + mark.length;
-        }
-        const piece = cut < 0 ? rest : rest.slice(0, cut);
-        rest = cut < 0 ? "" : rest.slice(cut);
-        if (pieces.length && letters(piece) < MIN_PIECE_LETTERS) pieces[pieces.length - 1] += piece;
-        else pieces.push(piece);
-      }
-      if (pieces.length > 1 && letters(pieces[0]) < MIN_PIECE_LETTERS) pieces.splice(0, 2, pieces[0] + pieces[1]);
-      for (const piece of pieces) if (strip(piece) !== "") out.push({ id: "", text: strip(piece) });
-    }
-
-    // 형사 진술의 조각 [{id: 구절 id 또는 "", text}]. markedList: [line_marked, fallback_line_marked]
-    function statementPieces(line, clauses, markedList = []) {
-      const found = clausesIn(clauses, line);
-      let cut = [];
-      for (const marked of markedList) {
-        cut = spans(line, marked);
-        if (cut.length) break;
-      }
-      if (cut.length) {
-        const ids = new Map();
-        for (const c of found) {
-          const at = line.indexOf(c.text);
-          let best = -1;
-          let most = 0;
-          cut.forEach((sp, i) => {
-            const shared = Math.min(sp.end, at + c.text.length) - Math.max(sp.start, at);
-            if (shared > most && !ids.has(i)) {
-              best = i;
-              most = shared;
-            }
-          });
-          if (best >= 0) ids.set(best, c.id);
-        }
-        return cut.map((sp, i) => ({ id: ids.get(i) || "", text: sp.text, span: sp }));
-      }
-      if (!found.length) return strip(line) ? [{ id: "", text: strip(line) }] : [];
-      const out = [];
-      let cursor = 0;
-      for (const c of found) {
-        const at = line.indexOf(c.text, cursor);
-        splitOther(out, line.slice(cursor, at));
-        if (strip(c.text)) out.push({ id: c.id, text: strip(c.text) });
-        cursor = at + c.text.length;
-      }
-      splitOther(out, line.slice(cursor));
-      return out;
-    }
-
     // 메모 글의 문구 [{text, span?}]
     function memoPhrases(body, marked) {
       const cut = spans(body, marked);
@@ -348,7 +273,7 @@ window.TresCore = (() => {
       return out;
     }
 
-    return { parse, spans, overlaps, view, read, clausesIn, statementPieces, memoPhrases, strip };
+    return { parse, spans, overlaps, view, read, memoPhrases, strip };
   })();
 
   class TresSection {
@@ -1084,21 +1009,8 @@ window.TresCore = (() => {
                 ...csec.getShakeFlags("reaction_line", "quiz_prompt"),
                 quiz_options,
                 is_quiz: quiz_options.length > 0,
-                clause_id: csec.getStringName("clause_id"),
                 point_id: csec.getStringName("point_id"),
-                correct_pieces: csec.getStringArray("correct_pieces")[0],
                 correct_phrases: csec.getStringArray("correct_phrases")[0],
-              };
-            })
-            .filter(Boolean);
-          const clauses = parseGdSubRefs(ssec.getRaw("clauses"))
-            .map((klid) => {
-              const ksec = doc.getSubResource(klid);
-              if (!ksec) return null;
-              return {
-                sub_id: klid,
-                id: ksec.getStringName("id", klid),
-                text: ksec.getString("text"),
               };
             })
             .filter(Boolean);
@@ -1106,10 +1018,8 @@ window.TresCore = (() => {
             sub_id: sid,
             id: ssec.getStringName("id", sid),
             line: ssec.getString("line"),
-            line_marked: ssec.getString("line_marked"),
             fallback_line: ssec.getString("fallback_line"),
             has_fallback_line: ssec.getRaw("fallback_line") !== null,
-            fallback_line_marked: ssec.getString("fallback_line_marked"),
             ask_again_line: ssec.getString("ask_again_line"),
             has_ask_again_line: ssec.getRaw("ask_again_line") !== null,
             skip_answer: ssec.getString("skip_answer"),
@@ -1121,7 +1031,6 @@ window.TresCore = (() => {
             ...ssec.getShakeFlags("line", "fallback_line", "ask_again_line", "skip_answer", "blocks_advance_line"),
             requires_broken_stage: ssec.getInt("requires_broken_stage", -1),
             withheld_at_attitude: ssec.getInt("withheld_at_attitude", 0),
-            clauses,
             challenges,
           };
         })
@@ -1166,9 +1075,8 @@ window.TresCore = (() => {
         closing_line: res.getString("closing_line"),
         initial_suspect_scores: res.getScoreDict("initial_suspect_scores"),
         near_miss_allowance: res.getInt("near_miss_allowance", 0),
-        wrong_clause_line: res.getString("wrong_clause_line"),
         wrong_point_line: res.getString("wrong_point_line"),
-        ...res.getShakeFlags("wrong_reaction_line", "already_resolved_line", "closing_line", "wrong_clause_line", "wrong_point_line"),
+        ...res.getShakeFlags("wrong_reaction_line", "already_resolved_line", "closing_line", "wrong_point_line"),
         statements,
         choices,
       });
@@ -1599,9 +1507,6 @@ window.TresCore = (() => {
       }
       for (const st of sess.statements) {
         for (const k of ["line", "fallback_line", "ask_again_line", "skip_answer", "blocks_advance_line"]) mark(sess.file, st.sub_id, k);
-        for (const kl of st.clauses || []) {
-          mark(sess.file, kl.sub_id, "text");
-        }
         for (const ch of st.challenges) {
           for (const k of ["reaction_line", "reveal_info", "quiz_prompt"]) mark(sess.file, ch.sub_id, k);
           for (const q of ch.quiz_options || []) {
@@ -1687,8 +1592,8 @@ window.TresCore = (() => {
       "evidence_id", "record_id", "required_clue", "source_clue_id", "target_floor_id", "person_id",
       "reveal_statement_id", "available_after_statement_id", "variant_until_clue",
       "return_clue", "appear_clue", "required_clues", "culprit_clue_id", "wrong_suspect_clue_id",
-      "clause_id", "point_id", "correct_chip_id", "unlock_target", "paragraph_id", "axis",
-      "line_marked", "fallback_line_marked", "correct_pieces", "correct_phrases",
+      "point_id", "correct_chip_id", "unlock_target", "paragraph_id", "axis",
+      "correct_phrases",
       "digit_syllables", "short_pause_marks", // 녹음 재생의 읽기 규칙이라 고칠 문구가 아니다
     ]);
 
@@ -1869,7 +1774,7 @@ window.TresCore = (() => {
   // -------------------------------------------------------------------------
   // Structured interview ids (story 234, design/registry/id-scheme.md).
   //   top-level statement sNN · hidden statement <top>-aNN · unlinked hidden xNN
-  //   reporter question <owner>-cNN · quiz option -qNN · follow-up witness -wNN · clause -kNN
+  //   reporter question <owner>-cNN · quiz option -qNN · follow-up witness -wNN
   //   Challenge_/FollowUp_/Statement_/... resource names use "_" where the id has "-".
   // -------------------------------------------------------------------------
   const RE_TOP_STATEMENT = /^s(\d+)$/;
@@ -2041,7 +1946,6 @@ window.TresCore = (() => {
           const v = parseGdStringName(m[2].trim());
           let nv = v;
           if (key === "reveal_statement_id" || key === "available_after_statement_id") nv = v === from ? to : v;
-          else if (key === "clause_id") nv = renameValue(v);
           else if (key === "clue_id") nv = v === `mc_${from}` ? `mc_${to}` : v;
           if (nv !== v) line = `${key} = ${formatGdStringName(nv)}`;
         }
@@ -2485,31 +2389,6 @@ window.TresCore = (() => {
         }
         break;
       }
-      case "add_interview_clause": {
-        const kExt = findScriptExtId(doc, "interview_clause.gd", "res://src/interview/interview_clause.gd", "9_clause");
-        const ssec = doc.getSubResource(op.statement_sub_id);
-        if (!ssec) break;
-        const lines = [
-          `script = ExtResource("${kExt}")`,
-          `id = ${formatGdStringName(op.id)}`,
-          `text = ${formatGdString(op.text || "")}`,
-        ];
-        doc.addSubResource(op.sub_id, lines, op.statement_sub_id);
-        const ids = parseGdSubRefs(ssec.getRaw("clauses"));
-        if (!ids.includes(op.sub_id)) ids.push(op.sub_id);
-        ssec.setRaw("clauses", formatSubRefArray(kExt, ids));
-        break;
-      }
-      case "remove_interview_clause": {
-        const kExt = findScriptExtId(doc, "interview_clause.gd", "res://src/interview/interview_clause.gd", "9_clause");
-        const ssec = doc.getSubResource(op.statement_sub_id);
-        doc.removeSubResource(op.sub_id);
-        if (ssec) {
-          const ids = parseGdSubRefs(ssec.getRaw("clauses")).filter((id) => id !== op.sub_id);
-          ssec.setRaw("clauses", formatSubRefArray(kExt, ids));
-        }
-        break;
-      }
       case "add_record_point": {
         const pExt = findScriptExtId(doc, "record_point.gd", "res://src/rediscovery/record_point.gd", "2_point");
         const lines = [
@@ -2946,30 +2825,15 @@ window.TresCore = (() => {
       });
     };
 
-    const wrapClausesInText = (viewText, clauses) => {
-      const found = textCuts.clausesIn(clauses, viewText);
-      if (!found.length) return { text: viewText, matchedClauses: [] };
-      let out = "";
-      let cursor = 0;
-      const matched = [];
-      for (const c of found) {
-        const at = viewText.indexOf(c.text, cursor);
-        if (at < 0) continue;
-        out += viewText.slice(cursor, at) + "[[" + c.text + "]]";
-        cursor = at + c.text.length;
-        matched.push(c);
-      }
-      out += viewText.slice(cursor);
-      return { text: out, matchedClauses: matched };
-    };
-
     // Story 247: 끊을 자리를 표시할 수 있는 글은 "/"가 든 모습으로 내보내고, 불러올 때 다시 나눠요.
-    const addCut = (category, file, section, prop, label, text, mark, clauses = null) => {
-      const baseView = textCuts.view(text, mark.original);
-      const wrapped = clauses && clauses.length ? wrapClausesInText(baseView, clauses) : { text: baseView, matchedClauses: [] };
-      add(category, file, section, prop, "", label, wrapped.text);
+    const addCut = (category, file, section, prop, label, text, mark) => {
+      add(category, file, section, prop, "", label, textCuts.view(text, mark.original));
       rows[rows.length - 1].mark = mark;
-      if (wrapped.matchedClauses.length) rows[rows.length - 1].clauses = wrapped.matchedClauses;
+    };
+    // Story 128: 형사 진술. 예전 CSV의 표시는 불러올 때 떼어요 (parseCsvImport).
+    const addStatement = (...args) => {
+      add(...args);
+      rows[rows.length - 1].is_statement = true;
     };
     const rd247 = data.rediscovery || {};
 
@@ -3040,14 +2904,8 @@ window.TresCore = (() => {
       add("면담", sess.file, "__resource__", "closing_line", "", `${sl} 마무리`, sess.closing_line);
       for (const st of sess.statements) {
         const stl = `${sl} 진술(${st.id})`;
-        addCut("면담", sess.file, st.sub_id, "line", `${stl} 대사`, st.line, {
-          file: sess.file, section: st.sub_id, prop: "line_marked", kind: "string", original: st.line_marked || "",
-        }, st.clauses);
-        if (st.has_fallback_line) {
-          addCut("면담", sess.file, st.sub_id, "fallback_line", `${stl} 대신할 말`, st.fallback_line, {
-            file: sess.file, section: st.sub_id, prop: "fallback_line_marked", kind: "string", original: st.fallback_line_marked || "",
-          });
-        }
+        addStatement("면담", sess.file, st.sub_id, "line", "", `${stl} 대사`, st.line);
+        if (st.has_fallback_line) addStatement("면담", sess.file, st.sub_id, "fallback_line", "", `${stl} 대신할 말`, st.fallback_line);
         if (st.has_ask_again_line) add("면담", sess.file, st.sub_id, "ask_again_line", "", `${stl} 되묻기`, st.ask_again_line);
         if (st.has_skip_answer) add("면담", sess.file, st.sub_id, "skip_answer", "", `${stl} 넘어가기 답`, st.skip_answer);
         if (st.has_blocks_advance_line) add("면담", sess.file, st.sub_id, "blocks_advance_line", "", `${stl} 진행차단`, st.blocks_advance_line);
@@ -3261,38 +3119,27 @@ window.TresCore = (() => {
     const changes = [];
     let skipped_count = 0;
 
-    for (const row of parseCsvText(csvText)) {
+    const csvRows = parseCsvText(csvText);
+    // Story 128: 예전 편집기의 CSV는 진술에 [[구절]]과 끊는 /(글자 /는 //)가 들어 있어요. 글만 남겨요.
+    const isStatement = (row) => (byKey.get((row.key || "").trim()) || {}).is_statement;
+    const isOldCsv = csvRows.some((row) => isStatement(row) && /\[\[|\]\]/.test(row.text));
+
+    for (const row of csvRows) {
       const key = (row.key || "").trim();
       if (!byKey.has(key)) {
         if (key) skipped_count++;
         continue;
       }
       const cur = byKey.get(key);
-      const newText = row.text ?? "";
+      let newText = row.text ?? "";
+      if (isOldCsv && isStatement(row)) newText = textCuts.read(newText.replace(/\[\[|\]\]/g, "")).text;
       if (newText === cur.text) continue;
       changes.push({ key, label: cur.label, old: cur.text, new: newText });
       if (cur.mark) {
-        const extracted = [];
-        const cleanForCut = cur.clauses && cur.clauses.length
-          ? newText.replace(/\[\[([^\[\]]+?)\]\]/g, (_, inner) => {
-            extracted.push(textCuts.read(inner).text);
-            return inner;
-          })
-          : newText;
-        const read = textCuts.read(cleanForCut);
+        const read = textCuts.read(newText);
         field_edits.push({ file: cur.file, section: cur.section, prop: cur.prop, kind: "string", value: read.text });
         const { original, ...where } = cur.mark;
         if (where.file && read.marked !== original) field_edits.push({ ...where, value: read.marked, delete_if_empty: true });
-        if (cur.clauses && cur.clauses.length && extracted.length) {
-          const n = Math.min(cur.clauses.length, extracted.length);
-          for (let i = 0; i < n; i++) {
-            const cl = cur.clauses[i];
-            const nextClause = extracted[i].trim();
-            if (nextClause && nextClause !== cl.text) {
-              field_edits.push({ file: cur.file, section: cl.sub_id, prop: "text", kind: "string", value: nextClause });
-            }
-          }
-        }
       } else if (cur.kind === "string") {
         field_edits.push({ file: cur.file, section: cur.section, prop: cur.prop, kind: "string", value: newText });
       } else {

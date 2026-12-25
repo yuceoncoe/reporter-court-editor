@@ -163,16 +163,6 @@
     return section;
   }
 
-  function openFoldSection(container, key) {
-    const sec = container && container.querySelector(`[data-fold-key="${CSS.escape(key)}"]`);
-    if (!sec) return;
-    sec.classList.add("is-open");
-    const head = sec.querySelector(".fold-head");
-    if (head) head.setAttribute("aria-expanded", "true");
-    state.uiOpen.set(key, true);
-    sec.scrollIntoView({ block: "start", behavior: "smooth" });
-  }
-
   function showToast(msg, type = "ok") {
     const container = $("#toast-container");
     // 알림은 하나만 둔다 (여러 개가 쌓이면 휴대폰에서 입력칸을 가림)
@@ -1531,7 +1521,7 @@
   }
 
   // -------------------------------------------------------------------------
-  // Story 247: "/"로 끊는 글, 나뉜 조각 미리 보기, 정답 조각 고르기
+  // Story 247: 메모를 "/"로 끊는 글, 나뉜 문구 미리 보기, 정답 문구 고르기
   // -------------------------------------------------------------------------
   const cutPreviews = new Set();
 
@@ -1548,23 +1538,6 @@
     cutPreviews.add({ node, draw });
     draw();
     return node;
-  }
-
-  function liveStatement(sess, st) {
-    const get = (prop, orig) => getFieldValue(sess.file, st.sub_id, prop, orig || "");
-    const clauses = (st.clauses || []).map((kl) => ({
-      id: getFieldValue(sess.file, kl.sub_id, "id", kl.id),
-      text: getFieldValue(sess.file, kl.sub_id, "text", kl.text || ""),
-    }));
-    const marks = [get("line_marked", st.line_marked), get("fallback_line_marked", st.fallback_line_marked)];
-    const lines = [{ caption: "형사가 하는 말", text: get("line", st.line) }];
-    if (st.has_fallback_line) lines.push({ caption: "대신할 말", text: get("fallback_line", st.fallback_line) });
-    return {
-      clauses,
-      lines: lines
-        .filter((l) => TresCore.textCuts.strip(l.text))
-        .map((l) => ({ ...l, pieces: TresCore.textCuts.statementPieces(l.text, clauses, marks) })),
-    };
   }
 
   function memoMarkEdit(clue) {
@@ -1621,7 +1594,7 @@
     });
   }
 
-  // 정답 조각 고르기. model(chosen): {rows: [{caption, pieces: [{text, on}]}], note}. 줄마다 ✓가 하나는 남아요.
+  // 정답 문구 고르기. model(chosen): {rows: [{caption, pieces: [{text, on}]}], note}. 줄마다 ✓가 하나는 남아요.
   function createAnswerPicker({ title, file, section, prop, original, model }) {
     const box = el("div", { class: "cut-preview cut-answers" });
     box.dataset.fkey = editKey(file, section, prop);
@@ -1671,31 +1644,6 @@
   }
 
   const LAST_ANSWER_NOTE = " ✓가 하나는 있어야 해서 마지막 ✓는 끌 수 없어요. 바꾸려면 새것을 먼저 켜고 끄세요.";
-
-  // 진술: 게임의 판정(interview_session.gd _clause_matches)과 같은 순서로 지금 정답을 보여 줘요.
-  function statementAnswerModel(sess, st, ch, chosen) {
-    const { clauses, lines } = liveStatement(sess, st);
-    const clauseId = getFieldValue(sess.file, ch.sub_id, "clause_id", ch.clause_id || "");
-    const clause = clauses.find((c) => c.id === clauseId);
-    const sources = new Set();
-    const rows = lines.map((line) => {
-      let isOn = () => true;
-      let source = "any";
-      if (line.pieces.some((pc) => chosen.includes(pc.text))) {
-        isOn = (pc) => chosen.includes(pc.text);
-        source = "chosen";
-      } else if (clauseId && clause && TresCore.textCuts.clausesIn(clauses, line.text).includes(clause)) {
-        isOn = (pc) => pc.id === clauseId || Boolean(pc.span && TresCore.textCuts.overlaps(pc.span, line.text, clause.text));
-        source = "clause";
-      }
-      sources.add(source);
-      return { caption: line.caption, pieces: line.pieces.map((pc) => ({ text: pc.text, on: isOn(pc) })) };
-    });
-    let note = "✓ 표시한 조각 중 하나를 고르면 정답이에요." + LAST_ANSWER_NOTE;
-    if (sources.has("clause")) note += " 지금은 '정답 구절'에 맞춰 표시했어요. 조각을 누르면 직접 고른 것이 앞서요.";
-    if (sources.has("any")) note += " 모두 ✓인 줄은 어느 조각을 골라도 정답이에요. 정답이 아닌 조각을 눌러 끄세요.";
-    return { rows, note };
-  }
 
   // 메모: interview_session.gd _point_matches와 같아요.
   function memoAnswerModel(sess, ch, clue, chosen) {
@@ -3704,14 +3652,6 @@
     return clueId;
   }
 
-  // 진술 안에 더 이상 없는 구절의 글
-  function brokenClausesOf(sess, st) {
-    const line = String(getFieldValue(sess.file, st.sub_id, "line", st.line) || "");
-    return (st.clauses || [])
-      .map((kl) => String(getFieldValue(sess.file, kl.sub_id, "text", kl.text) || ""))
-      .filter((text) => text.trim() && !line.includes(text));
-  }
-
   // 태도 조건: 게임은 진술의 값과 공통 기준 중 큰 쪽부터 말하지 않는다
   function withholdText(level) {
     const att = state.data.interviews.attitude_tuning;
@@ -3727,114 +3667,6 @@
     for (let lv = att.withhold_level || 1; lv <= (att.levels || []).length; lv++) opts.push({ value: lv, label: withholdText(lv) });
     if (!opts.some((o) => o.value === current)) opts.push({ value: current, label: withholdText(current) });
     return opts;
-  }
-
-  // 플레이어가 밑줄 칠 구절: 진술의 낱말을 눌러서 정한다
-  function drawClauseBox(box, sess, st, ch, pick = {}) {
-    const redraw = (next = {}) => drawClauseBox(box, sess, st, ch, next);
-    const line = String(getFieldValue(sess.file, st.sub_id, "line", st.line) || "");
-    const answerId = getFieldValue(sess.file, ch.sub_id, "clause_id", ch.clause_id || "");
-    const list = (st.clauses || []).map((kl) => {
-      const text = String(getFieldValue(sess.file, kl.sub_id, "text", kl.text) || "");
-      const at = text ? line.indexOf(text) : -1;
-      const id = getFieldValue(sess.file, kl.sub_id, "id", kl.id);
-      return { kl, id, text, at, end: at + text.length, isAnswer: id === answerId };
-    });
-    const words = [...line.matchAll(/\S+/g)].map((m) => ({ text: m[0], at: m.index, end: m.index + m[0].length }));
-    const setAnswer = (id) =>
-      setFieldValue(sess.file, ch.sub_id, "clause_id", id, ch.clause_id || "", "string_name", "PackedStringArray", { delete_if_empty: true });
-
-    const addClause = () => {
-      const usedIds = st.clauses.map((kl) => kl.id);
-      const ids = TresCore.interviewIds;
-      const nextId = ids ? ids.nextChildId(st.id, "k", usedIds) : `${st.id}-k${String(st.clauses.length + 1).padStart(2, "0")}`;
-      const subBase = `Clause_${ids ? ids.interviewResName(nextId) : nextId.replace(/-/g, "_")}`;
-      const usedSubs = sess.statements.flatMap((x) => (x.clauses || []).map((kl) => kl.sub_id));
-      const subId = ids ? ids.uniqueSubName(subBase, usedSubs) : nextUniqueSubId(subBase, usedSubs);
-      const kl = { sub_id: subId, id: nextId, text: "" };
-      st.clauses.push(kl);
-      pushStructuralOp({ op: "add_interview_clause", file: sess.file, statement_sub_id: st.sub_id, sub_id: subId, id: nextId, text: "" });
-      if (!answerId) setAnswer(nextId);
-      return kl;
-    };
-
-    const tapWord = (i) => {
-      if (pick.start === undefined) {
-        redraw({ ...pick, start: i });
-        return;
-      }
-      const from = words[Math.min(pick.start, i)].at;
-      const to = words[Math.max(pick.start, i)].end;
-      const text = line.slice(from, to).replace(/^["'“‘(…]+/, "").replace(/[.,?!…"'”’)]+$/, "");
-      const target = pick.adding ? null : pick.target || (list.find((x) => x.isAnswer) || list[0] || {}).kl || null;
-      const at = line.indexOf(text);
-      if (!text) return redraw(pick.adding || pick.target ? { adding: pick.adding, target: pick.target } : {});
-      if (list.some((x) => x.kl !== target && x.at >= 0 && at < x.end && at + text.length > x.at)) {
-        showToast("다른 구절과 겹쳐요. 겹치지 않게 골라 주세요.", "err");
-        redraw({ adding: pick.adding, target: pick.target });
-        return;
-      }
-      const kl = target || addClause();
-      setFieldValue(sess.file, kl.sub_id, "text", text, kl.text || "", "string");
-      renderWorkspace();
-    };
-
-    const guide = pick.start !== undefined
-      ? "끝 낱말을 누르세요. (한 낱말이면 같은 낱말을 한 번 더)"
-      : pick.adding
-      ? "추가할 구절의 첫 낱말을 누르세요."
-      : list.length
-      ? "구절을 바꾸려면 첫 낱말과 끝 낱말을 차례로 누르세요."
-      : "플레이어가 밑줄 쳐야 하는 말의 첫 낱말과 끝 낱말을 차례로 누르세요.";
-
-    box.replaceChildren(
-      el("span", { class: "field-label", text: "형사 말에서 밑줄 칠 구절" }),
-      el("div", { class: "clause-guide", text: guide }),
-      el(
-        "div",
-        { class: "clause-words" },
-        words.map((w, i) => {
-          const hit = list.find((x) => x.at >= 0 && w.at < x.end && w.end > x.at);
-          const cls = i === pick.start ? " is-start" : hit ? (hit.isAnswer ? " is-answer" : " is-other") : "";
-          return el("button", { type: "button", class: `clause-word${cls}`, text: w.text, onClick: () => tapWord(i) });
-        })
-      ),
-      ...list.map((x) =>
-        el("div", { class: `clause-row${x.text && x.at < 0 ? " is-broken" : ""}`, dataset: { fkey: editKey(sess.file, x.kl.sub_id, "text") } }, [
-          el("button", {
-            type: "button",
-            class: `opt-mark ${x.isAnswer ? "ok" : "bad"}`,
-            text: x.isAnswer ? "✓ 정답" : "정답으로",
-            disabled: x.isAnswer,
-            onClick: () => {
-              setAnswer(x.id);
-              renderWorkspace();
-            },
-          }),
-          el("span", { class: "clause-row-text", text: x.text ? `“${x.text}”` : "(비어 있음)" }),
-          x.text && x.at < 0 ? el("span", { class: "clause-row-warn", text: "⚠ 진술에 없는 말이에요" }) : null,
-          list.length > 1 || x.at < 0 ? el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "다시 고르기", onClick: () => redraw({ target: x.kl }) }) : null,
-          el("button", {
-            type: "button",
-            class: "btn btn-danger-ghost btn-sm",
-            text: "✕",
-            title: "구절 지우기",
-            "aria-label": "구절 지우기",
-            onClick: () => {
-              armUndo("구절을 지웠어요.");
-              st.clauses = st.clauses.filter((k) => k !== x.kl);
-              pushStructuralOp({ op: "remove_interview_clause", file: sess.file, statement_sub_id: st.sub_id, sub_id: x.kl.sub_id });
-              state.pendingEdits.delete(editKey(sess.file, x.kl.sub_id, "text"));
-              if (x.isAnswer) setAnswer("");
-              renderWorkspace();
-            },
-          }),
-        ])
-      ),
-      ...(list.length && !pick.adding
-        ? [el("button", { type: "button", class: "btn btn-ghost btn-sm clause-add", text: "+ 헷갈리게 할 구절 추가", onClick: () => redraw({ adding: true }) })]
-        : [])
-    );
   }
 
   function renderInterviewsTab() {
@@ -4108,14 +3940,6 @@
           createTextField({
             file: sess.file,
             section: "__resource__",
-            prop: "wrong_clause_line",
-            label: "증거는 맞고 구절이 틀렸을 때 (wrong_clause_line)",
-            original: sess.wrong_clause_line || "",
-            shake: sess.wrong_clause_line_shake,
-          }),
-          createTextField({
-            file: sess.file,
-            section: "__resource__",
             prop: "wrong_point_line",
             label: "증거는 맞고 대목이 틀렸을 때 (wrong_point_line)",
             original: sess.wrong_point_line || "",
@@ -4141,7 +3965,7 @@
             file: sess.file,
             section: "__resource__",
             prop: "near_miss_allowance",
-            label: "증거는 맞고 구절·대목이 틀렸을 때 봐주는 횟수 (near_miss_allowance)",
+            label: "증거는 맞고 대목이 틀렸을 때 봐주는 횟수 (near_miss_allowance)",
             original: sess.near_miss_allowance || 0,
             min: 0,
             max: 10,
@@ -4866,33 +4690,6 @@
       }
 
       // ① 형사 진술
-      const lineField = createCutField({
-        file: sess.file,
-        section: st.sub_id,
-        prop: "line",
-        label: "형사가 하는 말 (line)",
-        original: st.line,
-        mark: { file: sess.file, section: st.sub_id, prop: "line_marked", kind: "string", original: st.line_marked || "" },
-        shake: Boolean(st.line_shake),
-      });
-      const brokenNotice = el("div", { class: "clause-broken-notice", role: "alert" });
-      let redrawClauses = null;
-      const refreshClauses = () => {
-        const broken = ch && !isQuiz ? brokenClausesOf(sess, st) : [];
-        brokenNotice.replaceChildren(
-          ...(broken.length
-            ? [
-                el("span", { text: `⚠ 밑줄 칠 구절 ${broken.map((b) => `“${b}”`).join(", ")}이(가) 진술에서 사라졌어요.` }),
-                el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "구절 다시 고르기", onClick: () => openFoldSection(lineField.closest(".card"), fk("resolve")) }),
-              ]
-            : [])
-        );
-        if (redrawClauses) redrawClauses();
-      };
-      lineField.addEventListener("input", refreshClauses);
-      lineField.addEventListener("click", (e) => {
-        if (e.target.closest(".revert-btn")) refreshClauses();
-      });
       sections.push(
         createFoldSection({
           key: fk("line"),
@@ -4901,20 +4698,24 @@
           summary: curLine ? `“${shortText(curLine, 48)}”` : "(대사 비어 있음)",
           defaultOpen: true,
           children: [
-            lineField,
-            brokenNotice,
+            createTextField({
+              file: sess.file,
+              section: st.sub_id,
+              prop: "line",
+              label: "형사가 하는 말 (line)",
+              original: st.line,
+              shake: Boolean(st.line_shake),
+            }),
             st.has_fallback_line
-              ? createCutField({
+              ? createTextField({
                   file: sess.file,
                   section: st.sub_id,
                   prop: "fallback_line",
                   label: "앞 증언이 버텼을 때 대신할 말 (fallback_line)",
                   original: st.fallback_line || "",
-                  mark: { file: sess.file, section: st.sub_id, prop: "fallback_line_marked", kind: "string", original: st.fallback_line_marked || "" },
                   shake: Boolean(st.fallback_line_shake),
                 })
               : null,
-            createPiecePreview(() => liveStatement(sess, st).lines),
             // 증거를 내야 하는 진술(객관식 제외)에만. 이미 적힌 대사는 언제나 보여 줌
             st.has_ask_again_line || askAgainApplies(st)
               ? createTextField({
@@ -5081,8 +4882,7 @@
           );
         }
 
-        // 구절 ↔ 지점 짝 제시 (Story 233)
-        st.clauses = st.clauses || [];
+        // 증거의 대목 짚기 (Story 233)
         const curPointId = getFieldValue(sess.file, ch.sub_id, "point_id", ch.point_id || "");
         const base = basePhotoOf(curClueId);
         const points = evidencePoints();
@@ -5092,8 +4892,6 @@
           const other = points.find((x) => x.id === curPointId);
           pointOpts.push({ value: curPointId, label: `⚠ 다른 증거의 대목: ${shortText(other ? other.text : curPointId, 22)}` });
         }
-        const clauseBox = el("div", { class: "clause-box" });
-        redrawClauses = () => drawClauseBox(clauseBox, sess, st, ch);
         if (mine.length || curPointId) {
           resolveChildren.push(
             createSelectField({
@@ -5110,30 +4908,20 @@
         } else if (curClueId) {
           resolveChildren.push(el("div", { class: "fold-hint", text: "이 증거에는 짚을 대목이 없어서 증거만 내면 돼요. 대목은 '사진 핵심 부분'이나 '다시 볼 기록'에서 만들어요." }));
         }
-        resolveChildren.push(clauseBox);
-        // 정답 조각과 메모 문구 고르기 (Story 247)
-        resolveChildren.push(...[
-          createAnswerPicker({
-            title: "정답 조각 고르기 (correct_pieces) — 여러 개 고를 수 있어요",
-            file: sess.file,
-            section: ch.sub_id,
-            prop: "correct_pieces",
-            original: ch.correct_pieces || [],
-            model: (chosen) => statementAnswerModel(sess, st, ch, chosen),
-          }),
-          (() => {
-            const clue = memoClueOf(sess, ch);
-            if (!clue) return null;
-            return createAnswerPicker({
+        // 메모 문구 고르기 (Story 247)
+        const memoClue = memoClueOf(sess, ch);
+        if (memoClue) {
+          resolveChildren.push(
+            createAnswerPicker({
               title: "정답 메모 문구 고르기 (correct_phrases) — 여러 개 고를 수 있어요",
               file: sess.file,
               section: ch.sub_id,
               prop: "correct_phrases",
               original: ch.correct_phrases || [],
-              model: (chosen) => memoAnswerModel(sess, ch, clue, chosen),
-            });
-          })(),
-        ].filter(Boolean));
+              model: (chosen) => memoAnswerModel(sess, ch, memoClue, chosen),
+            })
+          );
+        }
       } else if (ch && isQuiz) {
         resolveChildren.push(
           createTextField({
@@ -5204,13 +4992,12 @@
           num: "2",
           title: "반박 방법",
           summary: resolveSummary,
-          tone: ch && !isQuiz && (!curClueId || brokenClausesOf(sess, st).length) ? "warn" : "",
+          tone: ch && !isQuiz && !curClueId ? "warn" : "",
           actions: resolveActions,
           children: resolveChildren,
         })
       );
 
-      refreshClauses();
       let followUpSection = null; // 꼬리 질문은 반박 바로 다음
       if (ch) {
         // ③ 꼬리 질문
@@ -8246,7 +8033,7 @@
     frag.appendChild(el("div", { class: "section-header" }, [
       el("div", {}, [
         el("h2", { text: "다시 볼 기록" }),
-        el("p", { class: "section-desc", text: "진술이나 증언을 들은 뒤 예전 기록을 다시 보게 하는 설정이에요. 여기서 만든 대목은 면담에서 구절과 짝지을 때 고를 수 있어요." }),
+        el("p", { class: "section-desc", text: "진술이나 증언을 들은 뒤 예전 기록을 다시 보게 하는 설정이에요. 여기서 만든 대목은 면담에서 증거의 정답 대목으로 고를 수 있어요." }),
       ]),
     ]));
 
@@ -9447,7 +9234,6 @@
     display_name: "계단 이름",
     empty_refill_notice_format: "필름 재지급 알림",
     chars_root: "인물 그림 폴더",
-    wrong_clause_line: "구절이 틀렸을 때 되묻는 말",
     success_line: "맞혔을 때 기자의 말",
     fallback_reaction_line: "법정 조건이 안 맞을 때 형사 반응",
     fallback_line: "법정 조건이 안 맞을 때 형사의 말",
@@ -9490,7 +9276,7 @@
   };
   // 파일 경로는 글이 아니라서 보여 주지 않는다 (바꾸면 그림이 깨짐)
   // 면담 화면(공통 대사 · 보기)에서 고치는 글도 여기서는 뺀다
-  const INTERVIEW_SCREEN_PROPS = new Set(["wrong_line", "repeat_line", "wrong_clause_line", "wrong_point_line", "success_line"]);
+  const INTERVIEW_SCREEN_PROPS = new Set(["wrong_line", "repeat_line", "wrong_point_line", "success_line"]);
   const isHiddenExtra = (f, file = "") =>
     (typeof f.value === "string" && f.value.startsWith("res://")) || (file.startsWith("assets/data/interviews/") && INTERVIEW_SCREEN_PROPS.has(f.prop));
   const EXTRA_OPTIONAL_PROPS = new Set([
@@ -9633,7 +9419,6 @@
       text(file, "__resource__", "wrong_reaction_line", sess.wrong_reaction_line, "틀린 증거 반응", sess.title, common);
       text(file, "__resource__", "already_resolved_line", sess.already_resolved_line, "이미 반박한 진술 반응", sess.title, common);
       text(file, "__resource__", "closing_line", sess.closing_line, "면담 마무리 대사", sess.title, common);
-      text(file, "__resource__", "wrong_clause_line", sess.wrong_clause_line, "구절이 틀렸을 때 되묻는 말", sess.title, common);
       text(file, "__resource__", "wrong_point_line", sess.wrong_point_line, "대목이 틀렸을 때 되묻는 말", sess.title, common);
       const stmtIds = new Set(sess.statements.map((s) => s.id));
       for (const st of sess.statements) {
@@ -9648,7 +9433,6 @@
           const isQuiz = Boolean(ch.is_quiz || (ch.quiz_options && ch.quiz_options.length > 0));
           text(file, ch.sub_id, "reaction_line", ch.reaction_line, "형사 반응", where, nav);
           if (!isQuiz) {
-            for (const kl of st.clauses || []) text(file, kl.sub_id, "text", kl.text, "형사 말의 구절", where, nav);
             // 메모 증거는 정답 문구가 하나는 있어야 함
             const memo = memoClueOf(sess, ch);
             if (memo) {
@@ -9941,7 +9725,6 @@
           });
       };
       for (const st of sess.statements) {
-        const clauseIds = new Set((st.clauses || []).map((kl) => getFieldValue(sess.file, kl.sub_id, "id", kl.id)));
         for (const ch of st.challenges || []) {
           checkReveal(`진술 ${st.id}의 반박`, st, sess.file, ch.sub_id, ch.reveal_statement_id);
           // Story 126: quiz must have exactly 1 correct answer
@@ -9970,21 +9753,11 @@
             const clue = getFieldValue(sess.file, ch.sub_id, "clue_id", ch.clue_id || "");
             const report = (text) => problems.push({ sessionIdx, session: sess.title, stmt: st, text, fold: "resolve" });
             if (!clue) report(`진술 ${st.id}의 정답 증거를 아직 고르지 않았어요.`);
-            for (const text of brokenClausesOf(sess, st)) report(`진술 ${st.id}의 구절 “${text}”이(가) 진술에 없어요. 구절을 다시 골라 주세요.`);
             const point = getFieldValue(sess.file, ch.sub_id, "point_id", ch.point_id || "");
             const owner = point && clue ? evidencePoints().find((x) => x.id === point) : null;
             if (owner && owner.evidence !== basePhotoOf(clue)) report(`진술 ${st.id}의 정답 대목이 정답 증거에 없는 대목이에요. 대목을 다시 골라 주세요.`);
           }
-          // Story 233: clause_id & point_id integrity
-          const cid = getFieldValue(sess.file, ch.sub_id, "clause_id", ch.clause_id || "");
-          if (cid && !clauseIds.has(cid)) {
-            problems.push({
-              sessionIdx,
-              session: sess.title,
-              stmt: st,
-              text: `진술 ${st.id} 반박의 구절 ID(${cid})가 이 진술의 구절 목록에 없어요.`,
-            });
-          }
+          // Story 233: point_id integrity
           const pid = getFieldValue(sess.file, ch.sub_id, "point_id", ch.point_id || "");
           if (pid && !validPoints.has(pid)) {
             problems.push({
@@ -10427,6 +10200,11 @@
     }
   }
 
+  const CLAUSE_PROPS = new Set([
+    "clause_id", "correct_pieces", "line_marked", "fallback_line_marked", "wrong_clause_line", "wrong_clause_line_shake",
+  ]);
+  const isClauseEdit = (edit) => CLAUSE_PROPS.has(edit.prop) || edit.section.startsWith("Clause_");
+
   async function restoreSnapshot(freshJson) {
     const kv = window.EditorStorage.kv;
     if (!kv || !state.backend) return null;
@@ -10445,8 +10223,9 @@
         // Story 257: 예전 보관본에는 필수 증거와 얻는 시간대 값이 없어서, 새로 읽은 값으로 채워요.
         if (freshJson && data.field.timeline.phases.some((ph) => !ph.required_clues)) fillMissingKeys(data.field, freshJson.field);
         state.data = data;
-        state.pendingEdits = new Map(rec.dirty.pendingEdits || []);
-        state.structuralOps = rec.dirty.structuralOps || [];
+        // Story 128: 예전 보관본에 남은 구절 수정은 버려서 없앤 속성이 다시 저장되지 않게 해요.
+        state.pendingEdits = new Map((rec.dirty.pendingEdits || []).filter(([, edit]) => !isClauseEdit(edit)));
+        state.structuralOps = (rec.dirty.structuralOps || []).filter((op) => !op.op.endsWith("_interview_clause"));
         state.newClues = rec.dirty.newClues || [];
         state.photoRegionsDraft = rec.dirty.photoRegionsDraft || state.photoRegionsDraft;
         state.photoRegionsOriginalJson = rec.dirty.photoRegionsOriginalJson || state.photoRegionsOriginalJson;
