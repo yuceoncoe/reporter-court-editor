@@ -87,6 +87,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
 .warnlist{font-size:12.5px;padding-left:16px;margin:4px 0;color:#ffc9bf}
 .warnlist li{margin:2px 0;cursor:default}
 .warnlist li[data-warnsel]{cursor:pointer;text-decoration:underline dotted}
+.checktop{border:1px solid #ff8a7a55;border-radius:10px;padding:6px 10px;margin:6px 0 10px;background:#ff5a4a12}
 #floorTabs button.room{font-style:italic}
 .badge{display:inline-block;font-size:11px;padding:1px 7px;border-radius:10px;background:var(--ink3);border:1px solid var(--line);color:var(--muted)}
 #modal{position:fixed;inset:0;background:#000a;display:flex;align-items:flex-end;justify-content:center;z-index:20}
@@ -1405,6 +1406,8 @@ function fit() {
   view.s = Math.min(2, Math.min(W / (maxX - minX), H / (maxY - minY)));
   view.ox = W / 2 - (minX + maxX) / 2 * view.s; view.oy = H / 2 - (minY + maxY) / 2 * view.s; dirty = true;
 }
+/** Moves the view so map point (x, y) is in the middle of the canvas (a warning picked from the list). */
+function centerView(x, y) { view.ox = W / 2 - x * view.s; view.oy = H / 2 - y * view.s; dirty = true; }
 function zoomAt(sx, sy, k) { const m = toWorld(sx, sy); view.s = Math.max(0.08, Math.min(4, view.s * k)); view.ox = sx - m.x * view.s; view.oy = sy - m.y * view.s; dirty = true; }
 function drawTileImg(id, cx, cy) {
   const im = img(id); const d = dims(id);
@@ -1549,15 +1552,24 @@ function drawWalkOverlay(f) {
     const t = `${it.id} 도착${it.arrival ? ' (직접)' : ''}`, tw = ctx.measureText(t).width;
     ctx.fillStyle = 'rgba(20,50,90,.9)'; ctx.fillRect(p.x - tw / 2 - 4 * px, p.y - 8 * px, tw + 8 * px, 16 * px); ctx.fillStyle = '#dcefff'; ctx.fillText(t, p.x, p.y);
   }
-  for (const w of mapWarnings(f, wi)) {
-    const it = w.uid && f.items.find(i => i.uid === w.uid), c = w.cell;
-    if (it) { const r = itemRect(it); ctx.strokeStyle = '#ff5a4a'; ctx.lineWidth = 3 * px; ctx.setLineDash([6 * px, 4 * px]); ctx.strokeRect(r.x - 5 * px, r.y - 5 * px, r.w + 10 * px, r.h + 10 * px); ctx.setLineDash([]); }
-    else if (w.stairs) { stairsPath(stairsOf(f).find(s => s.uid === w.stairs)); ctx.strokeStyle = '#ff5a4a'; ctx.lineWidth = 3.5 * px; ctx.stroke(); }
-    else if (c) outlineCell(c, '#ff5a4a', 3.5 * px);
-  }
+  mapWarnings(f, wi).forEach((w, i) => {
+    const it = w.uid && f.items.find(o => o.uid === w.uid), c = w.cell;
+    let tag = null;
+    if (it) { const r = itemRect(it); ctx.strokeStyle = '#ff5a4a'; ctx.lineWidth = 3 * px; ctx.setLineDash([6 * px, 4 * px]); ctx.strokeRect(r.x - 5 * px, r.y - 5 * px, r.w + 10 * px, r.h + 10 * px); ctx.setLineDash([]); tag = { x: r.x - 5 * px, y: r.y - 5 * px }; }
+    else if (w.stairs) { const st = stairsOf(f).find(o => o.uid === w.stairs); stairsPath(st); ctx.strokeStyle = '#ff5a4a'; ctx.lineWidth = 3.5 * px; ctx.stroke(); if (st) tag = stairsCentre(st); }
+    else if (c) { outlineCell(c, '#ff5a4a', 3.5 * px); tag = cellCenter(c.x, c.y); }
+    if (tag) {   // the list's number, so a warning can be found on the map (2026-12-26)
+      const t = `⚠ ${i + 1}`, tw = ctx.measureText(t).width;
+      ctx.fillStyle = '#d93a2b'; ctx.fillRect(tag.x - tw / 2 - 5 * px, tag.y - 10 * px, tw + 10 * px, 20 * px); ctx.fillStyle = '#fff'; ctx.fillText(t, tag.x, tag.y);
+    }
+  });
 }
 function walkWarnCount() { return P ? mapWarnings(F()).length + missingEvents().missing.length : 0; }
-function updateWalkBadge() { const n = walkWarnCount(), b = $('walkBadge'); b.hidden = !n; b.textContent = n ? `⚠ ${n}` : ''; b.className = 'badge warn'; $('walkBtn').classList.toggle('on', walkView); }
+function updateWalkBadge() {
+  const n = walkWarnCount(), b = $('walkBadge'), a = P ? mapWarnings(F()).length : 0, m = n - a;
+  b.hidden = !n; b.textContent = n ? `⚠ ${n}` : ''; b.className = 'badge warn'; $('walkBtn').classList.toggle('on', walkView);
+  b.title = n ? `이 맵의 이동 영역·문·계단 경고 ${a}개${m ? ` · 맵에 없는 이벤트 ${m}개 (이건 맵 위 자리가 없어요)` : ''}. 이동 영역 보기를 켜면 오른쪽 위에 목록이 나와요.` : '';
+}
 function setWalkView(on) { walkView = !!on; updateWalkBadge(); dirty = true; if (!sel) renderSide(); }
 function drawItem(it) {
   // A person with 8-direction sprites shows its idle picture for its facing (mirrored when the
@@ -2521,6 +2533,8 @@ function renderSide() {
   $('sideTitle').textContent = tab === 'person' ? '인물 배치 (지정된 인물)' : tab === 'light' ? '조명' : tab === 'stairs' ? '계단' : '이미지 팔레트';
   const tabs = ['tile', 'prop', 'wall', 'wallitem', 'stairs', 'person', 'light'].map(k => [k, KIND_KO[k]]);
   let h = `<div class="tabs">${tabs.map(([k, l]) => `<button data-tab="${k}" class="${tab === k ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+  // 2026-12-26: with the walk view on, what the ⚠ counts comes first, not below the whole palette.
+  if (walkView) h += `<div class="checktop">${walkPanelHTML()}${missingPanelHTML()}</div>`;
   if (tab === 'light') {
     h += lightPaletteHTML();
   } else if (tab === 'stairs') {
@@ -2580,8 +2594,7 @@ function renderSide() {
   const propCount = F().items.filter(i => asset(i.asset)?.kind === 'prop').length, wallItemCount = F().items.filter(isWallItem).length;
   const personCount = F().items.filter(i => asset(i.asset)?.kind === 'person').length;
   h += `<p class="note">바닥 ${Object.keys(F().ground).length}칸 · 벽 ${Object.keys(F().edges || {}).length}면${Object.keys(F().walls).length ? ` · 기둥 벽 ${Object.keys(F().walls).length}칸` : ''} · 바닥에 놓는 물건 ${propCount}개 · 벽에 붙이는 물건 ${wallItemCount}개 · 인물 ${personCount}명${stairsOf(F()).length ? ` · 계단 ${stairsOf(F()).length}개` : ''}</p>`;
-  h += walkPanelHTML();
-  h += missingPanelHTML();
+  if (!walkView) { h += walkPanelHTML(); h += missingPanelHTML(); }
   sBody.innerHTML = h;
 }
 // story-117/118: the map's walkable area summary and every warning (reachability, door and stairs links).
@@ -2589,7 +2602,7 @@ function walkPanelHTML() {
   const f = F(), wi = walkInfo(f), w = mapWarnings(f, wi);
   let h = `<div class="h">이동 영역·문·계단 점검 ${w.length ? `<span class="badge warn">⚠ ${w.length}</span>` : '<span class="badge">문제 없음</span>'}</div>`;
   h += `<p class="note">걸을 수 있는 칸 ${wi.walk.size} · 막힌 칸 ${wi.blocked.size}. 기준: ${wi.start === 'points' ? '계단 칸·문 도착 칸이 가장 많이 모인 영역' : '계단·문이 없어 가장 큰 걸을 수 있는 영역'} (작은 칸 길의 4방향, 게임의 길찾기와 같아요).</p>`;
-  if (w.length) h += `<ul class="warnlist">${w.map(x => `<li ${x.uid ? `data-warnsel="${esc(x.uid)}"` : x.stairs ? `data-warnsel="" data-stairs="${esc(x.stairs)}"` : ''}>${esc(x.text)}</li>`).join('')}</ul>`;
+  if (w.length) h += `<p class="note">누르면 그 자리로 화면이 옮겨 가고 골라져요. 맵에는 같은 번호의 빨간 표시가 떠요.</p><ul class="warnlist">${w.map((x, i) => `<li ${x.uid ? `data-warnsel="${esc(x.uid)}"` : x.stairs ? `data-warnsel="" data-stairs="${esc(x.stairs)}"` : x.cell ? `data-warnsel="" data-warncell="${x.cell.x},${x.cell.y}"` : ''}><b>${i + 1}.</b> ${esc(x.text)}</li>`).join('')}</ul>`;
   const others = P.floors.filter(m => m !== f).map(m => [m, mapWarnings(m).length]).filter(([, n]) => n);
   if (others.length) h += `<p class="note">다른 맵 경고: ${others.map(([m, n]) => `${esc(mapLabel(m))} ${n}개`).join(' · ')}</p>`;
   h += `<div class="btns"><button data-act="walkView" class="${walkView ? 'on' : ''}">이동 영역 보기 ${walkView ? '켬' : '끔'}</button></div>`;
@@ -2866,8 +2879,9 @@ sBody.addEventListener('click', e => {
     return;
   }
   const ws = e.target.closest('[data-warnsel]');
-  if (ws && ws.dataset.stairs) { setLayer('stairs'); if (mode !== 'select') setMode('select'); sel = { type: 'stairs', uid: ws.dataset.stairs }; renderSide(); dirty = true; return; }
-  if (ws) { const it = F().items.find(i => i.uid === ws.dataset.warnsel); if (it) { const k = asset(it.asset)?.kind; setLayer(KIND_LAYER[k] || 'prop'); if (mode !== 'select') setMode('select'); sel = { type: 'item', uid: it.uid }; renderSide(); dirty = true; } return; }
+  if (ws && ws.dataset.stairs) { const st = stairsOf(F()).find(x => x.uid === ws.dataset.stairs); if (st) { const c = stairsCentre(st); centerView(c.x, c.y); } setLayer('stairs'); if (mode !== 'select') setMode('select'); sel = { type: 'stairs', uid: ws.dataset.stairs }; renderSide(); dirty = true; return; }
+  if (ws && ws.dataset.warncell) { const [cx, cy] = ws.dataset.warncell.split(',').map(Number), c = cellCenter(cx, cy); centerView(c.x, c.y); dirty = true; return; }
+  if (ws) { const it = F().items.find(i => i.uid === ws.dataset.warnsel); if (it) { const r = itemRect(it); centerView(r.x + r.w / 2, r.y + r.h / 2); const k = asset(it.asset)?.kind; setLayer(KIND_LAYER[k] || 'prop'); if (mode !== 'select') setMode('select'); sel = { type: 'item', uid: it.uid }; renderSide(); dirty = true; } return; }
   const t = e.target.closest('[data-tab],[data-pick],[data-swap],[data-cellswap],[data-edgeswap],[data-up],[data-act],[data-lpreset]'); if (!t) return;
   if (t.dataset.lpreset) { lightBrush = t.dataset.lpreset; if (mode !== 'select') setMode('select'); renderSide(); save(); return; }
   if (t.dataset.tab) { setLayer(KIND_LAYER[t.dataset.tab] || 'ground'); renderSide(); return; }
