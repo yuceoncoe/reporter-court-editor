@@ -50,6 +50,8 @@ canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
 #side button,#modal button{white-space:normal;word-break:keep-all}
 #modalHead button,#sideHead button{flex:none}
 .triple{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.levels{display:grid;grid-template-columns:repeat(5,1fr);gap:4px}
+.levels button{padding-left:2px;padding-right:2px;font-size:12px;white-space:nowrap}
 .doorlink{background:var(--ink);border:2px solid var(--focus);border-radius:10px;padding:8px 10px;margin-bottom:10px}
 .doorlink b.t{display:block;font-size:15px}
 #side{width:340px;flex:none;background:var(--ink2);border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
@@ -443,7 +445,8 @@ const castsShadow = a => a && a.kind === 'prop' && a.shadow !== false;
 const FACE_KO = { sw: '왼쪽 아래 면', se: '오른쪽 아래 면' };
 // story-092: the heights a wall item can hang at, as a share of the free height (the wall minus the picture).
 // Doors are not listed: they always stand on the floor.
-const WALL_LEVELS = [{ id: 'high', label: '위', at: 0.9 }, { id: 'mid', label: '가운데', at: 0.5 }, { id: 'low', label: '아래', at: 0.1 }];
+// 2026-12-26: five steps (was three). The old three keep their ids and heights, so placed pictures stay put.
+const WALL_LEVELS = [{ id: 'high', label: '위', at: 0.9 }, { id: 'upper', label: '조금 위', at: 0.7 }, { id: 'mid', label: '가운데', at: 0.5 }, { id: 'lower', label: '조금 아래', at: 0.3 }, { id: 'low', label: '아래', at: 0.1 }];
 const LEVEL_DEFAULT = 'mid';
 // story-092: the side of a cell the wall brush builds on, in the order of the buttons (2×2, as on screen).
 const WALL_SIDES = [['nw', '왼쪽 위'], ['ne', '오른쪽 위'], ['sw', '왼쪽 아래'], ['se', '오른쪽 아래']];
@@ -534,7 +537,7 @@ function refitWallItem(f, it) {
 }
 const spanHeight = (f, it) => Math.min(...itemKeys(it).map(k => faceHeight(f, k, it.face)));
 function levelV(f, it, level) {
-  const at = (WALL_LEVELS.find(l => l.id === level) || WALL_LEVELS[1]).at;
+  const at = (WALL_LEVELS.find(l => l.id === level) || WALL_LEVELS.find(l => l.id === LEVEL_DEFAULT)).at;
   return Math.round(Math.max(0, spanHeight(f, it) - wallItemSize(it).vert) * at);
 }
 function nearestLevel(f, it, v) {
@@ -2573,7 +2576,7 @@ function renderSide() {
     h += `</div>`;
     h += spritePanelHTML(sprTarget);
   } else {
-    const tip = { tile: '바닥: 고른 타일로 칠하기·사각 채우기를 해요.', wall: '벽: 칠하기에서 맵 왼쪽 위의 버튼으로 방향 하나를 고른 뒤 칸을 누르거나 끌면, 그 방향에만 얇은 벽이 서요. 사각 채우기는 사각형 둘레에 세우고, 지우기는 벽을 눌러요. 뒤에 바닥이 있는 앞쪽 벽은 반투명하게 보여요.', prop: '바닥에 놓는 물건: 빈 곳을 눌러 놓고, 놓인 물건만 선택·이동할 수 있어요. 네 방향 그림이 있는 물건은 맵 왼쪽 위 버튼(또는 T 키)으로 정면 방향을 골라 놓고, 놓은 물건을 고르면 같은 버튼으로 돌려요.', wallitem: '벽에 붙이는 물건: 벽의 드러난 면을 누르면 그 벽 가운데에 붙어요. 높이는 위·가운데·아래에서 고르고, 문은 늘 바닥에 붙어요. 벽 한 칸보다 넓은 그림은 이어진 벽 여러 칸을 차지해요. 그림은 왼쪽 아래 면 각도로 그리고, 오른쪽 아래 면에서는 좌우반전돼요.' }[tab];
+    const tip = { tile: '바닥: 고른 타일로 칠하기·사각 채우기를 해요.', wall: '벽: 칠하기에서 맵 왼쪽 위의 버튼으로 방향 하나를 고른 뒤 칸을 누르거나 끌면, 그 방향에만 얇은 벽이 서요. 사각 채우기는 사각형 둘레에 세우고, 지우기는 벽을 눌러요. 뒤에 바닥이 있는 앞쪽 벽은 반투명하게 보여요.', prop: '바닥에 놓는 물건: 빈 곳을 눌러 놓고, 놓인 물건만 선택·이동할 수 있어요. 네 방향 그림이 있는 물건은 맵 왼쪽 위 버튼(또는 T 키)으로 정면 방향을 골라 놓고, 놓은 물건을 고르면 같은 버튼으로 돌려요.', wallitem: '벽에 붙이는 물건: 벽의 드러난 면을 누르면 그 벽 가운데에 붙어요. 높이는 위·조금 위·가운데·조금 아래·아래 다섯 단계에서 고르고, 문은 늘 바닥에 붙어요. 벽 한 칸보다 넓은 그림은 이어진 벽 여러 칸을 차지해요. 그림은 왼쪽 아래 면 각도로 그리고, 오른쪽 아래 면에서는 좌우반전돼요.' }[tab];
     h += `<p class="note">${tip} 이름·소분류를 고치거나 새 PNG로 바꾸려면 아래 ✎를 눌러요.</p>`;
     h += paletteHTML(tab, 'pick');
     if (tab === 'wall' && blockCount()) h += `<div class="btns"><button data-act="convertBlocks" class="primary">예전 기둥 벽 ${blockCount()}칸을 면 벽으로 바꾸기</button></div>`;
@@ -2752,7 +2755,7 @@ function renderItem() {
     h += `<div class="h">벽면</div>`;
     h += `<p class="note">${c ? `벽 ${itSpan(it)}칸 (${c.x},${c.y}) · ${FACE_KO[it.face]}` : '벽 없음'}${ok ? '' : ` · <b style="color:#ffb3a8">${esc(why)}. 내보내지 않아요. 드러난 벽면으로 끌어 옮겨요.</b>`}</p>`;
     if (isDoorAsset(a)) h += `<p class="note">문은 늘 바닥에 붙어요.</p>`;
-    else h += `<div class="row"><span>높이</span><div class="triple">${WALL_LEVELS.map(l => `<button data-act="level" data-level="${l.id}" class="${it.level === l.id ? 'on' : ''}" aria-pressed="${it.level === l.id}">${l.label}</button>`).join('')}</div></div>`;
+    else h += `<div class="row"><span>높이</span><div class="levels">${WALL_LEVELS.map(l => `<button data-act="level" data-level="${l.id}" class="${it.level === l.id ? 'on' : ''}" aria-pressed="${it.level === l.id}">${l.label}</button>`).join('')}</div></div>`;
     if (a && a.window) h += `<p class="note">창문 · 벽에 뚫린 구멍이에요. 해가 이 벽 뒤쪽에서 오는 시간대에 그 구멍으로 햇빛이 들어와 바닥과 물건에 맺혀요(조명 미리보기에서 시간대별로 보여요). 높이 붙일수록, 해가 낮을수록 햇빛이 벽에서 멀리 떨어져요.</p>`;
     h += `<div class="btns"><button data-act="dupItem">복제</button><button data-act="delItem" class="danger">삭제</button><button data-act="deselect">닫기</button></div>`;
     sBody.innerHTML = h; return;
