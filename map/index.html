@@ -1842,9 +1842,22 @@ function setCell(c, erase) {
   if (!isTileLayer(layer)) return false;
   const f = F(); if (!inBounds(f, c)) return false;
   const L = f[layer], k = key(c);
-  if (erase) { if (!(k in L)) return false; delete L[k]; return true; }
+  if (erase) { if (!(k in L)) return false; delete L[k]; shareGround(f, k, false); return true; }
   const id = brush[LAYER_KIND[layer]]; if (!id || L[k] === id) return false;
-  L[k] = id; return true;
+  L[k] = id; shareGround(f, k, true); return true;
+}
+// Building floors share one floor shape (2026-12-28): a ground cell added or erased on one floor (not a room) is
+// added or erased on every other floor too. A cell new to another floor gets that floor's most used ground
+// picture, so each floor keeps its own tiles; walls and everything else stay per floor.
+const buildingFloors = () => P.floors.filter(g => !isRoom(g));
+function mainGround(g) { const n = {}; let best = null; for (const id of Object.values(g.ground)) { n[id] = (n[id] || 0) + 1; if (!best || n[id] > n[best]) best = id; } return best; }
+function shareGround(f, k, on) {
+  if (layer !== 'ground' || isRoom(f)) return;
+  for (const g of buildingFloors()) {
+    if (g === f) continue;
+    if (!on) delete g.ground[k];
+    else if (!(k in g.ground)) { const id = mainGround(g) || f.ground[k]; if (id) g.ground[k] = id; }
+  }
 }
 function setEdge(ek, erase) {
   const f = F(), E = edgesOf(f); if (!ek) return false;
@@ -2423,10 +2436,10 @@ function parseEventData(texts) {
   for (const p of photos) if (p.shots.some(s => needed.has(shots.get(s)))) found.get(p.id).required = true;
   return found.size ? [...found.values()] : null;
 }
-/** Ids the game can place: things on any map except wall pictures, which cannot be investigated. */
+/** Ids the game can place: things on any map except doors. A wall picture counts, since one with an object's id becomes that object in the game. */
 function placedIds(skip = new Set()) {
   const out = new Set();
-  for (const f of P.floors) for (const it of f.items) { const a = asset(it.asset); if (a && a.kind !== 'wallitem' && !skip.has(it)) out.add(it.id); }
+  for (const f of P.floors) for (const it of f.items) { const a = asset(it.asset); if (a && !isDoorAsset(a) && !skip.has(it)) out.add(it.id); }   // a wall picture with an object's id is that object in the game (2026-12-28)
   return out;
 }
 /** Events on no map, split into the ones to warn about and the ones left out on purpose. */
@@ -2641,6 +2654,7 @@ function renderSide() {
     h += `<p class="note">게임은 이 방의 설정(속도 등)을 속한 층의 데이터에서 가져와요. 내보내기: <code>${mapDir}/${esc(fm.key)}.tscn</code>. 영문 키를 바꾸면 이 방을 가리키는 문과 계단도 같이 고쳐요.</p>`;
   }
   h += `<div class="row"><span>칸 수</span><div class="pair"><input type="number" data-floor="cols" value="${fm.cols}" min="4" max="300"><input type="number" data-floor="rows" value="${fm.rows}" min="4" max="300"></div></div>`;
+  if (!room) h += `<p class="note">건물 층(${buildingFloors().map(g => esc(g.name)).join('·')})은 바닥 모양과 칸 수를 함께 써요. 한 층에서 바닥 칸을 칠하거나 지우고 칸 수를 바꾸면 다른 층도 같이 바뀌어요. 새로 생긴 칸은 그 층에서 가장 많이 쓴 바닥 그림으로 깔려요. 벽과 물건은 층마다 따로예요.</p>`;
   h += `<div class="row"><span>칸 늘리기</span><div class="btns"><input type="number" id="growN" value="${growN}" min="1" max="100" style="width:56px">${[['up', '위'], ['left', '왼쪽'], ['right', '오른쪽'], ['down', '아래']].map(([sd, lb]) => `<button data-act="grow" data-side="${sd}">${lb}으로</button>`).join('')}</div></div>`;
   h += `<p class="note">고른 쪽으로 빈 칸을 늘려요. 위·왼쪽으로 늘리면 그려 둔 바닥·벽·물건·계단·조명이 같이 옮겨지고, 게임 데이터의 시작 위치도 게임이 같이 옮겨요${fm.planOffset ? ` (지금까지 옮긴 거리: 평면 ${fm.planOffset.x}, ${fm.planOffset.y})` : ''}.</p>`;
   if (room) h += `<div class="btns"><button data-act="delRoom" class="danger">이 방 삭제</button></div>`;
@@ -2984,7 +2998,7 @@ sBody.addEventListener('click', e => {
   if (act === 'footBrush') { footBrush = +t.dataset.n; renderSide(); dirty = true; }
   if (act === 'footAuto') { const it = F().items.find(i => i.uid === sel.uid), cells = autoFootCells(it); if (cells && !cells.length) toast('그림 아래에 칠할 칸이 없어 모양을 그대로 뒀어요'); else if (cells) { pushUndo(); setOwnFoot(it, cells); changed(); } }
   if (act === 'footSaveArt') { const it = F().items.find(i => i.uid === sel.uid); pushUndo(); const uses = saveArtFoot(it); changed(); toast(uses ? '그림 기본 모양으로 저장했어요' : '그림 기본 모양으로 저장했어요 · 이 물건은 지금 모양을 그대로 둬요'); }
-  if (act === 'grow') { growN = Math.max(1, Math.min(100, Math.round(+$('growN').value) || growN)); pushUndo(); growMap(F(), t.dataset.side, growN); changed(); renderTabs(); fit(); toast(`${{ up: '위', left: '왼쪽', right: '오른쪽', down: '아래' }[t.dataset.side]}으로 ${growN}칸 늘렸어요 · 되돌리기 가능`); }
+  if (act === 'grow') { growN = Math.max(1, Math.min(100, Math.round(+$('growN').value) || growN)); pushUndo(); for (const g of isRoom(F()) ? [F()] : buildingFloors()) growMap(g, t.dataset.side, growN); changed(); renderTabs(); fit(); toast(`${isRoom(F()) ? '' : '건물 층 모두 '}${{ up: '위', left: '왼쪽', right: '오른쪽', down: '아래' }[t.dataset.side]}으로 ${growN}칸 늘렸어요 · 되돌리기 가능`); }
   if (act === 'turn') { const it = F().items.find(i => i.uid === sel.uid), ts = turnSet(asset(it.asset)); if (ts && ts.sibs[t.dataset.dir] && ts.dir !== t.dataset.dir) { pushUndo(); turnItem(it, t.dataset.dir); changed(); } }
   if (act === 'footRevert') { const it = F().items.find(i => i.uid === sel.uid); pushUndo(); dropOwnFoot(it); changed(); }
   if (act === 'footClear') { const it = F().items.find(i => i.uid === sel.uid); if (footOffsets(it).length || it.footCells?.length) { pushUndo(); setOwnFoot(it, []); changed(); } }
@@ -3121,7 +3135,7 @@ sBody.addEventListener('change', e => {
   if (t.dataset.ashadow) { const a = asset(sel.id); pushUndo(); a.shadow = t.checked; changed(); return; }
   if (t.dataset.asgroup) { setGroup(asset(sel.id), t.value); return; }
   if (t.dataset.as) { const a = asset(sel.id); pushUndo(); if (t.dataset.as === 'file') a.file = uniqueFile(slug(t.value) || a.file); else a.label = t.value || a.label; a.temp = t.dataset.as === 'file' ? a.temp : a.temp; changed(); return; }
-  if (t.dataset.floor) { pushUndo(); const f = F(), k = t.dataset.floor; if (k === 'name') f.name = t.value || f.name; else f[k] = Math.max(4, Math.min(300, Math.round(+t.value) || f[k])); changed(); renderTabs(); }
+  if (t.dataset.floor) { pushUndo(); const f = F(), k = t.dataset.floor; if (k === 'name') f.name = t.value || f.name; else { const n = Math.max(4, Math.min(300, Math.round(+t.value) || f[k])); for (const g of isRoom(f) ? [f] : buildingFloors()) g[k] = n; } changed(); renderTabs(); }   // building floors share their size
 });
 $('upIn').onchange = async e => {
   const files = [...e.target.files]; e.target.value = ''; if (!files.length) return;
