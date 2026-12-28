@@ -2813,6 +2813,7 @@ function renderItem() {
   h += `<div class="h">정보</div>`;
   h += `<div class="row"><span>이름</span><input type="text" data-it="name" value="${esc(it.name)}"></div>`;
   h += `<div class="row"><span>id</span><input type="text" data-it="id" value="${esc(it.id)}"></div>`;
+  if (kind === 'wallitem' && !isDoor(it)) h += `<p class="note">id를 게임의 조사 물건 id(예: <code>clockshop_front</code>)로 바꾸면, 게임에서 이 그림을 눌러 그 물건을 조사해요. 기자는 이 벽면 앞 바닥으로 걸어와요.</p>`;   // 2026-12-28
   h += `<div class="row"><span>발 위치</span><div class="pair"><input type="number" data-it="x" value="${it.x}"><input type="number" data-it="y" value="${it.y}"></div></div>`;
   h += `<div class="row"><span>크기</span><select data-it="scale">${[0.25, 0.5, 0.75, 1, 1.25, 1.5, 2].map(v => `<option value="${v}" ${+it.scale === v ? 'selected' : ''}>${v * 100}%</option>`).join('')}${[0.25, 0.5, 0.75, 1, 1.25, 1.5, 2].includes(+it.scale) ? '' : `<option selected value="${it.scale}">${Math.round(it.scale * 100)}%</option>`}</select></div>`;
   const ts = kind === 'prop' ? turnSet(a) : null;
