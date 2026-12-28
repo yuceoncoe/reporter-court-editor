@@ -252,6 +252,13 @@ const SKY_PHASES = [
   { label: '3 · 15:00', azimuth: 72, elevation: 24, color: '#ffa861', energy: 1.1, lift: 1, dim: 0.66, tint: [1, 0.94, 1.04], day: '#87859c' },
   { label: '4 · 18:00', azimuth: 72, elevation: 10, color: '#8ca6e6', energy: 0, lift: 0, dim: 0.9, tint: [0.85, 1.1, 1.5] },
 ];
+// Floors with a look of their own: FieldLightTuning.floor_looks (assets/data/field/field_light_hall.tres for floor1). Keep in step.
+const FLOOR_LOOKS = { floor1: [
+  { label: '1 · 09:00', azimuth: 56, elevation: 27, color: '#ffe3ad', energy: 1.1, lift: 1, day: '#9e949e' },
+  { label: '2 · 12:30', azimuth: 66, elevation: 34, color: '#fff0c7', energy: 1.1, lift: 1, day: '#9e949e' },
+  { label: '3 · 15:00', azimuth: 74, elevation: 17, color: '#ffa861', energy: 1.15, lift: 1, dim: 0.8, tint: [1, 0.94, 1.04], day: '#9e949e' },
+  { label: '4 · 18:00', azimuth: 72, elevation: 10, color: '#8ca6e6', energy: 0, lift: 0, dim: 0.8, tint: [0.98, 1, 1.25] },
+] };
 // FieldLightTuning.daylight_ambient: the colour a phase's lift (phase_ambient_lift) blends the floor's ambient toward.
 const DAYLIGHT_AMBIENT = '#f2f0e8';
 function ambientFor(f, sun) {   // FieldLighting.ambient_for_phase
@@ -287,7 +294,7 @@ function uprightScale() {   // FieldLighting.upright_scale_of: screen px of upri
 const planToScreen = (px, py) => ({ x: TW() / 2 + (px - py) * TW() / 2 / PLAN_CELL, y: (px + py) * TH() / 2 / PLAN_CELL });
 const screenToPlan = (sx, sy) => { const a = (sx - TW() / 2) / (TW() / 2 / PLAN_CELL), b = sy / (TH() / 2 / PLAN_CELL); return { x: (a + b) / 2, y: (b - a) / 2 }; };
 function sunOf(phase, f = F()) {   // FieldLighting.sun_for_phase
-  const T = f && f.roof === false ? SKY_PHASES : SUN_PHASES, s = T[Math.min(T.length, Math.max(1, phase)) - 1];
+  const T = (f && FLOOR_LOOKS[f.key]) || (f && f.roof === false ? SKY_PHASES : SUN_PHASES), s = T[Math.min(T.length, Math.max(1, phase)) - 1];
   const az = s.azimuth * Math.PI / 180, el = Math.min(89, Math.max(1, s.elevation)) * Math.PI / 180;
   const dir = [Math.cos(az), Math.sin(az)], o = planToScreen(0, 0), e = planToScreen(dir[0], dir[1]), l = Math.hypot(e.x - o.x, e.y - o.y);
   return { ...s, dir, screenDir: [(e.x - o.x) / l, (e.y - o.y) / l], rise: uprightScale() * Math.tan(el) };
