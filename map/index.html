@@ -244,10 +244,18 @@ const SUN_PHASES = [
   { label: '3 · 15:00', azimuth: 72, elevation: 18, color: '#ffad61', energy: 0.55, lift: 0.15 },
   { label: '4 · 18:00', azimuth: 72, elevation: 10, color: '#8ca6e6', energy: 0, lift: 0, dim: 0.7, tint: [0.85, 0.92, 1.1] },   // night: no sun
 ];
+// The same for a floor under a skylight (지붕 off): FieldLightTuning.skylight
+// (assets/data/field/field_light_skylight.tres). Keep in step.
+const SKY_PHASES = [
+  { label: '1 · 09:00', azimuth: 52, elevation: 42, color: '#ffe3ad', energy: 1.45, lift: 1, dim: 0.9, day: '#87859c' },
+  { label: '2 · 12:30', azimuth: 62, elevation: 54, color: '#fff0c7', energy: 1.4, lift: 1, day: '#87859c' },
+  { label: '3 · 15:00', azimuth: 72, elevation: 24, color: '#ffa861', energy: 1.1, lift: 1, dim: 0.66, tint: [1, 0.94, 1.04], day: '#87859c' },
+  { label: '4 · 18:00', azimuth: 72, elevation: 10, color: '#8ca6e6', energy: 0, lift: 0, dim: 0.9, tint: [0.85, 1.1, 1.5] },
+];
 // FieldLightTuning.daylight_ambient: the colour a phase's lift (phase_ambient_lift) blends the floor's ambient toward.
 const DAYLIGHT_AMBIENT = '#f2f0e8';
 function ambientFor(f, sun) {   // FieldLighting.ambient_for_phase
-  const a = hexRgb(f.ambient || '#ffffff'), d = hexRgb(DAYLIGHT_AMBIENT), t = Math.min(1, Math.max(0, sun.lift || 0));
+  const a = hexRgb(f.ambient || '#ffffff'), d = hexRgb(sun.day || DAYLIGHT_AMBIENT), t = Math.min(1, Math.max(0, sun.lift || 0));
   return '#' + a.map((v, i) => Math.round(Math.min(255, (v + (d[i] - v) * t) * (sun.dim ?? 1) * (sun.tint ? sun.tint[i] : 1))).toString(16).padStart(2, '0')).join('');
 }
 // Sun shadows (SunShadowBake, canvas_sun_bake): a height map of the floor in the plan (walls,
@@ -278,8 +286,8 @@ function uprightScale() {   // FieldLighting.upright_scale_of: screen px of upri
 }
 const planToScreen = (px, py) => ({ x: TW() / 2 + (px - py) * TW() / 2 / PLAN_CELL, y: (px + py) * TH() / 2 / PLAN_CELL });
 const screenToPlan = (sx, sy) => { const a = (sx - TW() / 2) / (TW() / 2 / PLAN_CELL), b = sy / (TH() / 2 / PLAN_CELL); return { x: (a + b) / 2, y: (b - a) / 2 }; };
-function sunOf(phase) {   // FieldLighting.sun_for_phase
-  const s = SUN_PHASES[Math.min(SUN_PHASES.length, Math.max(1, phase)) - 1];
+function sunOf(phase, f = F()) {   // FieldLighting.sun_for_phase
+  const T = f && f.roof === false ? SKY_PHASES : SUN_PHASES, s = T[Math.min(T.length, Math.max(1, phase)) - 1];
   const az = s.azimuth * Math.PI / 180, el = Math.min(89, Math.max(1, s.elevation)) * Math.PI / 180;
   const dir = [Math.cos(az), Math.sin(az)], o = planToScreen(0, 0), e = planToScreen(dir[0], dir[1]), l = Math.hypot(e.x - o.x, e.y - o.y);
   return { ...s, dir, screenDir: [(e.x - o.x) / l, (e.y - o.y) / l], rise: uprightScale() * Math.tan(el) };
@@ -2688,7 +2696,7 @@ function lightPaletteHTML() {
   h += `<div class="row"><span>주광 세기</span><input type="number" data-floorkey="keyEnergy" value="${f.keyEnergy}" step="0.05" min="0" max="2"></div>`;
   h += `<p class="note">그림에는 빛을 그리지 않아요(아트 바이블 원칙 2). 층 전체의 기본 빛은 이 주광이고, 노멀맵이 있는 그림은 왼쪽 위가 밝게 맺혀요. 0이면 끕니다.</p>`;
   h += `<div class="h">해와 그림자</div>`;
-  h += `<div class="row"><span>지붕(실내)</span><label><input type="checkbox" data-floorroof="1" ${f.roof !== false ? 'checked' : ''}> 이 층은 실내예요: 벽 높이에 지붕이 덮여 해는 창문으로만 들어와요</label></div>`;
+  h += `<div class="row"><span>지붕(실내)</span><label><input type="checkbox" data-floorroof="1" ${f.roof !== false ? 'checked' : ''}> 이 층은 실내예요: 벽 높이에 지붕이 덮여 해는 창문으로만 들어와요. 끄면 천창 아래예요: 해가 위에서 바로 들어와 바닥이 빛과 그늘로 나뉘어요</label></div>`;
   h += `<p class="note">끄면 바깥처럼 지붕이 없어서 해가 벽 위로 넘어와요. 벽·물건의 그림자는 둘 다 엔진이 계산해요(바닥·벽·물건·사람 위로 떨어짐).</p>`;
   h += `<div class="btns"><button data-act="lightPreview" class="${lightPreview ? 'on' : ''}">조명 미리보기 ${lightPreview ? '켬' : '끔'}</button></div>`;
   h += `<div class="row"><span>미리보기 시간대</span><div class="btns">${SUN_PHASES.map((p, i) => `<button data-act="previewPhase" data-p="${i + 1}" class="${previewPhase === i + 1 ? 'on' : ''}">${esc(p.label)}</button>`).join('')}</div></div>`;
