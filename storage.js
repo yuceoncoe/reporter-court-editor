@@ -632,8 +632,38 @@ window.EditorStorage = (() => {
       throw new Error("GitHub에 저장하지 못했어요. 새로고침 후 다시 시도해 주세요.");
     }
 
+    // 창을 연 뒤 다른 곳에서 바뀐 데이터 파일을 받아, 이번 수정만 최신 내용 위에 얹게 한다.
+    // 같은 항목을 양쪽에서 고쳤으면 덮어쓰지 않고 멈춘다.
+    async _pullChangedFiles(rels, payload) {
+      const ref = await this._fetchFreshRef();
+      if (ref.object.sha === this.headCommitSha) return;
+      const commit = await this._api(`/git/commits/${ref.object.sha}`);
+      const tree = await this._api(`/git/trees/${commit.tree.sha}?recursive=1`);
+      const latest = new Map();
+      for (const item of tree.tree || []) {
+        if (item.type !== "blob" || !rels.has(item.path)) continue;
+        const text = await this._fetchBlobText(item.sha);
+        if (text !== this.fileMap.get(item.path)) latest.set(item.path, text);
+      }
+      const rawOf = (text, edit) => {
+        const doc = new window.TresCore.TresDocument(text || "");
+        const sec = edit.section === "__resource__" ? doc.getResource() : doc.getSubResource(edit.section);
+        return sec ? sec.getRaw(edit.prop.split(":")[0]) : undefined;
+      };
+      for (const edit of payload.field_edits || []) {
+        if (!latest.has(edit.file)) continue;
+        if (rawOf(this.fileMap.get(edit.file), edit) !== rawOf(latest.get(edit.file), edit)) {
+          throw new Error("그사이 다른 곳에서 같은 항목을 먼저 고쳐서 저장을 멈췄어요. 새로고침하면 수정은 그대로 남아요. '변경사항'을 확인한 뒤 다시 저장해 주세요.");
+        }
+      }
+      for (const [rel, text] of latest) this.fileMap.set(rel, text);
+    }
+
     async saveEdits(payload, commitMessage) {
-      const changed = window.TresCore.computeUpdatedFiles(this.fileMap, payload);
+      let changed = window.TresCore.computeUpdatedFiles(this.fileMap, payload);
+      if (changed.size === 0) return { saved_files: [], backup_id: null };
+      await this._pullChangedFiles(new Set(changed.keys()), payload);
+      changed = window.TresCore.computeUpdatedFiles(this.fileMap, payload);
       if (changed.size === 0) return { saved_files: [], backup_id: null };
 
       const updates = [];

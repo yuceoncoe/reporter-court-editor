@@ -2659,9 +2659,10 @@ window.TresCore = (() => {
       return `${prefix}${String(max + 1).padStart(2, "0")}`;
     },
     // 줄 수에 맞춘 id. 없거나 겹치거나 다른 대사에서 복사된 id는 새로 만든다.
-    fit(ids, count, prefix, used = []) {
+    // 화면과 저장이 같은 id를 내야 하므로 줄과 저장된 id만 보고 정한다.
+    fit(ids, count, prefix) {
       const out = [];
-      const all = new Set([...ids, ...used]);
+      const all = new Set(ids);
       for (let i = 0; i < count; i++) {
         let id = ids[i] || "";
         if (!id.startsWith(prefix) || out.includes(id)) {

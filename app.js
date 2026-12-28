@@ -646,7 +646,7 @@
       const prefixes = TresCore.lineIds.questionPrefixes(person.id, q.id);
       const read = (prop) => {
         const texts = getFieldValue(file, q.sub_id, prop, q[prop] || []) || [];
-        const ids = TresCore.lineIds.fit(getFieldValue(file, q.sub_id, `${prop}_ids`, q[`${prop}_ids`] || []), texts.length, prefixes[prop], usedLineIds());
+        const ids = TresCore.lineIds.fit(getFieldValue(file, q.sub_id, `${prop}_ids`, q[`${prop}_ids`] || []), texts.length, prefixes[prop]);
         return texts.map((t, i) => ({ id: ids[i], text: String(t).replace(/^나: /, ""), me: String(t).startsWith("나: "), name: rec.personName })).filter((l) => l.text.trim());
       };
       groups.push({ caption: `${rec.personName} · 녹음되는 질문과 답`, lines: [{ id: TresCore.lineIds.labelId(person.id, q.id), text: rec.label, me: true }, ...read("lines")] });
@@ -1835,7 +1835,7 @@
     idPrefix = "",
   }) {
     const idsProp = `${prop}_ids`;
-    const idsNow = () => TresCore.lineIds.fit(getFieldValue(file, section, idsProp, ids), getFieldValue(file, section, prop, origArr).length, idPrefix, usedLineIds());
+    const idsNow = () => TresCore.lineIds.fit(getFieldValue(file, section, idsProp, ids), getFieldValue(file, section, prop, origArr).length, idPrefix);
     const setIds = (next) => setFieldValue(file, section, idsProp, next, ids, "string_array", "PackedStringArray", { delete_if_empty: true, auto: true });
     const shakeProp = `${prop}_shake`;
     const marksNow = () => getFieldValue(file, section, shakeProp, shake);
