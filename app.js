@@ -381,7 +381,7 @@
 
   function getDirtyCount() {
     return (
-      state.pendingEdits.size +
+      Array.from(state.pendingEdits.values()).filter((e) => !e.auto).length +
       state.structuralOps.filter((op) => !op.part_of_move).length +
       state.newClues.length +
       (isPhotoRegionsDirty() ? 1 : 0)
@@ -622,6 +622,90 @@
       }
     }
     return out;
+  }
+
+  // 면담의 정답으로 고른 녹음 대사의 id. 지운 대사의 id를 새 대사에 다시 쓰지 않게 해요.
+  function usedLineIds() {
+    const out = [];
+    for (const sess of (state.data.interviews && state.data.interviews.sessions) || []) {
+      for (const st of sess.statements) {
+        for (const ch of st.challenges || []) out.push(...getFieldValue(sess.file, ch.sub_id, "correct_lines", ch.correct_lines || []));
+      }
+    }
+    return out;
+  }
+
+  // 녹음 하나에 담기는 대사 전부: 기자의 질문, 답변, 때에 따라 바뀌는 답변
+  // [{caption, lines: [{id, text, me}]}]. 녹음이 아니면 빈 목록
+  function recordingLineGroups(clueId) {
+    const groups = [];
+    if (!clueId) return groups;
+    for (const rec of getFieldRecordings().filter((r) => r.presentId === clueId)) {
+      const { q, person } = rec;
+      const file = rec.floor.file;
+      const prefixes = TresCore.lineIds.questionPrefixes(person.id, q.id);
+      const read = (prop) => {
+        const texts = getFieldValue(file, q.sub_id, prop, q[prop] || []) || [];
+        const ids = TresCore.lineIds.fit(getFieldValue(file, q.sub_id, `${prop}_ids`, q[`${prop}_ids`] || []), texts.length, prefixes[prop], usedLineIds());
+        return texts.map((t, i) => ({ id: ids[i], text: String(t).replace(/^나: /, ""), me: String(t).startsWith("나: "), name: rec.personName })).filter((l) => l.text.trim());
+      };
+      groups.push({ caption: `${rec.personName} · 녹음되는 질문과 답`, lines: [{ id: TresCore.lineIds.labelId(person.id, q.id), text: rec.label, me: true }, ...read("lines")] });
+      if (q.has_variant) groups.push({ caption: "다른 시간대의 답변 (그때 물어봐야 녹음돼요)", lines: read("variant_lines") });
+      if (q.has_post_clue) groups.push({ caption: "증거를 얻은 뒤의 답변 (그때 물어봐야 녹음돼요)", lines: read("post_clue_lines") });
+    }
+    return groups.filter((g) => g.lines.length);
+  }
+
+  // 녹음이 정답일 때: 그 대화의 모든 대사에서 정답 대사를 고른다 (여러 개 가능)
+  function createRecordingLinePicker(sess, ch, clueId) {
+    const groups = recordingLineGroups(clueId);
+    const all = groups.flatMap((g) => g.lines);
+    const box = el("div", { class: "cut-preview line-pick" });
+    box.dataset.fkey = editKey(sess.file, ch.sub_id, "correct_lines");
+    const chosenNow = () => getFieldValue(sess.file, ch.sub_id, "correct_lines", ch.correct_lines || []);
+    const store = (on) => {
+      const next = all.map((l) => l.id).filter((id) => on.has(id));
+      setFieldValue(sess.file, ch.sub_id, "correct_lines", next, ch.correct_lines || [], "string_array", "PackedStringArray", { delete_if_empty: true });
+      draw();
+    };
+    const draw = () => {
+      const on = new Set(chosenNow());
+      const lost = on.size > 0 && !all.some((l) => on.has(l.id));
+      box.classList.toggle("field-dirty", isFieldDirty(sess.file, ch.sub_id, "correct_lines"));
+      box.replaceChildren(
+        el("div", { class: "cut-title", text: "정답 대사 고르기 (correct_lines) — 여러 개 고를 수 있어요" }),
+        el("div", {
+          class: `cut-caption${lost ? " line-pick-lost" : ""}`,
+          text: lost
+            ? "⚠ 정답으로 골라 둔 대사가 지워졌어요. 다시 골라 주세요."
+            : on.size
+            ? "✓ 표시한 대사 중 하나에 밑줄을 그으면 정답이에요."
+            : "아직 고르지 않았어요. 이대로면 밑줄 없이 이 녹음만 내도 정답이에요.",
+        }),
+        ...groups.flatMap((g) => [
+          el("div", { class: "cut-caption", text: g.caption }),
+          ...g.lines.map((l) =>
+            el("button", {
+              type: "button",
+              class: `line-pick-row${on.has(l.id) ? " on" : ""}${l.me ? " me" : ""}`,
+              "aria-pressed": on.has(l.id) ? "true" : "false",
+              title: l.id,
+              onClick: () => {
+                if (on.has(l.id)) on.delete(l.id);
+                else on.add(l.id);
+                store(on);
+              },
+            }, [
+              el("span", { class: "line-pick-mark", text: on.has(l.id) ? "✓" : "" }),
+              el("span", { class: "line-pick-name", text: l.me ? "나" : l.name }),
+              el("span", { class: "line-pick-text", text: l.text }),
+            ])
+          ),
+        ])
+      );
+    };
+    draw();
+    return box;
   }
 
   // 아직 id가 없는 질문에 제시용 녹음 id(record_id)를 붙임. 현장 진행에는 영향 없음.
@@ -1747,7 +1831,12 @@
     allowAddRemove = true,
     onAfterChange = null,
     shake, // 저장된 표시(0부터 센 줄 번호 목록). 주면 줄마다 [흔들림·진동] 체크가 붙어요
+    ids, // 저장된 대사 id 목록. 주면 줄을 더하고 지울 때 id가 줄을 따라가요
+    idPrefix = "",
   }) {
+    const idsProp = `${prop}_ids`;
+    const idsNow = () => TresCore.lineIds.fit(getFieldValue(file, section, idsProp, ids), getFieldValue(file, section, prop, origArr).length, idPrefix, usedLineIds());
+    const setIds = (next) => setFieldValue(file, section, idsProp, next, ids, "string_array", "PackedStringArray", { delete_if_empty: true, auto: true });
     const shakeProp = `${prop}_shake`;
     const marksNow = () => getFieldValue(file, section, shakeProp, shake);
     const setMarks = (next) =>
@@ -1770,6 +1859,7 @@
         onClick: () => {
           setFieldValue(file, section, prop, [...origArr], origArr, "string_array", arrayKind);
           if (shake) setMarks(shake);
+          if (ids) setIds(ids);
           if (onAfterChange) onAfterChange([...origArr]);
           renderList();
         },
@@ -1782,7 +1872,9 @@
             type: "button",
             onClick: () => {
               const next = [...currentArr, ""];
+              const lineIdsBefore = ids ? idsNow() : null;
               setFieldValue(file, section, prop, next, origArr, "string_array", arrayKind);
+              if (ids) setIds([...lineIdsBefore, TresCore.lineIds.next(idPrefix, [...lineIdsBefore, ...ids, ...usedLineIds()])]);
               if (onAfterChange) onAfterChange(next);
               renderList();
             },
@@ -1797,6 +1889,7 @@
       );
 
       const listEl = el("div", { class: "line-list" });
+      const shownIds = ids ? idsNow() : [];
       currentArr.forEach((lineText, idx) => {
         const ci = formatCounter(lineText, limit);
         const counterEl = el("span", { class: ci.cls, text: ci.text });
@@ -1828,8 +1921,10 @@
               title: "이 줄 삭제",
               onClick: () => {
                 const next = [...getFieldValue(file, section, prop, origArr)];
+                const lineIdsLeft = ids ? idsNow().filter((_, i) => i !== idx) : null;
                 next.splice(idx, 1);
                 setFieldValue(file, section, prop, next, origArr, "string_array", arrayKind);
+                if (ids) setIds(lineIdsLeft);
                 // 지운 줄 뒤의 표시는 한 줄씩 당겨서 원래 줄에 붙어 있게 해요
                 if (shake) setMarks(marksNow().filter((i) => i !== idx).map((i) => (i > idx ? i - 1 : i)));
                 renderList();
@@ -1847,6 +1942,7 @@
             el("div", { class: "line-item-body" }, [
               ta,
               el("div", { class: "field-meta", style: "margin-top:3px; justify-content:flex-end;" }, [
+                shownIds[idx] ? el("span", { class: "line-id", text: shownIds[idx], title: "이 대사의 id. 글을 고쳐도 바뀌지 않아요." }) : null,
                 shake
                   ? createShakeCheck(`${editKey(file, section, shakeProp)}|${idx}`, marksNow().includes(idx), (on) => {
                       const others = marksNow().filter((i) => i !== idx);
@@ -3111,6 +3207,8 @@
                 label: "시간대 전환 전 기자 독백 (transition_lines)",
                 original: ph.transition_lines || [],
                 shake: ph.transition_lines_shake,
+            ids: ph.transition_lines_ids || [],
+            idPrefix: `${ph.sub_id}-l`,
               }),
               createTextField({
                 file: tl.file,
@@ -3142,6 +3240,8 @@
                 label: "마지막 원고지를 마친 뒤 기자 독백 (final_lines)",
                 original: tl.final_lines || [],
                 shake: tl.final_lines_shake,
+            ids: tl.final_lines_ids || [],
+            idPrefix: "final-l",
               }),
             ]),
           ])
@@ -3174,6 +3274,8 @@
                 label: "장면 대사 (lines)",
                 original: cs.lines,
                 shake: cs.lines_shake,
+            ids: cs.lines_ids || [],
+            idPrefix: `${cs.sub_id}-l`,
               }),
               createTextField({
                 file: tl.file,
@@ -3236,6 +3338,8 @@
             label: "첫인사 대사 (greeting_lines)",
             original: p.greeting_lines,
             shake: p.greeting_lines_shake,
+            ids: p.greeting_lines_ids || [],
+            idPrefix: `${p.id}_greeting-l`,
           }),
           createTextField({
             file: floor.file,
@@ -3253,6 +3357,8 @@
             label: "잠시 자리 비울 때 (leave_lines)",
             original: p.leave_lines,
             shake: p.leave_lines_shake,
+            ids: p.leave_lines_ids || [],
+            idPrefix: `${p.id}_leave-l`,
           }),
           createArrayField({
             file: floor.file,
@@ -3261,6 +3367,8 @@
             label: "모든 질문 완료 후 작별 (farewell_lines)",
             original: p.farewell_lines,
             shake: p.farewell_lines_shake,
+            ids: p.farewell_lines_ids || [],
+            idPrefix: `${p.id}_farewell-l`,
           }),
           createTextField({
             file: floor.file,
@@ -3314,6 +3422,8 @@
               label: "답변 대사 (lines)",
               original: q.lines,
               shake: q.lines_shake,
+            ids: q.lines_ids || [],
+            idPrefix: TresCore.lineIds.questionPrefixes(p.id, q.id).lines,
             }),
             createClueEvidencePicker({
               file: floor.file,
@@ -3330,6 +3440,8 @@
                   label: "다른 시간대의 답변 (variant_lines)",
                   original: q.variant_lines,
                   shake: q.variant_lines_shake,
+            ids: q.variant_lines_ids || [],
+            idPrefix: TresCore.lineIds.questionPrefixes(p.id, q.id).variant_lines,
                 })
               : null,
             q.has_post_clue
@@ -3340,6 +3452,8 @@
                   label: "증거를 얻은 뒤의 답변 (post_clue_lines)",
                   original: q.post_clue_lines,
                   shake: q.post_clue_lines_shake,
+            ids: q.post_clue_lines_ids || [],
+            idPrefix: TresCore.lineIds.questionPrefixes(p.id, q.id).post_clue_lines,
                 })
               : null,
           ]);
@@ -3431,6 +3545,8 @@
             label: "조사했을 때 (lines)",
             original: obj.lines,
             shake: obj.lines_shake,
+            ids: obj.lines_ids || [],
+            idPrefix: `${obj.id}-l`,
           }),
           createTextField({
             file: floor.file,
@@ -3491,6 +3607,8 @@
                     label: "조사한 뒤 이어지는 대사 (result_lines)",
                     original: st.result_lines,
                     shake: st.result_lines_shake,
+            ids: st.result_lines_ids || [],
+            idPrefix: `${st.sub_id}-l`,
                   })
                 : null,
             ])
@@ -3569,6 +3687,8 @@
         label: "찍고 나서 기자 혼잣말 (비우면 없음)",
         original: sh.monologue_lines,
         shake: sh.monologue_lines_shake,
+            ids: sh.monologue_lines_ids || [],
+            idPrefix: `${sh.sub_id}-l`,
       }),
     ]);
   }
@@ -4868,6 +4988,12 @@
               setFieldValue(sess.file, ch.sub_id, "point_id", "", ch.point_id || "", "string_name", "PackedStringArray", { delete_if_empty: true });
               showToast("증거가 바뀌어서 정답 대목을 비웠어요.", "ok");
             }
+            const lines = getFieldValue(sess.file, ch.sub_id, "correct_lines", ch.correct_lines || []);
+            const known = new Set(recordingLineGroups(next).flatMap((g) => g.lines.map((l) => l.id)));
+            if (lines.length && !lines.some((id) => known.has(id))) {
+              setFieldValue(sess.file, ch.sub_id, "correct_lines", [], ch.correct_lines || [], "string_array", "PackedStringArray", { delete_if_empty: true });
+              showToast("증거가 바뀌어서 정답 대사를 비웠어요.", "ok");
+            }
             renderWorkspace();
           },
         });
@@ -4892,6 +5018,9 @@
           const other = points.find((x) => x.id === curPointId);
           pointOpts.push({ value: curPointId, label: `⚠ 다른 증거의 대목: ${shortText(other ? other.text : curPointId, 22)}` });
         }
+        // 녹음은 대화의 모든 대사에서 정답 대사를 고른다
+        const isRecording = recordingLineGroups(curClueId).length > 0;
+        if (isRecording) resolveChildren.push(createRecordingLinePicker(sess, ch, curClueId));
         if (mine.length || curPointId) {
           resolveChildren.push(
             createSelectField({
@@ -4905,7 +5034,7 @@
               onAfterChange: () => renderWorkspace(),
             })
           );
-        } else if (curClueId) {
+        } else if (curClueId && !isRecording) {
           resolveChildren.push(el("div", { class: "fold-hint", text: "이 증거에는 짚을 대목이 없어서 증거만 내면 돼요. 대목은 '사진 핵심 부분'이나 '다시 볼 기록'에서 만들어요." }));
         }
         // 메모 문구 고르기 (Story 247)
@@ -9751,6 +9880,11 @@
           if (!quizLike) {
             const clue = getFieldValue(sess.file, ch.sub_id, "clue_id", ch.clue_id || "");
             const report = (text) => problems.push({ sessionIdx, session: sess.title, stmt: st, text, fold: "resolve" });
+            const picked = getFieldValue(sess.file, ch.sub_id, "correct_lines", ch.correct_lines || []);
+            if (picked.length) {
+              const known = new Set(recordingLineGroups(clue).flatMap((g) => g.lines.map((l) => l.id)));
+              if (!picked.some((id) => known.has(id))) report(`진술 ${st.id}의 정답으로 골라 둔 녹음 대사가 지워졌어요. 정답 대사를 다시 골라 주세요.`);
+            }
             if (!clue) report(`진술 ${st.id}의 정답 증거를 아직 고르지 않았어요.`);
             const point = getFieldValue(sess.file, ch.sub_id, "point_id", ch.point_id || "");
             const owner = point && clue ? evidencePoints().find((x) => x.id === point) : null;

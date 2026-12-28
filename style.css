@@ -2483,3 +2483,14 @@ button.cut-chip { cursor: pointer; }
 @media (max-width: 860px) {
   .score-add { min-height: 36px; }
 }
+
+/* 대사 id · 녹음의 정답 대사 고르기 */
+.line-id { font-size: 11px; color: var(--ink-muted); margin-right: auto; user-select: all; }
+.line-pick { display: flex; flex-direction: column; gap: 4px; }
+.line-pick-lost { color: #a33327; font-weight: 600; }
+.line-pick-row { display: flex; align-items: flex-start; gap: 8px; width: 100%; text-align: left; padding: 8px 10px; min-height: 40px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; font-size: 14px; line-height: 1.5; cursor: pointer; }
+.line-pick-row.on { background: var(--ok-soft); border-color: #7cc096; }
+.line-pick-mark { flex: 0 0 16px; font-weight: 700; color: #2c7a4b; }
+.line-pick-name { flex: 0 0 auto; min-width: 44px; font-size: 12px; line-height: 1.75; font-weight: 700; color: var(--ink-muted); }
+.line-pick-row.me .line-pick-name { color: #2f6f9f; }
+.line-pick-text { flex: 1 1 0; min-width: 0; }

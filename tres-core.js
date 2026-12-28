@@ -710,9 +710,9 @@ window.TresCore = (() => {
                 label: qsec.getString("label"),
                 label_shake: qsec.getBool("label_shake"),
                 lines: qsec.getStringArray("lines")[0],
-                lines_shake: qsec.getIntArray("lines_shake"),
-                variant_lines_shake: qsec.getIntArray("variant_lines_shake"),
-                post_clue_lines_shake: qsec.getIntArray("post_clue_lines_shake"),
+                lines_shake: qsec.getIntArray("lines_shake"), lines_ids: qsec.getStringArray("lines_ids")[0],
+                variant_lines_shake: qsec.getIntArray("variant_lines_shake"), variant_lines_ids: qsec.getStringArray("variant_lines_ids")[0],
+                post_clue_lines_shake: qsec.getIntArray("post_clue_lines_shake"), post_clue_lines_ids: qsec.getStringArray("post_clue_lines_ids")[0],
                 variant_lines: qsec.getStringArray("variant_lines")[0],
                 post_clue_lines: qsec.getStringArray("post_clue_lines")[0],
                 has_variant: qsec.getRaw("variant_lines") !== null,
@@ -737,12 +737,12 @@ window.TresCore = (() => {
             intro_clue_path: doc.resolveExtPath(psec.getRaw("intro_clue")),
             greeting_lines: psec.getStringArray("greeting_lines")[0],
             leave_lines: psec.getStringArray("leave_lines")[0],
-            greeting_lines_shake: psec.getIntArray("greeting_lines_shake"),
-            leave_lines_shake: psec.getIntArray("leave_lines_shake"),
+            greeting_lines_shake: psec.getIntArray("greeting_lines_shake"), greeting_lines_ids: psec.getStringArray("greeting_lines_ids")[0],
+            leave_lines_shake: psec.getIntArray("leave_lines_shake"), leave_lines_ids: psec.getStringArray("leave_lines_ids")[0],
             resume_line: psec.getString("resume_line"),
             resume_line_shake: psec.getBool("resume_line_shake"),
             farewell_lines: psec.getStringArray("farewell_lines")[0],
-            farewell_lines_shake: psec.getIntArray("farewell_lines_shake"),
+            farewell_lines_shake: psec.getIntArray("farewell_lines_shake"), farewell_lines_ids: psec.getStringArray("farewell_lines_ids")[0],
             repeat_line: psec.getString("repeat_line"),
             repeat_line_shake: psec.getBool("repeat_line_shake"),
             questions,
@@ -768,7 +768,7 @@ window.TresCore = (() => {
                 line: ssec.getString("line"),
                 line_shake: ssec.getBool("line_shake"),
                 result_lines: ssec.getStringArray("result_lines")[0],
-                result_lines_shake: ssec.getIntArray("result_lines_shake"),
+                result_lines_shake: ssec.getIntArray("result_lines_shake"), result_lines_ids: ssec.getStringArray("result_lines_ids")[0],
                 has_result_lines: ssec.getRaw("result_lines") !== null,
               };
             })
@@ -778,7 +778,7 @@ window.TresCore = (() => {
             id: osec.getStringName("id", oid),
             display_name: osec.getString("display_name"),
             lines: osec.getStringArray("lines")[0],
-            lines_shake: osec.getIntArray("lines_shake"),
+            lines_shake: osec.getIntArray("lines_shake"), lines_ids: osec.getStringArray("lines_ids")[0],
             repeat_line: osec.getString("repeat_line"),
             repeat_line_shake: osec.getBool("repeat_line_shake"),
             empty_refill_line: osec.getString("empty_refill_line"),
@@ -801,12 +801,13 @@ window.TresCore = (() => {
     }
 
     const tlRel = fieldFiles.find((p) => (fileMap.get(p) || "").includes('script_class="FieldTimeline"')) || "assets/data/field/timeline.tres";
-    const timeline = { file: tlRel, phases: [], cutscenes: [], final_lines: [], final_lines_shake: [] };
+    const timeline = { file: tlRel, phases: [], cutscenes: [], final_lines: [], final_lines_shake: [], final_lines_ids: [] };
     const tlDoc = getDoc(tlRel);
     if (tlDoc) {
       const res = tlDoc.getResource();
       timeline.final_lines = res.getStringArray("final_lines")[0] || [];
       timeline.final_lines_shake = res.getIntArray("final_lines_shake");
+      timeline.final_lines_ids = res.getStringArray("final_lines_ids")[0];
       parseGdSubRefs(res.getRaw("phases")).forEach((pid) => {
         const sec = tlDoc.getSubResource(pid);
         if (sec) {
@@ -815,6 +816,7 @@ window.TresCore = (() => {
             time_label: sec.getString("time_label"),
             transition_lines: sec.getStringArray("transition_lines")[0],
             transition_lines_shake: sec.getIntArray("transition_lines_shake"),
+            transition_lines_ids: sec.getStringArray("transition_lines_ids")[0],
             card_line: sec.getString("card_line"),
             required_clues: scanQuotedStrings(sec.getRaw("required_clues") || ""),
           });
@@ -831,6 +833,7 @@ window.TresCore = (() => {
             speaker: sec.getString("speaker"),
             lines: sec.getStringArray("lines")[0],
             lines_shake: sec.getIntArray("lines_shake"),
+            lines_ids: sec.getStringArray("lines_ids")[0],
             photo_card_caption: sec.getString("photo_card_caption"),
           });
         }
@@ -910,6 +913,7 @@ window.TresCore = (() => {
           success_line: sec.getString("success_line"),
           monologue_lines: sec.getStringArray("monologue_lines")[0],
           monologue_lines_shake: sec.getIntArray("monologue_lines_shake"),
+          monologue_lines_ids: sec.getStringArray("monologue_lines_ids")[0],
           monologue_speaker: sec.getString("monologue_speaker"),
           stages: parseGdSubRefs(sec.getRaw("stages"))
             .map((tid) => {
@@ -1011,6 +1015,7 @@ window.TresCore = (() => {
                 is_quiz: quiz_options.length > 0,
                 point_id: csec.getStringName("point_id"),
                 correct_phrases: csec.getStringArray("correct_phrases")[0],
+                correct_lines: csec.getStringArray("correct_lines")[0],
               };
             })
             .filter(Boolean);
@@ -1593,7 +1598,7 @@ window.TresCore = (() => {
       "reveal_statement_id", "available_after_statement_id", "variant_until_clue",
       "return_clue", "appear_clue", "required_clues", "culprit_clue_id", "wrong_suspect_clue_id",
       "point_id", "correct_chip_id", "unlock_target", "paragraph_id", "axis",
-      "correct_phrases",
+      "correct_phrases", "correct_lines", ...LINE_ID_PROPS.map((prop) => `${prop}_ids`),
       "digit_syllables", "short_pause_marks", // 녹음 재생의 읽기 규칙이라 고칠 문구가 아니다
     ]);
 
@@ -2631,6 +2636,85 @@ window.TresCore = (() => {
     }
   }
 
+  // ---- 취재 대사 id (design/registry/id-scheme.md)
+  // 여러 줄 대사 P의 id는 옆 속성 P_ids에 같은 순서로 적는다. 글을 고쳐도 id는 그대로다.
+  const LINE_ID_PROPS = [
+    "lines", "variant_lines", "post_clue_lines", "greeting_lines", "leave_lines", "farewell_lines",
+    "result_lines", "transition_lines", "final_lines", "monologue_lines",
+  ];
+
+  const lineIds = {
+    // 질문의 답변마다 id 앞부분
+    questionPrefixes(personId, questionId) {
+      const base = `${personId}_${questionId}`;
+      return { lines: `${base}-l`, variant_lines: `${base}-v`, post_clue_lines: `${base}-p` };
+    },
+    labelId: (personId, questionId) => `${personId}_${questionId}-q`,
+    // used: 다시 쓰면 안 되는 id (지운 줄, 면담 정답에 남은 줄)
+    next(prefix, used) {
+      let max = 0;
+      for (const id of used) {
+        if (String(id).startsWith(prefix)) max = Math.max(max, parseInt(String(id).slice(prefix.length), 10) || 0);
+      }
+      return `${prefix}${String(max + 1).padStart(2, "0")}`;
+    },
+    // 줄 수에 맞춘 id. 없거나 겹치거나 다른 대사에서 복사된 id는 새로 만든다.
+    fit(ids, count, prefix, used = []) {
+      const out = [];
+      const all = new Set([...ids, ...used]);
+      for (let i = 0; i < count; i++) {
+        let id = ids[i] || "";
+        if (!id.startsWith(prefix) || out.includes(id)) {
+          id = lineIds.next(prefix, all);
+          all.add(id);
+        }
+        out.push(id);
+      }
+      return out;
+    },
+  };
+
+  // 문서 안의 대사 묶음: [{sec, prop, prefix}]
+  function lineIdTargets(doc) {
+    const out = [];
+    const add = (sec, prefixes) => {
+      for (const [prop, prefix] of Object.entries(prefixes)) out.push({ sec, prop, prefix });
+    };
+    const res = doc.getResource();
+    const subs = (sec, prop) => parseGdSubRefs(sec.getRaw(prop)).map((id) => doc.getSubResource(id)).filter(Boolean);
+    for (const p of subs(res, "people")) {
+      const pid = p.getStringName("id", p.id);
+      add(p, { greeting_lines: `${pid}_greeting-l`, leave_lines: `${pid}_leave-l`, farewell_lines: `${pid}_farewell-l` });
+      for (const q of subs(p, "questions")) add(q, lineIds.questionPrefixes(pid, q.getStringName("id", q.id)));
+    }
+    for (const o of subs(res, "objects")) {
+      add(o, { lines: `${o.getStringName("id", o.id)}-l` });
+      for (const st of subs(o, "phase_states")) add(st, { result_lines: `${st.id}-l` });
+    }
+    for (const ph of subs(res, "phases")) add(ph, { transition_lines: `${ph.id}-l` });
+    for (const cs of subs(res, "cutscenes")) add(cs, { lines: `${cs.id}-l` });
+    for (const sh of subs(res, "shots")) add(sh, { monologue_lines: `${sh.id}-l` });
+    add(res, { final_lines: "final-l" });
+    return out;
+  }
+
+  // 저장할 때 대사마다 id가 하나씩 있게 맞춘다
+  function fitLineIds(doc) {
+    for (const { sec, prop, prefix } of lineIdTargets(doc)) {
+      const count = sec.getRaw(prop) === null ? 0 : sec.getStringArray(prop)[0].length;
+      const key = `${prop}_ids`;
+      const now = sec.getRaw(key) === null ? [] : sec.getStringArray(key)[0];
+      if (!count) {
+        if (sec.getRaw(key) !== null) sec.deleteKey(key);
+        continue;
+      }
+      const fitted = lineIds.fit(now, count, prefix);
+      if (fitted.join("|") !== now.join("|")) sec.setStringArray(key, fitted);
+    }
+  }
+
+  const hasFieldLines = (rel) => rel.startsWith("assets/data/field/") || rel.startsWith("assets/data/photo/");
+
   function computeUpdatedFiles(fileMap, payload) {
     const docs = new Map();
     const newFiles = new Set();
@@ -2731,6 +2815,10 @@ window.TresCore = (() => {
     if (payload.photo_regions_update) {
       const doc = getDoc("assets/data/photo/photo_regions.tres");
       if (doc) applyPhotoRegionsUpdate(doc, payload.photo_regions_update.photos || []);
+    }
+
+    for (const [rel, doc] of docs.entries()) {
+      if (hasFieldLines(rel)) fitLineIds(doc);
     }
 
     const changed = new Map();
@@ -3176,6 +3264,12 @@ window.TresCore = (() => {
     createUnifiedDiff,
     exportCsv,
     parseCsvImport,
+    lineIds,
+    withLineIds(text) {
+      const doc = new TresDocument(text);
+      fitLineIds(doc);
+      return doc.serialize();
+    },
     interviewIds: {
       interviewResName,
       uniqueSubName,
