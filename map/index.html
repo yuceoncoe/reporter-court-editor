@@ -282,6 +282,7 @@ const FLOOR_LOOKS = { floor1: [
   { label: '3 · 15:00', azimuth: 74, elevation: 20, color: '#ffa861', energy: 1.9, lift: 1, dim: 0.86, tint: [1.02, 0.96, 1], day: '#a89e94' },
   { label: '4 · 18:00', azimuth: 72, elevation: 10, color: '#8ca6e6', energy: 0, lift: 0, dim: 0.9, tint: [0.95, 1, 1.15] },
 ] };
+FLOOR_LOOKS.room_shoe_shop = FLOOR_LOOKS.room_dress_shop = FLOOR_LOOKS.room_photo_studio;   // the shops share the studio's light (field_light_studio.tres)
 // FieldLightTuning.daylight_ambient: the colour a phase's lift (phase_ambient_lift) blends the floor's ambient toward.
 const DAYLIGHT_AMBIENT = '#f2f0e8';
 function ambientFor(f, sun) {   // FieldLighting.ambient_for_phase
