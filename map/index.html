@@ -288,6 +288,7 @@ function ambientFor(f, sun) {   // FieldLighting.ambient_for_phase
 // game (texel 8 plan units against 4) and reaches as far (steps × texel = 640 plan units).
 // The game (texel 2, floorCells off, soft window edges) draws finer edges than this preview.
 const SHADOW = { texel: 4, reach: 640, levels: [0, 45, 90, 135], keep: 0.25, crisp: true, step: 0.5, floorCells: true };
+const FLOOR_LEVELS = { room_mall_front: [0, 85, 170, 255] };   // a look's own_shadow_levels
 // Silhouette shadows of people and props on sunlit floor (SunSilhouetteShadows): one flat tint.
 const SILHOUETTE = { alpha: 0.36, color: '#141217', maxThrow: 2.6, midBody: 45 };
 // FieldLightTuning.figure_floor_light: people show the floor's sun pattern right behind each pixel
@@ -419,6 +420,18 @@ function squaredMask(mask) {
 // The floor's sun bake for the preview phase (SunShadowBake): { ox, oy, n: [w, h], vis } with vis
 // four floats per texel (sunlit 0..1 at SHADOW.levels), made again when the map or the phase changes.
 let sunBakeCache = null;
+// ShadowForm: a thing's real form from above (name_form.png): { drop, columns: [{ x, y, bottom, top }] } around its middle, plan units and screen px.
+const shadowForms = new Map();
+function shadowForm(d) {
+  if (shadowForms.has(d)) return shadowForms.get(d);
+  shadowForms.set(d, null); const im = new Image();
+  im.onload = () => {
+    const c = document.createElement('canvas'), w = c.width = im.width, h = (c.height = im.height) - 1, g = c.getContext('2d'); g.drawImage(im, 0, 0); const p = g.getImageData(0, 0, w, h + 1).data, columns = [];
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = (y * w + x) * 4; if (p[i + 3] > 127) columns.push({ x: (x - w / 2) * 4, y: (y - h / 2) * 4, bottom: p[i] * 2, top: p[i + 1] * 2 }); }
+    shadowForms.set(d, { drop: p[h * w * 4] - p[h * w * 4 + 1], columns }); sunBakeCache = null; dirty = true;
+  };
+  im.src = d; return null;
+}
 // SunShadowBake.spread_windows: windows side by side on one wall face are one row; its light spreads from the row's middle.
 // uid -> { ends: places of the window's two ends in the row (-1..1 along plan x or y), half: half the row (plan units), se }.
 const ROW_GAP = 0.6;
@@ -448,13 +461,20 @@ function sunBake(f, sun) {
   const ox = minX * PLAN_CELL - 2 * T, oy = minY * PLAN_CELL - 2 * T, W2 = Math.ceil((maxX - minX) * PLAN_CELL / T) + 4, H2 = Math.ceil((maxY - minY) * PLAN_CELL / T) + 4;
   const top = new Float32Array(W2 * H2), roof = new Float32Array(W2 * H2);
   const rows = windowRows(f), panes = [];   // the windows, for windowLight (SunShadowBake._mark_window)
-  const thing = new Float32Array(W2 * H2);   // top of a standing thing: shades walls, things, people, not the floor channel
+  const thing = new Float32Array(W2 * H2), under = new Float32Array(W2 * H2), formed = new Uint8Array(W2 * H2);   // top and underside of a standing thing, 1 where it is its real form
   const each = (px, py, pw, ph, fn) => { const x0 = Math.max(0, Math.round((px - ox) / T)), y0 = Math.max(0, Math.round((py - oy) / T)), x1 = Math.min(W2, Math.round((px + pw - ox) / T)), y1 = Math.min(H2, Math.round((py + ph - oy) / T)); for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) fn(y * W2 + x); };
   let roofH = 0; for (const k of Object.keys(f.walls)) roofH = Math.max(roofH, wallTop(f, k));
   for (const id of Object.values(f.edges || {})) roofH = Math.max(roofH, edgeHeight(id));
   if (f.roof !== false && roofH > 0) for (const k of Object.keys(f.ground)) { const c = unkey(k); each(c.x * PLAN_CELL, c.y * PLAN_CELL, PLAN_CELL, PLAN_CELL, i => { roof[i] = roofH; }); }
   for (const it of f.items) { if (!itemInPhase(it)) continue;   // props as boxes on their picture's floor diamond (FieldScene._block_of)
     const a = asset(it.asset); if (!castsShadow(a) || stackOn(it)) continue;
+    const fm = a.form ? shadowForm(a.form) : null;
+    if (fm) {   // its real form (ShadowForm)
+      const q = itemRect(it), m = screenToPlan(q.x + q.w / 2, q.y + q.h - fm.drop);
+      for (const u of fm.columns) each(m.x + (it.flip ? u.y : u.x), m.y + (it.flip ? u.x : u.y), 4, 4, i => { under[i] = thing[i] ? Math.min(under[i], u.bottom) : u.bottom; thing[i] = Math.max(thing[i], u.top); formed[i] = 1; });
+      continue;
+    }
+    if (a.form) continue;   // still loading: drawn again when it is there
     const r = itemRect(it), side = r.w * PLAN_CELL / TW(), c = screenToPlan(r.x + r.w / 2, r.y + r.h - r.w * TH() / TW() / 2), hh = boxCap(r.w, r.h);
     each(c.x - side / 2, c.y - side / 2, side, side, i => { thing[i] = Math.max(thing[i], hh); });
   }
@@ -471,14 +491,15 @@ function sunBake(f, sun) {
     panes.push({ x: (c0[0] - ox) / T, y: (c0[1] - oy) / T, hx: se ? 0 : -h, hy: se ? h : 0, from: se ? R.ends[0] : -R.ends[1], to: se ? R.ends[1] : -R.ends[0], bottom: it.v, top: it.v + vert, mask, mirror: !se });
   }
   // canvas_sun_bake: open sky by walking toward the sun; the light of a window by geometry (windowLight), then a walk up to it.
-  const steps = Math.round(SHADOW.reach / T), L = SHADOW.levels, vis = new Float32Array(W2 * H2 * 4), D = sun.dir, side = [-D[1], D[0]], fan = Math.tan(WINDOW_FAN.deg * Math.PI / 180), rise = sun.rise * T;
+  const steps = Math.round(SHADOW.reach / T), L = FLOOR_LEVELS[f.key] || SHADOW.levels, vis = new Float32Array(W2 * H2 * 4), D = sun.dir, side = [-D[1], D[0]], fan = Math.tan(WINDOW_FAN.deg * Math.PI / 180), rise = sun.rise * T;
   let highest = 1; for (let i = 0; i < top.length; i++) highest = Math.max(highest, top[i], thing[i]);
   const enclosed = f.roof !== false && roofH > 0;   // indoors the map's outside is sealed: sun only through glass
   const blocked = (x, y, lv, tx, ty, reach) => {   // is the way toward the sun blocked before reach texels
+    const at = y * W2 + x; if (formed[at] && lv >= under[at]) lv = Math.max(lv, thing[at]);   // on a thing in its real form: from its top
     for (let s = 1; s <= reach && rise * s <= highest; s += SHADOW.step) {
       const qx = Math.floor(x + 0.5 + tx * s), qy = Math.floor(y + 0.5 + ty * s); if (qx < 0 || qy < 0 || qx >= W2 || qy >= H2) return enclosed;
       const i = qy * W2 + qx, ray = lv + rise * s;
-      if (ray < top[i] - 0.5 || (roof[i] > 0.5 && ray >= roof[i] && lv <= roof[i] - 0.5) || (enclosed && top[i] < 0.5 && roof[i] < 0.5) || ray < thing[i] - 0.5) return true;
+      if (ray < top[i] - 0.5 || (roof[i] > 0.5 && ray >= roof[i] && lv <= roof[i] - 0.5) || (enclosed && top[i] < 0.5 && roof[i] < 0.5) || (ray < thing[i] - 0.5 && ray >= under[i] - 0.5)) return true;
     }
     return false;
   };
@@ -502,7 +523,7 @@ function sunBake(f, sun) {
     for (let k = 0; k < panes.length && !v; k++) if (windowLight(panes[k], x, y, L[l])) v = 1;
     vis[(y * W2 + x) * 4 + l] = v;
   }
-  return (sunBakeCache = { key: bakeKey, ox, oy, n: [W2, H2], vis });
+  return (sunBakeCache = { key: bakeKey, ox, oy, n: [W2, H2], vis, levels: L });
 }
 function sunAt(b, px, py, h) {   // canvas_sun_receive: the bake at a floor point and height, read smoothly
   if (!b.vis || h > HEIGHT_MAX) return 1;   // higher than anything on the floor reaches: open sky
@@ -512,7 +533,7 @@ function sunAt(b, px, py, h) {   // canvas_sun_receive: the bake at a floor poin
   const x0 = Math.max(0, Math.floor(fx)), y0 = Math.max(0, Math.floor(fy)), x1 = Math.min(b.n[0] - 1, x0 + 1), y1 = Math.min(b.n[1] - 1, y0 + 1), tx = Math.min(1, Math.max(0, fx - x0)), ty = Math.min(1, Math.max(0, fy - y0));
   const at = (x, y, l) => b.vis[(y * b.n[0] + x) * 4 + l], cut = v => SHADOW.crisp ? (v >= 0.5 ? 1 : 0) : v;
   const v = [0, 1, 2, 3].map(l => cut((at(x0, y0, l) * (1 - tx) + at(x1, y0, l) * tx) * (1 - ty) + (at(x0, y1, l) * (1 - tx) + at(x1, y1, l) * tx) * ty));
-  const L = SHADOW.levels, c = (a, b2, t) => a + (b2 - a) * Math.min(1, Math.max(0, t));
+  const L = b.levels, c = (a, b2, t) => a + (b2 - a) * Math.min(1, Math.max(0, t));
   let a = c(v[0], v[1], (h - L[0]) / (L[1] - L[0])); a = c(a, v[2], (h - L[1]) / (L[2] - L[1])); a = c(a, v[3], (h - L[2]) / (L[3] - L[2]));
   return SHADOW.keep + (1 - SHADOW.keep) * cut(a);
 }
@@ -1824,7 +1845,7 @@ function drawSilhouettes(f, sun) {
   if (silCanvas.width !== cv.width || silCanvas.height !== cv.height) { silCanvas.width = cv.width; silCanvas.height = cv.height; }
   const g = silCanvas.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'source-over'; g.clearRect(0, 0, silCanvas.width, silCanvas.height);
   for (const it of f.items) {
-    const a = asset(it.asset); if (!a || isWallItem(it) || stackOn(it) || !itemInPhase(it) || !(a.kind === 'person' || castsShadow(a))) continue;
+    const a = asset(it.asset); if (!a || isWallItem(it) || stackOn(it) || !itemInPhase(it) || !(a.kind === 'person' || castsShadow(a)) || a.form) continue;   // a thing with a form: the bake holds its shadow
     const p = screenToPlan(it.x, it.y); if (sunAt(b, p.x, p.y, 0) < 0.5 && sunAt(b, p.x, p.y, SILHOUETTE.midBody) < 0.5) continue;
     const ps = personSprite(it), im = ps ? sprImg(ps.fr) : img(it.asset); if (!im) continue;
     const sh = silShape(ps ? 'f' + ps.fr.id : 'a' + a.id + a.data.length, im); if (!sh) continue;
@@ -3671,7 +3692,7 @@ async function ghLoadProject(c, onStep) {
 // editor draws what the game draws, and a commit from the editor never writes an old copy back.
 // Each copy remembers the git blob sha of the repo file it came from (asset.repo[suffix],
 // frame.repo, sprite set repoSig). Rule: the repo wins unless the editor changed that copy since.
-const ART_FIELDS = [['', 'data'], ['_n', 'normal'], ['_o', 'opening'], ['_h', 'height']];
+const ART_FIELDS = [['', 'data'], ['_n', 'normal'], ['_o', 'opening'], ['_h', 'height'], ['_form', 'form']];
 const ART_DIR_KIND = { tiles: 'tile', props: 'prop', wall_items: 'wallitem' };
 const SPRITE_RE = /^assets\/art\/chars\/([^/]+)\/(idle|walk)_(s|sw|w|nw|n|ne|e|se)_(\d+)\.png$/;
 let loadedProjSha = null;     // blob sha of the project file this editor last loaded or committed
@@ -3747,7 +3768,7 @@ async function syncArt(c, tree, Pj, onStep) {
     if (m) { name = m[2]; kind = ART_DIR_KIND[m[1]]; if (kind === 'tile' && /wall/i.test(name)) kind = 'wall'; }
     else if ((m = /^assets\/art\/chars\/([^/]+)\.png$/.exec(path))) { name = m[1]; kind = 'person'; }
     else continue;
-    if (/_(n|o|h)$/.test(name) || known.has(path.slice(0, -4)) || (Pj.artIgnore || []).includes(path.slice(0, -4))) continue;   // deleted in the editor: stays out
+    if (/_(n|o|h|form)$/.test(name) || known.has(path.slice(0, -4)) || (Pj.artIgnore || []).includes(path.slice(0, -4))) continue;   // deleted in the editor: stays out
     let n = Pj.assets.length + 1; while (Pj.assets.some(a => a.id === 'a' + n)) n++;
     const a = { id: 'a' + n, kind, label: name.replace(/^tmp_(tile|wall|prop|char|wallitem)_/, ''), file: name, temp: name.startsWith('tmp_'), repo: {} };
     Pj.assets.push(a); known.add(path.slice(0, -4));
@@ -4039,6 +4060,7 @@ function exportFiles() {
     if (a.normal) files.push({ name: artPath(a).replace('res://', '').replace(/\.png$/, '_n.png'), data: b64bytes(a.normal) });   // LitTexture picks it up
     if (a.opening) files.push({ name: artPath(a).replace('res://', '').replace(/\.png$/, '_o.png'), data: b64bytes(a.opening) });   // SunShadowBake picks it up
     if (a.height) files.push({ name: artPath(a).replace('res://', '').replace(/\.png$/, '_h.png'), data: b64bytes(a.height) });   // SpriteHeights picks it up
+    if (a.form) files.push({ name: artPath(a).replace('res://', '').replace(/\.png$/, '_form.png'), data: b64bytes(a.form) });   // ShadowForm picks it up
   }
   files.push(...spriteFiles());   // person 8-direction sprites + SpriteFrames (story-113)
   files.push({ name: `${mapDir}/${P.name}_tileset.tres`, data: tilesetText() });
