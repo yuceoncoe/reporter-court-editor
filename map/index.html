@@ -247,9 +247,9 @@ const SUN_PHASES = [
 // The same for a floor under a skylight (지붕 off): FieldLightTuning.skylight
 // (assets/data/field/field_light_skylight.tres). Keep in step.
 const SKY_PHASES = [
-  { label: '1 · 09:00', azimuth: 52, elevation: 42, color: '#ffe3ad', energy: 1.45, lift: 1, dim: 0.9, day: '#87859c' },
-  { label: '2 · 12:30', azimuth: 62, elevation: 54, color: '#fff0c7', energy: 1.4, lift: 1, day: '#87859c' },
-  { label: '3 · 15:00', azimuth: 72, elevation: 24, color: '#ffa861', energy: 1.1, lift: 1, dim: 0.66, tint: [1, 0.94, 1.04], day: '#87859c' },
+  { label: '1 · 09:00', azimuth: 52, elevation: 42, color: '#ffe3ad', energy: 1.8, lift: 1, dim: 0.9, day: '#87859c' },
+  { label: '2 · 12:30', azimuth: 62, elevation: 54, color: '#fff0c7', energy: 1.75, lift: 1, day: '#87859c' },
+  { label: '3 · 15:00', azimuth: 72, elevation: 24, color: '#ffa861', energy: 1.4, lift: 1, dim: 0.66, tint: [1, 0.94, 1.04], day: '#87859c' },
   { label: '4 · 18:00', azimuth: 72, elevation: 10, color: '#8ca6e6', energy: 0, lift: 0, dim: 0.9, tint: [0.85, 1.1, 1.5] },
 ];
 // Floors with a look of their own: FieldLightTuning.floor_looks (assets/data/field/field_light_hall.tres for floor1, field_light_gallery.tres for floor2, field_light_cafe.tres for the coffee house, field_light_street.tres for the street). Keep in step.
@@ -257,25 +257,30 @@ const SKY_PHASES = [
 const SKYLIGHT = { strip: [0, 7.6] };
 const OPEN_SKY = new Set(['room_mall_front']);   // no roof and no glass over it: the street (field_light_street.tres)
 const FLOOR_LOOKS = { floor1: [
-  { label: '1 · 09:00', azimuth: 56, elevation: 27, color: '#ffe3ad', energy: 1.1, lift: 1, day: '#9e949e' },
-  { label: '2 · 12:30', azimuth: 66, elevation: 34, color: '#fff0c7', energy: 1.1, lift: 1, day: '#9e949e' },
-  { label: '3 · 15:00', azimuth: 74, elevation: 17, color: '#ffa861', energy: 1.15, lift: 1, dim: 0.8, tint: [1, 0.94, 1.04], day: '#9e949e' },
+  { label: '1 · 09:00', azimuth: 56, elevation: 27, color: '#ffe3ad', energy: 1.45, lift: 1, day: '#8a828c' },
+  { label: '2 · 12:30', azimuth: 66, elevation: 34, color: '#fff0c7', energy: 1.45, lift: 1, day: '#8a828c' },
+  { label: '3 · 15:00', azimuth: 74, elevation: 17, color: '#ffa861', energy: 1.5, lift: 1, dim: 0.8, tint: [1, 0.94, 1.04], day: '#8a828c' },
   { label: '4 · 18:00', azimuth: 72, elevation: 10, color: '#8ca6e6', energy: 0, lift: 0, dim: 0.8, tint: [0.98, 1, 1.25] },
 ], floor2: [
-  { label: '1 · 09:00', azimuth: 56, elevation: 30, color: '#ffe3ad', energy: 1.2, lift: 1, dim: 0.95, day: '#8c8b9c' },
-  { label: '2 · 12:30', azimuth: 66, elevation: 38, color: '#fff0c7', energy: 1.2, lift: 1, day: '#8c8b9c' },
-  { label: '3 · 15:00', azimuth: 74, elevation: 18, color: '#ffa861', energy: 1.15, lift: 1, dim: 0.68, tint: [1, 0.94, 1.04], day: '#8c8b9c' },
+  { label: '1 · 09:00', azimuth: 56, elevation: 30, color: '#ffe3ad', energy: 1.55, lift: 1, dim: 0.95, day: '#8c8b9c' },
+  { label: '2 · 12:30', azimuth: 66, elevation: 38, color: '#fff0c7', energy: 1.55, lift: 1, day: '#8c8b9c' },
+  { label: '3 · 15:00', azimuth: 74, elevation: 18, color: '#ffa861', energy: 1.5, lift: 1, dim: 0.68, tint: [1, 0.94, 1.04], day: '#8c8b9c' },
   { label: '4 · 18:00', azimuth: 72, elevation: 10, color: '#8ca6e6', energy: 0, lift: 0, dim: 0.9, tint: [0.95, 1.1, 1.4] },
 ], room_mall_front: [
-  { label: '1 · 09:00', azimuth: 222, elevation: 34, color: '#ffe3ad', energy: 0.86, lift: 1, day: '#a8abbf' },
-  { label: '2 · 12:30', azimuth: 240, elevation: 46, color: '#fff0c7', energy: 0.84, lift: 1, day: '#a8abbf' },
-  { label: '3 · 15:00', azimuth: 254, elevation: 20, color: '#ffa861', energy: 0.86, lift: 1, dim: 0.8, tint: [1, 0.94, 1.04], day: '#a8abbf' },
+  { label: '1 · 09:00', azimuth: 222, elevation: 34, color: '#ffe3ad', energy: 1.1, lift: 1, day: '#666b80' },
+  { label: '2 · 12:30', azimuth: 240, elevation: 46, color: '#fff0c7', energy: 1.05, lift: 1, day: '#666b80' },
+  { label: '3 · 15:00', azimuth: 254, elevation: 20, color: '#ffa861', energy: 1.1, lift: 1, dim: 0.8, tint: [1, 0.94, 1.04], day: '#a8abbf' },
   { label: '4 · 18:00', azimuth: 252, elevation: 10, color: '#8ca6e6', energy: 0, lift: 0, dim: 0.68, tint: [0.98, 1, 1.25] },
 ], room_room_cafe: [
   { label: '1 · 09:00', azimuth: 58, elevation: 32, color: '#ffe3ad', energy: 2, lift: 1, dim: 0.96, day: '#d6bfba' },
   { label: '2 · 12:30', azimuth: 66, elevation: 40, color: '#fff0c7', energy: 1.9, lift: 1, day: '#d6bfba' },
   { label: '3 · 15:00', azimuth: 74, elevation: 20, color: '#ffa861', energy: 1.9, lift: 1, dim: 0.8, tint: [1.02, 0.96, 1], day: '#d6bfba' },
   { label: '4 · 18:00', azimuth: 72, elevation: 10, color: '#8ca6e6', energy: 0, lift: 0, tint: [1.1, 1, 1.12] },
+], room_photo_studio: [
+  { label: '1 · 09:00', azimuth: 58, elevation: 32, color: '#ffe3ad', energy: 2, lift: 1, day: '#a89e94' },
+  { label: '2 · 12:30', azimuth: 66, elevation: 40, color: '#fff0c7', energy: 1.9, lift: 1, day: '#a89e94' },
+  { label: '3 · 15:00', azimuth: 74, elevation: 20, color: '#ffa861', energy: 1.9, lift: 1, dim: 0.86, tint: [1.02, 0.96, 1], day: '#a89e94' },
+  { label: '4 · 18:00', azimuth: 72, elevation: 10, color: '#8ca6e6', energy: 0, lift: 0, dim: 0.9, tint: [0.95, 1, 1.15] },
 ] };
 // FieldLightTuning.daylight_ambient: the colour a phase's lift (phase_ambient_lift) blends the floor's ambient toward.
 const DAYLIGHT_AMBIENT = '#f2f0e8';
@@ -287,8 +292,8 @@ function ambientFor(f, sun) {   // FieldLighting.ambient_for_phase
 // window openings, props, the roof), marched toward the sun. The editor bakes coarser than the
 // game (texel 8 plan units against 4) and reaches as far (steps × texel = 640 plan units).
 // The game (texel 2, floorCells off, soft window edges) draws finer edges than this preview.
-const SHADOW = { texel: 4, reach: 640, levels: [0, 45, 90, 135], keep: 0.25, crisp: true, step: 0.5, floorCells: true };
-const FLOOR_LEVELS = { room_mall_front: [0, 85, 170, 255] };   // a look's own_shadow_levels
+const SHADOW = { texel: 4, reach: 640, levels: [0, 59, 118, 177], keep: 0.25, crisp: true, step: 0.5, floorCells: true };
+const FLOOR_LEVELS = { room_mall_front: [0, 111, 223, 334] };   // a look's own_shadow_levels
 // Silhouette shadows of people and props on sunlit floor (SunSilhouetteShadows): one flat tint.
 const SILHOUETTE = { alpha: 0.36, color: '#141217', maxThrow: 2.6, midBody: 45 };
 // FieldLightTuning.figure_floor_light: people show the floor's sun pattern right behind each pixel
@@ -303,7 +308,8 @@ const SHAFT = { strength: 0.11, litEnough: 0.3 };   // FieldLightTuning.shaft_st
 const MASK = 64;   // SunShadowBake.MASK: a window's opening mask, across and up
 const WINDOW_FRAME_PATTERN = true;    // FieldLightTuning.window_frame_pattern: frames and bars shade the window light
 const PLAN_CELL = 64;      // IsoProjection.plan_cell_size: plan units per map cell
-const HEIGHT_MAX = 255;    // SpriteHeights.MAX_HEIGHT: heights are screen px in a byte
+const OPEN_SKY_FROM = 334; // canvas_sun_receive OPEN_SKY: px above which nothing on the floor shades a picture
+const HEIGHT_MAX = 65535;  // SpriteHeights.MAX_HEIGHT: heights are screen px, red + 256 × blue
 const HBUF_SCALE = 2;      // the preview's height buffer is this many times coarser than the canvas
 let previewPhase = 2;   // the time phase the light preview shows (1..4)
 let geomRev = 0;        // bumps on every edit: the sun bake is made again
@@ -335,7 +341,7 @@ function heightCanvas(key, im, cap, base, given) {
     g.drawImage(im, 0, 0); const src = g.getImageData(0, 0, w, h), out = g.createImageData(w, h);
     for (let x = 0; x < w; x++) {
       let bottom = -1; for (let y = h - 1; y >= 0; y--) if (src.data[(y * w + x) * 4 + 3] > 127) { bottom = y; break; }
-      for (let y = 0; y <= bottom; y++) { const i = (y * w + x) * 4; if (!src.data[i + 3]) continue; out.data[i] = Math.min(HEIGHT_MAX, Math.min(bottom - y, cap) + base); out.data[i + 3] = 255; }
+      for (let y = 0; y <= bottom; y++) { const i = (y * w + x) * 4; if (!src.data[i + 3]) continue; const t = Math.round(Math.min(HEIGHT_MAX, Math.min(bottom - y, cap) + base)); out.data[i] = t % 256; out.data[i + 2] = t >> 8; out.data[i + 3] = 255; }
     }
     g.putImageData(out, 0, 0);
   }
@@ -526,7 +532,7 @@ function sunBake(f, sun) {
   return (sunBakeCache = { key: bakeKey, ox, oy, n: [W2, H2], vis, levels: L });
 }
 function sunAt(b, px, py, h) {   // canvas_sun_receive: the bake at a floor point and height, read smoothly
-  if (!b.vis || h > HEIGHT_MAX) return 1;   // higher than anything on the floor reaches: open sky
+  if (!b.vis || h > OPEN_SKY_FROM) return 1;   // higher than anything on the floor reaches: open sky
   let fx = (px - b.ox) / SHADOW.texel - 0.5, fy = (py - b.oy) / SHADOW.texel - 0.5;
   if (fx < -0.5 || fy < -0.5 || fx > b.n[0] - 0.5 || fy > b.n[1] - 0.5) return 1;
   if (h === 0 && SHADOW.floorCells) { fx = Math.round(fx); fy = Math.round(fy); }   // the floor reads whole texels: sharp-cornered patches
@@ -575,7 +581,7 @@ function sideEdge(c, side) {   // side: 'sw' | 'se' | 'ne' | 'nw' of cell c
 const stepSide = (dx, dy) => dx === 1 ? 'se' : dx === -1 ? 'nw' : dy === 1 ? 'sw' : 'ne';
 const edgeBetween = (f, c, dx, dy) => sideEdge(c, stepSide(dx, dy)) in (f.edges || {});
 // A wall with floor behind it stands between the camera and that floor: drawn see-through.
-const FRONT_ALPHA = 0.4;
+const FRONT_ALPHA = 0.22;
 const isFrontWall = (f, k) => k in f.ground && !(k in f.walls);
 const edgeHeight = id => Math.max(0, dims(id).h - TH());
 const hasFace = (f, k, face) => edgeKey(k, face) in (f.edges || {}) || (k in f.walls && faceExposed(f, unkey(k), face));
@@ -722,7 +728,7 @@ function growMap(f, side, n) {
 // slides along the wall freely; before a window it stands on that window's sill, hides its glass and shades its light
 // (SunShadowBake.is_hidden).
 const isStanding = it => isWallItem(it) && !!asset(it.asset)?.stands;
-const SILL_DROP = 20;   // px below the glass where a thing stands on the sill
+const SILL_DROP = 26;   // px below the glass where a thing stands on the sill
 function windowBehind(f, it) {
   const u = faceU(it.wall, it.face) + it.t, line = faceLineNo(it.wall, it.face);
   return f.items.find(w => isWallItem(w) && asset(w.asset)?.window && w.wall && w.face === it.face && faceLineNo(w.wall, w.face) === line && wallItemOk(f, w)
@@ -1280,7 +1286,7 @@ const key = c => c.x + ',' + c.y;
 const unkey = k => { const [x, y] = k.split(',').map(Number); return { x, y }; };
 const slug = s => (s || '').toLowerCase().replace(/\.[a-z0-9]+$/, '').replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 48);
 let toastT = 0;
-function toast(t) { const el = $('toast'); el.textContent = t; el.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('show'), 1700); }
+function toast(t, ms = 1700) { const el = $('toast'); el.textContent = t; el.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('show'), ms); }
 function nextId(prefix, list) { let n = list.length + 1; while (list.some(x => x.id === prefix + n || x.uid === prefix + n)) n++; return prefix + n; }
 function uniqueFile(base) { let f = base || 'image', i = 2; while (P.assets.some(a => a.file === f)) f = base + '_' + i++; return f; }
 
@@ -1349,7 +1355,7 @@ function makePerson(coat, hair, seed) {
   g.fillStyle = hair; g.beginPath(); g.arc(w / 2, h - 89, 10.5, Math.PI * 0.95, Math.PI * 2.05); g.fill();
   return c.toDataURL('image/png');
 }
-const WALL_UPRIGHT = 156;   // a temp wall's upright height before the 1.46x of the repo walls: 2.8 m, 228 px (2026-12-25)
+const WALL_UPRIGHT = 298;   // a temp wall's upright height, as tall as the repo's walls
 function placeholderAssets() {
   const L = [];
   const add = (kind, label, file, data, group) => L.push({ id: 'a' + (L.length + 1), kind, label, file, data, temp: true, ...(group ? { group } : {}) });
@@ -1401,8 +1407,23 @@ function upgradeProject() {
   if (P.assets.some(isDoorAsset)) return;
   P.assets.push({ id: nextId('a', P.assets), kind: 'wallitem', label: '문', file: uniqueFile('tmp_wallitem_door'), data: makeDoor(44, 80), temp: true, door: true, group: '문' });
 }
+// Maps saved before 2026-12-29 were drawn for a 4:3 camera (tiles 128×96). Opens them at the 2:1 of today: everything
+// keeps its floor point, so walls, foot cells and routes stay the same; heights on a wall and on top of a prop grow
+// as upright things do when the camera looks from lower. The pictures come from the repo.
+const OLD_SLOPE = 0.75, NEW_SLOPE = 0.5, UPRIGHT_GROWTH = Math.sqrt((1 - NEW_SLOPE ** 2) / (1 - OLD_SLOPE ** 2));
+function flattenOldProject() {
+  if (!P.tile || Math.abs(P.tile.h / P.tile.w - OLD_SLOPE) > 0.01) return false;
+  const k = NEW_SLOPE / OLD_SLOPE, on = y => Math.round(y * k * 100) / 100;
+  P.tile = { w: P.tile.w, h: P.tile.w * NEW_SLOPE };
+  for (const f of P.floors) {
+    for (const it of f.items) { it.y = on(it.y); if (it.v) it.v = Math.round(it.v * UPRIGHT_GROWTH); if (it.lift) it.lift = Math.round(it.lift * UPRIGHT_GROWTH); }   // wall items: syncWallItem sets x, y from the wall
+    for (const L of f.lights || []) L.y = on(L.y);
+  }
+  toast('예전 각도(4:3)로 만든 맵을 지금 각도(2:1)로 바꿨어요. 직접 올린 그림은 새 각도로 다시 그려 주세요', 6000);
+  return true;
+}
 // Every way a project is opened: bring it up to date, measure the pictures, then snap the wall items.
-async function adoptProject() { upgradeProject(); cleanOmitted(); cleanStairs(); uniqueUids(); await measureAll(); snapWallItems(); }
+async function adoptProject() { flattenOldProject(); upgradeProject(); cleanOmitted(); cleanStairs(); uniqueUids(); await measureAll(); snapWallItems(); }
 // Older saves can hold two things with one uid on a map (picking one picked the other).
 function uniqueUids() {
   for (const f of P.floors) { const seen = new Set(); for (const it of f.items) { if (seen.has(it.uid)) it.uid = nextId('i', f.items); seen.add(it.uid); } }
@@ -1491,12 +1512,12 @@ function sprImg(fr) { let im = sprImgs.get(fr.id); if (!im) { im = new Image(); 
 function personSprite(it) {
   if (asset(it.asset)?.kind !== 'person') return null;
   const s = sprOf(it.id), r = resolveDir(s, it.facing || FACING_DEFAULT); if (!r) return null;
-  return { fr: sprFace(s, r.dir), flip: r.flip };
+  return { fr: sprFace(s, r.dir), flip: r.flip, drop: +s.feet_drop || 0 };   // drop: px of the picture under the feet's point (feet_drop of the frames file)
 }
 function personName(pid) { return pid === REPORTER.id ? REPORTER.name : (rosterPeople.find(p => p.id === pid)?.name || pid); }
 function sprStrip() {
   const o = {}, st = fr => { if (!fr) return null; sprData.set(fr.id, fr.data); return { ...fr, data: undefined }; };
-  for (const pid of Object.keys(SPR())) { const s = sprOf(pid); o[pid] = { idle_fps: s.idle_fps, walk_fps: s.walk_fps, dirs: {} }; for (const [d, c] of Object.entries(s.dirs)) o[pid].dirs[d] = { idle: c.idle.map(st), walk: c.walk.map(st) }; }
+  for (const pid of Object.keys(SPR())) { const s = sprOf(pid); o[pid] = { idle_fps: s.idle_fps, walk_fps: s.walk_fps, ...(s.feet_drop ? { feet_drop: s.feet_drop } : {}), dirs: {} }; for (const [d, c] of Object.entries(s.dirs)) o[pid].dirs[d] = { idle: c.idle.map(st), walk: c.walk.map(st) }; }
   return o;
 }
 function sprRestore(o) {
@@ -1593,7 +1614,7 @@ function drawTileImg(id, cx, cy) {
   if (!im) { ctx.fillStyle = '#555'; diamondPath(ctx, cx, cy - TH() / 2, TW(), TH()); ctx.fill(); return; }
   ctx.drawImage(im, cx - d.w / 2, cy + TH() / 2 - d.h);      // bottom-aligned on the diamond's bottom point
 }
-function itemRect(it) { if (isWallItem(it)) return wallItemRect(it); const ps = personSprite(it), d = ps ? { w: ps.fr.w, h: ps.fr.h } : dims(it.asset), s = it.scale || 1; return { x: it.x - d.w * s / 2, y: it.y - itemLift(it) - d.h * s, w: d.w * s, h: d.h * s }; }
+function itemRect(it) { if (isWallItem(it)) return wallItemRect(it); const ps = personSprite(it), d = ps ? { w: ps.fr.w, h: ps.fr.h } : dims(it.asset), s = it.scale || 1; return { x: it.x - d.w * s / 2, y: it.y - itemLift(it) - d.h * s + (ps ? ps.drop * s : 0), w: d.w * s, h: d.h * s }; }
 function draw() {
   dirty = false;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = '#0f0e12'; ctx.fillRect(0, 0, W, H);
@@ -3799,7 +3820,7 @@ async function syncArt(c, tree, Pj, onStep) {
       const ns = { idle_fps: (s && s.idle_fps) || IDLE_FPS_DEFAULT, walk_fps: (s && s.walk_fps) || WALK_FPS_DEFAULT, dirs, repoSig };
       const tsha = files.get(`assets/art/chars/${pid}/${pid}_frames.tres`);
       if (tsha) {
-        try { const t = decodeGhBlobText(await ghApi(c, `/git/blobs/${tsha}`)); for (const m of t.matchAll(/"name": &"(idle|walk)_[a-z]+",\s*"speed": ([\d.]+)/g)) ns[m[1] + '_fps'] = +m[2]; } catch (_) { }
+        try { const t = decodeGhBlobText(await ghApi(c, `/git/blobs/${tsha}`)); for (const m of t.matchAll(/"name": &"(idle|walk)_[a-z]+",\s*"speed": ([\d.]+)/g)) ns[m[1] + '_fps'] = +m[2]; const drop = /metadata\/feet_drop = ([\d.]+)/.exec(t); if (drop) ns.feet_drop = +drop[1]; } catch (_) { }
       }
       Pj.sprites[pid] = ns; rep.sprites.push(pid);
     });
@@ -4003,7 +4024,7 @@ function spriteExport(pid, s) {
     if (c.walk.length) anims.push({ name: `walk_${d}`, ids: c.walk.map((fr, k) => add(`walk_${d}_${k}`, fr)), loop: true, speed: s.walk_fps });
   }
   const anim = a => `{\n"frames": [${a.ids.map(id => `{\n"duration": 1.0,\n"texture": ExtResource("${id}")\n}`).join(', ')}],\n"loop": ${a.loop},\n"name": &"${a.name}",\n"speed": ${gdFloat(a.speed)}\n}`;
-  const tres = [`[gd_resource type="SpriteFrames" load_steps=${ext.length + 1} format=3]`, '', ...ext, '', '[resource]', `animations = [${anims.map(anim).join(', ')}]`].join('\n') + '\n';
+  const tres = [`[gd_resource type="SpriteFrames" load_steps=${ext.length + 1} format=3]`, '', ...ext, '', '[resource]', `animations = [${anims.map(anim).join(', ')}]`, ...(s.feet_drop ? [`metadata/feet_drop = ${gdFloat(s.feet_drop)}`] : [])].join('\n') + '\n';
   files.push({ name: `${dir}/${pid}_frames.tres`, data: tres });
   return files;
 }
