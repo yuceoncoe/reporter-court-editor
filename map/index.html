@@ -275,6 +275,7 @@ function ambientFor(f, sun) {   // FieldLighting.ambient_for_phase
 // Sun shadows (SunShadowBake, canvas_sun_bake): a height map of the floor in the plan (walls,
 // window openings, props, the roof), marched toward the sun. The editor bakes coarser than the
 // game (texel 8 plan units against 4) and reaches as far (steps × texel = 640 plan units).
+// The game (texel 2, floorCells off, soft window edges) draws finer edges than this preview.
 const SHADOW = { texel: 4, reach: 640, levels: [0, 45, 90, 135], keep: 0.25, crisp: true, step: 0.5, floorCells: true };
 // Silhouette shadows of people and props on sunlit floor (SunSilhouetteShadows): one flat tint.
 const SILHOUETTE = { alpha: 0.36, color: '#141217', maxThrow: 2.6, midBody: 45 };
@@ -376,9 +377,10 @@ function openingMask(a) {
       mask[v * MASK + u] = p.glass[y * w + x];
     }
   }
-  const square = squaredMask(mask); openingMasks.set(k, square); return square;
+  const square = squaredMask(mask); openingMasks.set(k, square.out); maskPanes.set(k, square.panes); return square.out;
 }
 // SunShadowBake._squared: every pane, and every thing in front of a pane, made a true rectangle (the slanting picture is read a dot off here and there).
+const maskPanes = new Map();   // glassKey -> its panes [u0, v0, u1, v1], shares of the picture
 function squaredMask(mask) {
   const mid = a => a.sort((p, q) => p - q)[a.length >> 1], out = new Uint8Array(MASK * MASK);
   const patches = glass => {
@@ -396,8 +398,12 @@ function squaredMask(mask) {
     return list;
   };
   const fill = ([x0, y0, x1, y1], v) => { for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) out[y * MASK + x] = v; };
-  patches(true).forEach(q => fill(q, 1)); patches(false).forEach(q => { if (q[0] > 0 && q[1] > 0 && q[2] < MASK - 1 && q[3] < MASK - 1) fill(q, 0); });
-  return out;
+  const panes = patches(true), shared = k => {   // _lined_up: tops (and bottoms) that nearly agree are one line
+    const v = panes.map(q => q[k]).sort((p, q) => p - q), to = new Map(); let g = [];
+    v.forEach((n, i) => { g.push(n); if (i + 1 === v.length || v[i + 1] - n > 5) { const m = Math.round((g[0] + g[g.length - 1]) / 2); g.forEach(x => to.set(x, m)); g = []; } }); return to;
+  }, t1 = shared(1), t3 = shared(3);
+  panes.forEach(q => fill([q[0], t1.get(q[1]), q[2], t3.get(q[3])], 1)); patches(false).forEach(q => { if (q[0] > 0 && q[1] > 0 && q[2] < MASK - 1 && q[3] < MASK - 1) fill(q, 0); });
+  return { out, panes: panes.map(q => [q[0] / MASK, t1.get(q[1]) / MASK, (q[2] + 1) / MASK, (t3.get(q[3]) + 1) / MASK]) };
 }
 // The floor's sun bake for the preview phase (SunShadowBake): { ox, oy, n: [w, h], vis } with vis
 // four floats per texel (sunlit 0..1 at SHADOW.levels), made again when the map or the phase changes.
@@ -1808,12 +1814,20 @@ function drawShafts(f, sun) {
     if (Math.max(...panes.map(p => sunAt(b, p[0], p[1], 0))) < SHAFT.litEnough) continue;   // through one of its panes (the middle may be the cross bars)
     if (!(key({ x: Math.floor(mid[0] / S), y: Math.floor(mid[1] / S) }) in f.ground)) continue;   // its light lands off the floor
     const scr = (p, h) => { const q = planToScreen(p[0], p[1]); return [q.x, q.y - h]; };
-    const pts = [scr(a, it.v), scr(e, it.v), scr(e, it.v + vert), scr(a, it.v + vert), scr(landFan(a, it.v, ends[0]), 0), scr(landFan(e, it.v, ends[1]), 0), scr(landFan(e, it.v + vert, ends[1]), 0), scr(landFan(a, it.v + vert, ends[0]), 0)];
-    const hull = convexHull(pts);
+    // One shape per pane: the light comes through the glass alone (SunShadowBake.glass_panes).
+    const glass = (WINDOW_FRAME_PATTERN && openingMask(asset(it.asset)) && maskPanes.get(glassKey(asset(it.asset)))) || [[0, 0, 1, 1]], sill = Math.min(...glass.map(q => q[1]));
+    const pts = [scr(a, it.v + vert * sill), 0, 0, 0, scr(landFan(a, it.v, ends[0]), 0), scr(landFan(e, it.v, ends[1]), 0), scr(landFan(e, it.v + vert, ends[1]), 0), scr(landFan(a, it.v + vert, ends[0]), 0)];
     // WindowShafts._fading: from the window's lower edge to the farthest floor point, straight into the room; black adds nothing.
     const depth = q => { const o = screenToPlan(q[0], q[1]); return se ? o.x : o.y; }, d0 = depth(pts[0]), d1 = Math.max(d0 + 1, ...pts.slice(4).map(depth)), gx = (se ? 1 : -1) * TH(), gy = TW();
     const base = pts[0], along = depth([base[0] + gx, base[1] + gy]) - d0, grad = sc.createLinearGradient(base[0], base[1], base[0] + gx * (d1 - d0) / along, base[1] + gy * (d1 - d0) / along); grad.addColorStop(0, sun.color); grad.addColorStop(1, '#000'); sc.fillStyle = grad;
-    sc.beginPath(); hull.forEach((p, i) => i ? sc.lineTo(p[0], p[1]) : sc.moveTo(p[0], p[1])); sc.closePath(); sc.fill();
+    // Only below the line of the lowest glass (WindowShafts._in_room): the frame keeps its own colour.
+    const wide = 200 * PLAN_CELL; sc.save(); sc.beginPath();
+    (se ? [[d0, -wide], [d0 + wide, -wide], [d0 + wide, wide], [d0, wide]] : [[-wide, d0], [wide, d0], [wide, d0 + wide], [-wide, d0 + wide]]).forEach(([x, y], i) => { const q = planToScreen(x, y); if (i) sc.lineTo(q.x, q.y); else sc.moveTo(q.x, q.y); }); sc.closePath(); sc.clip();
+    for (const [u0, v0, u1, v1] of glass) {
+      const q = []; for (const u of [u0, u1]) for (const v of [v0, v1]) { const f0 = [a[0] + (e[0] - a[0]) * u, a[1] + (e[1] - a[1]) * u], h = it.v + vert * v; q.push(scr(f0, h), scr(landFan(f0, h, ends[0] + (ends[1] - ends[0]) * u), 0)); }
+      const hull = convexHull(q); sc.beginPath(); hull.forEach((p, i) => i ? sc.lineTo(p[0], p[1]) : sc.moveTo(p[0], p[1])); sc.closePath(); sc.fill();
+    }
+    sc.restore();
   }
   sc.restore();
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = SHAFT.strength; ctx.drawImage(shaftCanvas, 0, 0);
