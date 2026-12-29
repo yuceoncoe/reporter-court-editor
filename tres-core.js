@@ -619,6 +619,23 @@ window.TresCore = (() => {
     }
   }
 
+  // 법정 화면에 쓰는 글: [속성, 편집기에서 부르는 이름]
+  const COURT_SCREEN_TEXTS = [
+    ["board_title", "왼쪽 장 제목"],
+    ["witness_format", "증인 이름 줄 (%s 자리에 증인 이름)"],
+    ["tab_format", "회차 탭 (%d 자리에 회차 숫자)"],
+    ["state_waiting", "카드: 아직 안 터짐"],
+    ["state_active", "카드: 터지는 중"],
+    ["state_done", "도장 글자"],
+    ["state_missing", "카드: 안 낸 증거"],
+    ["trigger_tag", "발동 블록 띠"],
+    ["media_photo", "발동 블록 종류: 사진"],
+    ["media_recording", "발동 블록 종류: 녹음"],
+    ["media_memo", "발동 블록 종류: 메모"],
+    ["continue_text", "다음 단추"],
+    ["silence_text", "증거가 빠졌을 때의 침묵"],
+  ];
+
   // -------------------------------------------------------------------------
   // Domain Builder (matches server.py /api/data schema 1:1)
   // -------------------------------------------------------------------------
@@ -1023,8 +1040,6 @@ window.TresCore = (() => {
             sub_id: sid,
             id: ssec.getStringName("id", sid),
             line: ssec.getString("line"),
-            fallback_line: ssec.getString("fallback_line"),
-            has_fallback_line: ssec.getRaw("fallback_line") !== null,
             ask_again_line: ssec.getString("ask_again_line"),
             has_ask_again_line: ssec.getRaw("ask_again_line") !== null,
             skip_answer: ssec.getString("skip_answer"),
@@ -1033,8 +1048,7 @@ window.TresCore = (() => {
             blocks_advance_until_resolved: ssec.getBool("blocks_advance_until_resolved", false),
             blocks_advance_line: ssec.getString("blocks_advance_line"),
             has_blocks_advance_line: ssec.getRaw("blocks_advance_line") !== null,
-            ...ssec.getShakeFlags("line", "fallback_line", "ask_again_line", "skip_answer", "blocks_advance_line"),
-            requires_broken_stage: ssec.getInt("requires_broken_stage", -1),
+            ...ssec.getShakeFlags("line", "ask_again_line", "skip_answer", "blocks_advance_line"),
             withheld_at_attitude: ssec.getInt("withheld_at_attitude", 0),
             challenges,
           };
@@ -1061,10 +1075,7 @@ window.TresCore = (() => {
       const baseName = fname.replace(/\.tres$/, "");
       const detName = res.getString("detective_name");
       let friendlyTitle = baseName;
-      if (baseName.includes("recess")) {
-        const ord = baseName.includes("first") ? "1차" : baseName.includes("second") ? "2차" : baseName.includes("third") ? "3차" : "";
-        friendlyTitle = `${ord ? ord + " " : ""}휴정 면담`;
-      } else if (baseName.includes("detective")) {
+      if (baseName.includes("detective")) {
         friendlyTitle = `형사 면담${detName ? ` (${detName})` : ""}`;
       } else if (detName) {
         friendlyTitle = `${detName} — ${baseName}`;
@@ -1209,6 +1220,25 @@ window.TresCore = (() => {
           });
         }
       }
+    }
+
+    // 법정 화면 글과 증거 카드의 짧은 이름 (court_trigger_tuning.tres, 스토리 132)
+    const screenRel = "assets/data/ui/court_trigger_tuning.tres";
+    court.screen = { file: screenRel, texts: {}, cards: [] };
+    const scDoc = getDoc(screenRel);
+    if (scDoc) {
+      const res = scDoc.getResource();
+      for (const [prop] of COURT_SCREEN_TEXTS) court.screen.texts[prop] = res.getString(prop);
+      parseGdSubRefs(res.getRaw("cards")).forEach((sid) => {
+        const sec = scDoc.getSubResource(sid);
+        if (!sec) return;
+        court.screen.cards.push({
+          sub_id: sid,
+          clue_id: sec.getStringName("clue_id"),
+          card_name: sec.getString("card_name"),
+          fact_line: sec.getString("fact_line"),
+        });
+      });
     }
 
     // Rediscovery (RecordPoint, RediscoveryItem, CourtKeyword)
@@ -1511,7 +1541,7 @@ window.TresCore = (() => {
         mark(sess.file, "__resource__", k);
       }
       for (const st of sess.statements) {
-        for (const k of ["line", "fallback_line", "ask_again_line", "skip_answer", "blocks_advance_line"]) mark(sess.file, st.sub_id, k);
+        for (const k of ["line", "ask_again_line", "skip_answer", "blocks_advance_line"]) mark(sess.file, st.sub_id, k);
         for (const ch of st.challenges) {
           for (const k of ["reaction_line", "reveal_info", "quiz_prompt"]) mark(sess.file, ch.sub_id, k);
           for (const q of ch.quiz_options || []) {
@@ -1546,6 +1576,10 @@ window.TresCore = (() => {
       }
     }
     for (const k of ["transcript_title", "transcript_round_format"]) mark(court.file, "__resource__", k);
+    for (const [prop] of COURT_SCREEN_TEXTS) mark(court.screen.file, "__resource__", prop);
+    for (const card of court.screen.cards) {
+      for (const k of ["card_name", "fact_line"]) mark(court.screen.file, card.sub_id, k);
+    }
     for (const ed of court.endings) {
       for (const k of ["title", "text"]) mark(court.file, ed.sub_id, k);
     }
@@ -1604,8 +1638,7 @@ window.TresCore = (() => {
 
     // 기타 문구에 있는 면담·법정 대사: [흔들림·진동] 체크가 붙어요
     const SHAKE_EXTRAS = new Set([
-      "intro_line", "defense_rebuttal_line", "recess_skipped_line", "recess_no_more_line",
-      "blocked_line", "fallback_reaction_line",
+      "intro_line", "defense_rebuttal_line", "blocked_line",
     ]);
 
     const extra_texts = [];
@@ -2994,7 +3027,6 @@ window.TresCore = (() => {
       for (const st of sess.statements) {
         const stl = `${sl} 진술(${st.id})`;
         addStatement("면담", sess.file, st.sub_id, "line", "", `${stl} 대사`, st.line);
-        if (st.has_fallback_line) addStatement("면담", sess.file, st.sub_id, "fallback_line", "", `${stl} 대신할 말`, st.fallback_line);
         if (st.has_ask_again_line) add("면담", sess.file, st.sub_id, "ask_again_line", "", `${stl} 되묻기`, st.ask_again_line);
         if (st.has_skip_answer) add("면담", sess.file, st.sub_id, "skip_answer", "", `${stl} 넘어가기 답`, st.skip_answer);
         if (st.has_blocks_advance_line) add("면담", sess.file, st.sub_id, "blocks_advance_line", "", `${stl} 진행차단`, st.blocks_advance_line);
@@ -3016,6 +3048,13 @@ window.TresCore = (() => {
     const court = data.court;
     add("법정", court.file, "__resource__", "transcript_title", "", "속기록 제목", court.transcript_title);
     add("법정", court.file, "__resource__", "transcript_round_format", "", "속기록 회차 줄", court.transcript_round_format);
+    for (const [prop, label] of COURT_SCREEN_TEXTS) {
+      add("법정", court.screen.file, "__resource__", prop, "", `법정 화면 ${label}`, court.screen.texts[prop] || "");
+    }
+    for (const card of court.screen.cards) {
+      add("법정", court.screen.file, card.sub_id, "card_name", "", `법정 카드(${card.clue_id}) 짧은 이름`, card.card_name);
+      if (card.fact_line) add("법정", court.screen.file, card.sub_id, "fact_line", "", `법정 발동(${card.clue_id}) 한 줄`, card.fact_line);
+    }
     for (const st of court.stages) {
       const stl = `법정 ${st.round_number}회차 ${st.witness_name}`;
       add("법정", court.file, st.sub_id, "witness_name", "", `${stl} 증인명`, st.witness_name);
@@ -3258,6 +3297,7 @@ window.TresCore = (() => {
   return {
     TresDocument,
     textCuts,
+    COURT_SCREEN_TEXTS,
     buildDomainData,
     computeUpdatedFiles,
     applyPhotoToClueTres,

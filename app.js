@@ -3803,7 +3803,7 @@
     );
 
     // 면담 회차는 왼쪽 메뉴에서 고른다. 여기에는 형사 면담에 딸린 화면만 둔다.
-    const mainIdx = mainInterviewIndex();
+    const mainIdx = 0;
     const isMain = state.interviewSubTab === "attitude" || state.interviewSubTab === mainIdx;
     const pills = isMain
       ? [
@@ -4153,7 +4153,7 @@
       });
       const attachedChoices = choicesByStmtId.get(st.id) || [];
       const choiceTexts = attachedChoices.flatMap((c) => [c.id, c.question, c.answer_line]);
-      if (matchesSearch(st.id, st.line, st.fallback_line, st.ask_again_line, st.skip_answer, st.blocks_advance_line, chTexts, choiceTexts)) return true;
+      if (matchesSearch(st.id, st.line, st.ask_again_line, st.skip_answer, st.blocks_advance_line, chTexts, choiceTexts)) return true;
       for (const c of st.challenges) {
         const revId = getFieldValue(sess.file, c.sub_id, "reveal_statement_id", c.reveal_statement_id || "");
         if (revId && stmtById.has(revId) && statementOrDescendantMatches(stmtById.get(revId), seen)) {
@@ -4522,9 +4522,8 @@
       }
 
       const invData = state.data.court && state.data.court.investigation;
-      const isMainInterview = !sess.filename.includes("recess");
       let secretCheckboxWrap = null;
-      if (invData && isMainInterview) {
+      if (invData) {
         const origSecrets = Array.isArray(invData.secret_statement_ids) ? invData.secret_statement_ids : [];
         const curSecrets = getFieldValue(state.data.court.file, invData.sub_id, "secret_statement_ids", origSecrets);
         const isSecret = curSecrets.includes(st.id);
@@ -4826,16 +4825,6 @@
               original: st.line,
               shake: Boolean(st.line_shake),
             }),
-            st.has_fallback_line
-              ? createTextField({
-                  file: sess.file,
-                  section: st.sub_id,
-                  prop: "fallback_line",
-                  label: "앞 증언이 버텼을 때 대신할 말 (fallback_line)",
-                  original: st.fallback_line || "",
-                  shake: Boolean(st.fallback_line_shake),
-                })
-              : null,
             // 증거를 내야 하는 진술(객관식 제외)에만. 이미 적힌 대사는 언제나 보여 줌
             st.has_ask_again_line || askAgainApplies(st)
               ? createTextField({
@@ -4914,21 +4903,6 @@
               kind: "int",
               options: withholdOptions(curWithheld),
               onAfterChange: () => renderWorkspace(),
-            }),
-            createSelectField({
-              file: sess.file,
-              section: st.sub_id,
-              prop: "requires_broken_stage",
-              label: "법정에서 먼저 무너져야 하는 증인 (requires_broken_stage)",
-              original: st.requires_broken_stage ?? -1,
-              kind: "int",
-              options: [
-                { value: -1, label: "조건 없음" },
-                ...((state.data.court && state.data.court.stages) || []).map((cst, idx) => ({
-                  value: idx,
-                  label: `법정 ${cst.round_number}회차 · ${cst.witness_name || "이름 없음"}`,
-                })),
-              ],
             }),
           ],
         })
@@ -5902,9 +5876,8 @@
     // Node-Flow + Docked Bottom Inspector Mode
     // -----------------------------------------------------------------------
     const courtInv = state.data.court && state.data.court.investigation;
-    const isMainSess = !sess.filename.includes("recess");
     const secretSet = new Set(
-      isMainSess && courtInv
+      courtInv
         ? getFieldValue(state.data.court.file, courtInv.sub_id, "secret_statement_ids", courtInv.secret_statement_ids || [])
         : []
     );
@@ -5992,7 +5965,7 @@
       const curBlocks = Boolean(
         getFieldValue(sess.file, st.sub_id, "blocks_advance_until_resolved", Boolean(st.blocks_advance_until_resolved))
       );
-      const isSecret = isMainSess && secretSet.has(st.id);
+      const isSecret = secretSet.has(st.id);
       const curWithheld = Number(getFieldValue(sess.file, st.sub_id, "withheld_at_attitude", st.withheld_at_attitude || 0));
       const dirty = hasSectionDirty(sess.file, collectStmtSections(st));
       const isSelected = curSel && curSel.type === "statement" && curSel.subId === st.sub_id;
@@ -6399,6 +6372,34 @@
     ]);
   }
 
+  // 펼친 서류철의 글. 왼쪽 장(제출 기록)과 발동 블록에 나와요
+  function renderCourtScreenCard() {
+    const screen = state.data.court.screen;
+    const field = (section, prop, label, original, multiline = false) =>
+      createTextField({ file: screen.file, section, prop, label, original, multiline, limit: multiline ? LIMITS.dialogue : LIMITS.short });
+    const clueName = (id) => {
+      const clue = state.data.clues.find((c) => c.id === id);
+      return clue ? clue.display_name : id;
+    };
+    const card = (title, subtitle, body) =>
+      el("div", { class: "card" }, [
+        el("div", { class: "card-header" }, [
+          el("div", { class: "card-title-row" }, [el("span", { class: "card-title", text: title })]),
+          el("span", { class: "card-subtitle", text: subtitle }),
+        ]),
+        el("div", { class: "card-body" }, body),
+      ]);
+    return el("div", {}, [
+      card("서류철 화면의 글", "모든 회차가 같이 써요",
+        window.TresCore.COURT_SCREEN_TEXTS.map(([prop, label]) => field("__resource__", prop, `${label} (${prop})`, screen.texts[prop]))),
+      card("증거 카드의 짧은 이름", "카드 한 줄은 한글 7자쯤이에요",
+        screen.cards.flatMap((c) => [
+          field(c.sub_id, "card_name", `${clueName(c.clue_id)} — 짧은 이름`, c.card_name),
+          field(c.sub_id, "fact_line", `${clueName(c.clue_id)} — 발동 블록 한 줄. 비워 두면 증거의 설명을 써요`, c.fact_line, true),
+        ])),
+    ]);
+  }
+
   function renderCourtTab() {
     const court = state.data.court;
     const frag = document.createDocumentFragment();
@@ -6420,6 +6421,7 @@
     if (state.courtSubTab === "stages") {
       const allEvOpts = getAllEvidenceOptions();
       frag.appendChild(renderTranscriptCard());
+      frag.appendChild(renderCourtScreenCard());
       frag.appendChild(
         el("div", { style: "display:flex; gap:8px; margin-bottom:14px;" }, [
           el("button", {
@@ -6947,7 +6949,7 @@
       }
     } else if (court.investigation) {
       const inv = court.investigation;
-      const mainSess = (state.data.interviews && state.data.interviews.sessions || []).find((s) => !s.filename.includes("recess")) || null;
+      const mainSess = (state.data.interviews && state.data.interviews.sessions || [])[0] || null;
       const mainStmts = mainSess ? mainSess.statements : [];
       const curMinCulprit = Number(getFieldValue(court.file, inv.sub_id, "min_culprit_evidence", inv.min_culprit_evidence || 1));
       const minCulpritInput = el("input", {
@@ -8780,17 +8782,8 @@
     return Number(first) === Number(last) ? phaseLabel(first) : `${phaseLabel(first)}~${phaseLabel(last)}`;
   }
 
-  function isRecessSession(sess) {
-    return sess.filename.includes("recess");
-  }
-
-  function mainInterviewIndex() {
-    const idx = state.data.interviews.sessions.findIndex((s) => !isRecessSession(s));
-    return idx < 0 ? 0 : idx;
-  }
-
   function interviewTitle(subTab) {
-    if (subTab === "attitude") return state.data.interviews.sessions[mainInterviewIndex()]?.title || "면담";
+    if (subTab === "attitude") return state.data.interviews.sessions[0]?.title || "면담";
     const sess = state.data.interviews.sessions[subTab];
     return sess ? sess.title : "면담";
   }
@@ -8810,7 +8803,6 @@
     const d = state.data;
     const floorCount = d.field.floors.reduce((n, f) => n + f.people.length + f.objects.length, 0);
     const sessions = d.interviews.sessions.map((s, idx) => ({ s, idx, count: s.statements.length + s.choices.length }));
-    const recesses = sessions.filter(({ s }) => isRecessSession(s));
     const story = [
       { icon: "🎬", label: "오프닝", count: d.opening.steps.length, tab: "opening" },
       {
@@ -8824,13 +8816,13 @@
       story.push({ icon: "📝", label: "원고지", count: d.manuscript.paragraphs.length, tab: "manuscript", child: true });
     }
     for (const { s, idx, count } of sessions) {
-      if (!isRecessSession(s)) story.push({ icon: "🎙", label: s.title, count, tab: "interviews", sub: idx });
+      story.push({ icon: "🎙", label: s.title, count, tab: "interviews", sub: idx });
     }
     story.push({ icon: "📢", label: "수사 발표", tab: "court", sub: "investigation" });
 
     const rounds = new Set(d.court.stages.map(courtRoundOf));
     rounds.add(1);
-    const lastRound = Math.max(...rounds, recesses.length);
+    const lastRound = Math.max(...rounds);
     for (let r = 1; r <= lastRound; r++) {
       story.push({
         icon: "⚖️",
@@ -8840,8 +8832,6 @@
         sub: "stages",
         round: r,
       });
-      const rec = recesses[r - 1];
-      if (rec) story.push({ icon: "🎙", label: rec.s.title, count: rec.count, tab: "interviews", sub: rec.idx, child: true });
     }
     if (d.front_page) {
       story.push({ icon: "📰", label: "신문 1면", count: d.front_page.words.length + d.front_page.aftermaths.length, tab: "front_page" });
@@ -8867,7 +8857,7 @@
   function isNavItemActive(it) {
     if (it.tab !== state.activeTab) return false;
     if (it.tab === "interviews") {
-      return it.sub === (state.interviewSubTab === "attitude" ? mainInterviewIndex() : state.interviewSubTab);
+      return it.sub === (state.interviewSubTab === "attitude" ? 0 : state.interviewSubTab);
     }
     if (it.tab === "court") {
       return it.sub === state.courtSubTab && (it.sub !== "stages" || it.round === state.courtRound);
@@ -9033,7 +9023,7 @@
         }
       }
     }
-    const mainIdx = mainInterviewIndex();
+    const mainIdx = 0;
     const ivNav = (sessionIdx, type, subId) => ({ tab: "interviews", interviewSubTab: sessionIdx, dialogueViewMode: "node", selectedInterviewNode: { sessionIdx, type, subId } });
     const att = d.interviews.attitude_tuning;
     for (const lv of att.levels || []) {
@@ -9363,11 +9353,7 @@
     empty_refill_notice_format: "필름 재지급 알림",
     chars_root: "인물 그림 폴더",
     success_line: "맞혔을 때 기자의 말",
-    fallback_reaction_line: "법정 조건이 안 맞을 때 형사 반응",
-    fallback_line: "법정 조건이 안 맞을 때 형사의 말",
     empty_refill_line: "필름이 떨어졌다고 하면 하는 말",
-    recess_skipped_line: "휴정을 건너뛸 때의 말",
-    recess_no_more_line: "더 낼 자료가 없을 때의 말",
     level_name: "태도 이름",
     wrong_line: "틀린 증거를 냈을 때",
     repeat_line: "같은 증거를 또 냈을 때",
@@ -9394,8 +9380,6 @@
     "field/eunha_floor3": "현장 3층",
     "interviews/attitude_tuning": "형사의 태도 이름",
     "interviews/detective_eunha_first": "형사 면담",
-    "interviews/recess_eunha_first": "1차 휴정 면담",
-    "interviews/recess_eunha_second": "2차 휴정 면담",
     "settings/settings_tuning": "설정 창",
   };
   const extraFileName = (file) => {
@@ -9408,8 +9392,7 @@
   const isHiddenExtra = (f, file = "") =>
     (typeof f.value === "string" && f.value.startsWith("res://")) || (file.startsWith("assets/data/interviews/") && INTERVIEW_SCREEN_PROPS.has(f.prop));
   const EXTRA_OPTIONAL_PROPS = new Set([
-    "success_line", "fallback_reaction_line", "fallback_line", "empty_refill_line",
-    "recess_skipped_line", "recess_no_more_line", "level_name", "wrong_line", "repeat_line", "floor_label",
+    "success_line", "empty_refill_line", "level_name", "wrong_line", "repeat_line", "floor_label",
   ]);
   // 게임 코드가 읽지 않거나 대신할 말이 있는 '획득 · 촬영 문구'
   const ACQUIRE_OPTIONAL_PROPS = new Set(["shutter_text", "retry_text", "continue_text"]);
