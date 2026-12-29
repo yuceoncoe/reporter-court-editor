@@ -252,9 +252,10 @@ const SKY_PHASES = [
   { label: '3 · 15:00', azimuth: 72, elevation: 24, color: '#ffa861', energy: 1.1, lift: 1, dim: 0.66, tint: [1, 0.94, 1.04], day: '#87859c' },
   { label: '4 · 18:00', azimuth: 72, elevation: 10, color: '#8ca6e6', energy: 0, lift: 0, dim: 0.9, tint: [0.85, 1.1, 1.5] },
 ];
-// Floors with a look of their own: FieldLightTuning.floor_looks (assets/data/field/field_light_hall.tres for floor1, field_light_gallery.tres for floor2, field_light_cafe.tres for the coffee house). Keep in step.
+// Floors with a look of their own: FieldLightTuning.floor_looks (assets/data/field/field_light_hall.tres for floor1, field_light_gallery.tres for floor2, field_light_cafe.tres for the coffee house, field_light_street.tres for the street). Keep in step.
 // The glass roof of a floor without a roof (FieldLightTuning.skylight_strip, field_light_skylight.tres): its glass along y, in cells.
 const SKYLIGHT = { strip: [0, 7.6] };
+const OPEN_SKY = new Set(['room_mall_front']);   // no roof and no glass over it: the street (field_light_street.tres)
 const FLOOR_LOOKS = { floor1: [
   { label: '1 · 09:00', azimuth: 56, elevation: 27, color: '#ffe3ad', energy: 1.1, lift: 1, day: '#9e949e' },
   { label: '2 · 12:30', azimuth: 66, elevation: 34, color: '#fff0c7', energy: 1.1, lift: 1, day: '#9e949e' },
@@ -265,6 +266,11 @@ const FLOOR_LOOKS = { floor1: [
   { label: '2 · 12:30', azimuth: 66, elevation: 38, color: '#fff0c7', energy: 1.2, lift: 1, day: '#8c8b9c' },
   { label: '3 · 15:00', azimuth: 74, elevation: 18, color: '#ffa861', energy: 1.15, lift: 1, dim: 0.68, tint: [1, 0.94, 1.04], day: '#8c8b9c' },
   { label: '4 · 18:00', azimuth: 72, elevation: 10, color: '#8ca6e6', energy: 0, lift: 0, dim: 0.9, tint: [0.95, 1.1, 1.4] },
+], room_mall_front: [
+  { label: '1 · 09:00', azimuth: 222, elevation: 34, color: '#ffe3ad', energy: 0.86, lift: 1, day: '#a8abbf' },
+  { label: '2 · 12:30', azimuth: 240, elevation: 46, color: '#fff0c7', energy: 0.84, lift: 1, day: '#a8abbf' },
+  { label: '3 · 15:00', azimuth: 254, elevation: 20, color: '#ffa861', energy: 0.86, lift: 1, dim: 0.8, tint: [1, 0.94, 1.04], day: '#a8abbf' },
+  { label: '4 · 18:00', azimuth: 252, elevation: 10, color: '#8ca6e6', energy: 0, lift: 0, dim: 0.68, tint: [0.98, 1, 1.25] },
 ], room_room_cafe: [
   { label: '1 · 09:00', azimuth: 58, elevation: 32, color: '#ffe3ad', energy: 2, lift: 1, dim: 0.96, day: '#d6bfba' },
   { label: '2 · 12:30', azimuth: 66, elevation: 40, color: '#fff0c7', energy: 1.9, lift: 1, day: '#d6bfba' },
@@ -322,7 +328,7 @@ function heightCanvas(key, im, cap, base, given) {
   if (given) {
     const gi = new Image(); gi.src = given; if (!gi.complete) { gi.onload = () => { heightCanvases.delete(k); dirty = true; }; return null; }
     g.drawImage(gi, 0, 0, w, h); const d = g.getImageData(0, 0, w, h);
-    for (let i = 0; i < w * h; i++) { d.data[i * 4] = Math.min(HEIGHT_MAX, d.data[i * 4] + base); d.data[i * 4 + 1] = d.data[i * 4 + 2] = 0; }
+    for (let i = 0; i < w * h; i++) { const t = d.data[i * 4] + 256 * d.data[i * 4 + 2] + Math.round(base); d.data[i * 4] = t % 256; d.data[i * 4 + 1] = 0; d.data[i * 4 + 2] = Math.min(255, t >> 8); }   // blue: whole 256s (SpriteHeights)
     g.putImageData(d, 0, 0);
   } else {
     g.drawImage(im, 0, 0); const src = g.getImageData(0, 0, w, h), out = g.createImageData(w, h);
@@ -447,7 +453,7 @@ function sunBake(f, sun) {
   let roofH = 0; for (const k of Object.keys(f.walls)) roofH = Math.max(roofH, wallTop(f, k));
   for (const id of Object.values(f.edges || {})) roofH = Math.max(roofH, edgeHeight(id));
   if (f.roof !== false && roofH > 0) for (const k of Object.keys(f.ground)) { const c = unkey(k); each(c.x * PLAN_CELL, c.y * PLAN_CELL, PLAN_CELL, PLAN_CELL, i => { roof[i] = roofH; }); }
-  for (const it of f.items) {   // props as boxes on their picture's floor diamond (FieldScene._block_of)
+  for (const it of f.items) { if (!itemInPhase(it)) continue;   // props as boxes on their picture's floor diamond (FieldScene._block_of)
     const a = asset(it.asset); if (!castsShadow(a) || stackOn(it)) continue;
     const r = itemRect(it), side = r.w * PLAN_CELL / TW(), c = screenToPlan(r.x + r.w / 2, r.y + r.h - r.w * TH() / TW() / 2), hh = boxCap(r.w, r.h);
     each(c.x - side / 2, c.y - side / 2, side, side, i => { thing[i] = Math.max(thing[i], hh); });
@@ -486,7 +492,7 @@ function sunBake(f, sun) {
     return !blocked(x, y, lv, -D[0] - side[0] * place * fan, -D[1] - side[1] * place * fan, way - 1.5);
   };
   const pane = (x, y, lv) => {   // canvas_sun_bake pane(): does a ray that met nothing pass the glass part of the roof
-    if (f.roof !== false || !(roofH > 0)) return true;
+    if (f.roof !== false || !(roofH > 0) || OPEN_SKY.has(f.key)) return true;
     const cy = ((y + 0.5 - D[1] * Math.max(0, (roofH - lv) / rise)) * T + oy) / PLAN_CELL;
     return cy >= SKYLIGHT.strip[0] && cy <= SKYLIGHT.strip[1];
   };
@@ -499,7 +505,7 @@ function sunBake(f, sun) {
   return (sunBakeCache = { key: bakeKey, ox, oy, n: [W2, H2], vis });
 }
 function sunAt(b, px, py, h) {   // canvas_sun_receive: the bake at a floor point and height, read smoothly
-  if (!b.vis) return 1;
+  if (!b.vis || h > HEIGHT_MAX) return 1;   // higher than anything on the floor reaches: open sky
   let fx = (px - b.ox) / SHADOW.texel - 0.5, fy = (py - b.oy) / SHADOW.texel - 0.5;
   if (fx < -0.5 || fy < -0.5 || fx > b.n[0] - 0.5 || fy > b.n[1] - 0.5) return 1;
   if (h === 0 && SHADOW.floorCells) { fx = Math.round(fx); fy = Math.round(fy); }   // the floor reads whole texels: sharp-cornered patches
@@ -526,6 +532,8 @@ const LEVEL_DEFAULT = 'mid';
 const WALL_SIDES = [['nw', '왼쪽 위'], ['ne', '오른쪽 위'], ['sw', '왼쪽 아래'], ['se', '오른쪽 아래']];
 const WALL_DRAG_DEAD = 0.4;   // cells from a cell's middle: a drag does not build on a cell it only clips
 const isWallItem = it => asset(it.asset)?.kind === 'wallitem';
+// A prop may be there only in some time phases (first_phase..last_phase, 0 = open; FieldScene.drop_out_of_phase). The light preview shows its phase, else all are drawn.
+const itemInPhase = it => !lightPreview || ((!(+it.first_phase > 0) || previewPhase >= +it.first_phase) && (!(+it.last_phase > 0) || previewPhase <= +it.last_phase));
 function faceLine(c, face) {   // the face's floor edge, left end (x0, y0) to right end (x0 + dx, y0 + dy)
   const p = cellCenter(c.x, c.y);
   return face === 'sw' ? { x0: p.x - TW() / 2, y0: p.y, dx: TW() / 2, dy: TH() / 2 } : { x0: p.x, y0: p.y + TH() / 2, dx: TW() / 2, dy: -TH() / 2 };
@@ -1592,6 +1600,7 @@ function draw() {
   for (const it of f.items) {
     if (isWallItem(it)) { if (it.wall) { syncWallItem(f, it); const c = unkey(it.wall), on = edgeKey(it.wall, it.face) in (f.edges || {}); const wb = isStanding(it) && windowBehind(f, it), wy = wb ? cellCenter(unkey(wb.wall).x, unkey(wb.wall).y).y : -1e9;   // an upright one over the window behind it
       ws.push({ y: Math.max(cellCenter(c.x, c.y).y, wy) + (on ? TH() / 4 : 0) + (isStanding(it) ? 0.002 : 0.001), draw: () => drawItem(it), heights: g => drawItemHeights(g, it), item: it }); } continue; }   // right after its wall block
+    if (!itemInPhase(it)) continue;
     ws.push({ y: drawOrderY(it),   // a prop on another right after it
       draw: () => drawItem(it), heights: g => drawItemHeights(g, it), item: it });
   }
@@ -1815,7 +1824,7 @@ function drawSilhouettes(f, sun) {
   if (silCanvas.width !== cv.width || silCanvas.height !== cv.height) { silCanvas.width = cv.width; silCanvas.height = cv.height; }
   const g = silCanvas.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'source-over'; g.clearRect(0, 0, silCanvas.width, silCanvas.height);
   for (const it of f.items) {
-    const a = asset(it.asset); if (!a || isWallItem(it) || stackOn(it) || !(a.kind === 'person' || castsShadow(a))) continue;
+    const a = asset(it.asset); if (!a || isWallItem(it) || stackOn(it) || !itemInPhase(it) || !(a.kind === 'person' || castsShadow(a))) continue;
     const p = screenToPlan(it.x, it.y); if (sunAt(b, p.x, p.y, 0) < 0.5 && sunAt(b, p.x, p.y, SILHOUETTE.midBody) < 0.5) continue;
     const ps = personSprite(it), im = ps ? sprImg(ps.fr) : img(it.asset); if (!im) continue;
     const sh = silShape(ps ? 'f' + ps.fr.id : 'a' + a.id + a.data.length, im); if (!sh) continue;
@@ -1915,7 +1924,7 @@ function sunLayer(f, ws, sun, key) {
   const hd = hg.getImageData(0, 0, bw, bh).data, b = sunBake(f, sun), sg = sunBuf.getContext('2d'), out = sg.createImageData(bw, bh);
   const fg = floorLitBuf.getContext('2d'), lit = fg.createImageData(bw, bh);   // sunlit bare floor: where silhouettes may fall
   for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) {
-    const i = (y * bw + x) * 4, h = hd[i + 3] ? hd[i] : 0;
+    const i = (y * bw + x) * 4, h = hd[i + 3] ? hd[i] + 256 * hd[i + 2] : 0;
     const mx = (x / k - view.ox) / view.s, my = (y / k - view.oy) / view.s, p = screenToPlan(mx, my + h), v = sunAt(b, p.x, p.y, h);
     out.data[i] = key[0] * v; out.data[i + 1] = key[1] * v; out.data[i + 2] = key[2] * v; out.data[i + 3] = 255;
     lit.data[i + 3] = h === 0 && !(hd[i + 3] && hd[i + 1] > 127) && v > SHADOW.keep + 0.5 * (1 - SHADOW.keep) ? 255 : 0;
@@ -2986,6 +2995,7 @@ function renderItem() {
   if (kind === 'prop' && !sup) {
     const painting = footPaint === footKey(), source = footSource(it), hasArt = Array.isArray(a?.footCells);
     h += `<div class="h">이동 막기</div>`;
+    h += `<div class="row"><span>시간대</span><div class="pair"><input type="number" data-it="first_phase" value="${it.first_phase || 0}" min="0" max="9"><input type="number" data-it="last_phase" value="${it.last_phase || 0}" min="0" max="9"></div></div><p class="note">처음과 끝 시간대에만 있어요(0 = 늘). 조명 미리보기에서 시간대를 바꾸면 보여요.</p>`;
     h += `<div class="row"><span>막음</span><label><input type="checkbox" data-it="blocks" ${itemBlocks(it) ? 'checked' : ''}> 기자가 칠한 발밑을 지나가지 못해요</label></div>`;
     h += `<div class="row"><span>지금 모양</span><span data-footsource="${source}">${{ own: '이 물건만의 모양이에요', art: '그림 기본 모양이에요', cell: '발이 선 칸 하나예요 (그림 기본 모양 없음)' }[source]}</span></div>`;
     h += `<div class="btns"><button data-act="footPaint" class="${painting ? 'on' : ''}">${painting ? '발밑 칠하기 끝내기' : '발밑 칠하기'}</button></div>`;
@@ -3063,7 +3073,7 @@ function renderAsset() {
   }
   if (a.kind !== 'person' && a.kind !== 'tile') {
     h += `<div class="h">높이 지도 (선택)</div>`;
-    h += a.height ? `<div class="preview"><img alt="" src="${a.height}"><div class="note">내보낼 때 <code>${esc(a.file)}_h.png</code>로 같이 나가요. 빨강 = 바닥에서 높이(화면 px, 0~255).</div></div>` : `<p class="note">없으면 그림에서 자동으로 계산해요(열마다 맨 아래 픽셀에서 얼마나 위인지, 상자 윗면 높이까지). 해 그림자가 이 그림 위로 떨어질 때 쓰여요. 모양이 복잡하면 같은 크기 PNG(빨강 = 높이 px)로 올려요.</p>`;
+    h += a.height ? `<div class="preview"><img alt="" src="${a.height}"><div class="note">내보낼 때 <code>${esc(a.file)}_h.png</code>로 같이 나가요. 빨강 = 바닥에서 높이(화면 px, 0~255). 더 높은 건물은 파랑에 256의 몇 배인지 더해요.</div></div>` : `<p class="note">없으면 그림에서 자동으로 계산해요(열마다 맨 아래 픽셀에서 얼마나 위인지, 상자 윗면 높이까지). 해 그림자가 이 그림 위로 떨어질 때 쓰여요. 모양이 복잡하면 같은 크기 PNG(빨강 = 높이 px)로 올려요.</p>`;
     h += `<div class="btns"><button data-act="uploadHeight" data-id="${a.id}">${a.height ? '높이 지도 바꾸기' : '높이 지도 올리기'}</button>${a.height ? `<button data-act="delHeight" data-id="${a.id}" class="danger">높이 지도 빼기</button>` : ''}</div>`;
   }
   h += `<div class="h">노멀맵 (선택)</div>`;
@@ -3919,7 +3929,7 @@ function sceneText(f) {
       if (it.flip) out.push('flip_h = true');
       const door = isDoorAsset(a);
       out.push(`offset = Vector2(0, ${+((a.stands ? 0 : a.w / 2 * TH() / TW()) - a.h / 2).toFixed(2)})`, `metadata/id = ${JSON.stringify(it.id)}`, `metadata/kind = "${door ? 'door' : 'wall_item'}"`, `metadata/display_name = ${JSON.stringify(it.name)}`,
-        `metadata/wall_cell = Vector2i(${c.x}, ${c.y})`, ...(itSpan(it) > 1 ? [`metadata/span = ${itSpan(it)}`] : []), `metadata/face = "${it.face}"`, `metadata/height = ${it.v}`, `metadata/window = ${a.window && !door ? 'true' : 'false'}`, ...(a.stands ? ['metadata/stands = true'] : []), `metadata/casts_shadow = false`);
+        `metadata/wall_cell = Vector2i(${c.x}, ${c.y})`, ...(itSpan(it) > 1 ? [`metadata/span = ${itSpan(it)}`] : []), `metadata/face = "${it.face}"`, `metadata/height = ${it.v}`, `metadata/window = ${a.window ? 'true' : 'false'}`, ...(a.stands ? ['metadata/stands = true'] : []), `metadata/casts_shadow = false`);
       if (door) {   // story-118: target map / door and the plan point the player stands on when arriving through it
         const ac = doorArrivalCell(it), pl = planOfCell(ac);
         out.push(`metadata/target_map = ${JSON.stringify(it.target_map || '')}`, `metadata/target_door = ${JSON.stringify(it.target_door || '')}`, `metadata/arrival = Vector2(${pl.x}, ${pl.y})`);
@@ -3937,6 +3947,8 @@ function sceneText(f) {
     if (a.kind === 'person') out.push(`metadata/facing = "${DIRS.includes(it.facing) ? it.facing : FACING_DEFAULT}"`);   // story-113
     if (a.kind === 'prop') out.push(`metadata/blocks = ${itemBlocks(it) ? 'true' : 'false'}`, `metadata/foot_cells = Array[Vector2i]([${sup ? '' : footOffsets(it).map(k => { const c = unkey(k); return `Vector2i(${c.x}, ${c.y})`; }).join(', ')}])`);   // story-117, 238
     if (sup) out.push(`metadata/on = ${JSON.stringify(sup.id)}`, `metadata/lift = ${lift}`);
+    if (a.kind === 'prop' && +it.first_phase > 0) out.push(`metadata/first_phase = ${+it.first_phase}`);
+    if (a.kind === 'prop' && +it.last_phase > 0) out.push(`metadata/last_phase = ${+it.last_phase}`);
     out.push(`metadata/casts_shadow = ${castsShadow(a) && !sup ? 'true' : 'false'}`);   // SunShadowBake: props cast, people and props on another never
     out.push('');
   }
