@@ -252,12 +252,19 @@ const SKY_PHASES = [
   { label: '3 · 15:00', azimuth: 72, elevation: 24, color: '#ffa861', energy: 1.1, lift: 1, dim: 0.66, tint: [1, 0.94, 1.04], day: '#87859c' },
   { label: '4 · 18:00', azimuth: 72, elevation: 10, color: '#8ca6e6', energy: 0, lift: 0, dim: 0.9, tint: [0.85, 1.1, 1.5] },
 ];
-// Floors with a look of their own: FieldLightTuning.floor_looks (assets/data/field/field_light_hall.tres for floor1). Keep in step.
+// Floors with a look of their own: FieldLightTuning.floor_looks (assets/data/field/field_light_hall.tres for floor1, field_light_gallery.tres for floor2). Keep in step.
+// The glass roof of a floor without a roof (FieldLightTuning.skylight_strip, field_light_skylight.tres): its glass along y, in cells.
+const SKYLIGHT = { strip: [0, 7.6] };
 const FLOOR_LOOKS = { floor1: [
   { label: '1 · 09:00', azimuth: 56, elevation: 27, color: '#ffe3ad', energy: 1.1, lift: 1, day: '#9e949e' },
   { label: '2 · 12:30', azimuth: 66, elevation: 34, color: '#fff0c7', energy: 1.1, lift: 1, day: '#9e949e' },
   { label: '3 · 15:00', azimuth: 74, elevation: 17, color: '#ffa861', energy: 1.15, lift: 1, dim: 0.8, tint: [1, 0.94, 1.04], day: '#9e949e' },
   { label: '4 · 18:00', azimuth: 72, elevation: 10, color: '#8ca6e6', energy: 0, lift: 0, dim: 0.8, tint: [0.98, 1, 1.25] },
+], floor2: [
+  { label: '1 · 09:00', azimuth: 56, elevation: 30, color: '#ffe3ad', energy: 1.2, lift: 1, dim: 0.95, day: '#8c8b9c' },
+  { label: '2 · 12:30', azimuth: 66, elevation: 38, color: '#fff0c7', energy: 1.2, lift: 1, day: '#8c8b9c' },
+  { label: '3 · 15:00', azimuth: 74, elevation: 18, color: '#ffa861', energy: 1.15, lift: 1, dim: 0.68, tint: [1, 0.94, 1.04], day: '#8c8b9c' },
+  { label: '4 · 18:00', azimuth: 72, elevation: 10, color: '#8ca6e6', energy: 0, lift: 0, dim: 0.9, tint: [0.95, 1.1, 1.4] },
 ] };
 // FieldLightTuning.daylight_ambient: the colour a phase's lift (phase_ambient_lift) blends the floor's ambient toward.
 const DAYLIGHT_AMBIENT = '#f2f0e8';
@@ -268,7 +275,7 @@ function ambientFor(f, sun) {   // FieldLighting.ambient_for_phase
 // Sun shadows (SunShadowBake, canvas_sun_bake): a height map of the floor in the plan (walls,
 // window openings, props, the roof), marched toward the sun. The editor bakes coarser than the
 // game (texel 8 plan units against 4) and reaches as far (steps × texel = 640 plan units).
-const SHADOW = { texel: 8, reach: 640, levels: [0, 45, 90, 135], keep: 0.25, lowShare: 0, crisp: true, step: 0.5, floorCells: true };
+const SHADOW = { texel: 4, reach: 640, levels: [0, 45, 90, 135], keep: 0.25, crisp: true, step: 0.5, floorCells: true };
 // Silhouette shadows of people and props on sunlit floor (SunSilhouetteShadows): one flat tint.
 const SILHOUETTE = { alpha: 0.36, color: '#141217', maxThrow: 2.6, midBody: 45 };
 // FieldLightTuning.figure_floor_light: people show the floor's sun pattern right behind each pixel
@@ -277,10 +284,10 @@ const SILHOUETTE = { alpha: 0.36, color: '#141217', maxThrow: 2.6, midBody: 45 }
 const FIGURE_FLOOR_LIGHT = true;
 // FieldLightTuning.window_fan_deg / window_fan_rays / window_glow_strength: window light widens into the room;
 // a sunlit window's glass glows.
-const WINDOW_FAN = { deg: 0, rays: 1 }, WINDOW_GLOW = 0.55;
+const WINDOW_FAN = { deg: 0 }, WINDOW_GLOW = 0.55;
 // Sunbeams in the air (WindowShafts): strength where they leave the window and where they reach the floor.
-const SHAFT = { strength: 0.1, litEnough: 0.3 };   // FieldLightTuning.shaft_strength: one even colour, overlaps do not stack
-const MASK = 32;   // SunShadowBake.MASK: a window's opening mask, across and up
+const SHAFT = { strength: 0.11, litEnough: 0.3 };   // FieldLightTuning.shaft_strength at the window, thinning to nothing on the floor; overlaps do not stack
+const MASK = 64;   // SunShadowBake.MASK: a window's opening mask, across and up
 const WINDOW_FRAME_PATTERN = true;    // FieldLightTuning.window_frame_pattern: frames and bars shade the window light
 const PLAN_CELL = 64;      // IsoProjection.plan_cell_size: plan units per map cell
 const HEIGHT_MAX = 255;    // SpriteHeights.MAX_HEIGHT: heights are screen px in a byte
@@ -369,11 +376,52 @@ function openingMask(a) {
       mask[v * MASK + u] = p.glass[y * w + x];
     }
   }
-  openingMasks.set(k, mask); return mask;
+  const square = squaredMask(mask); openingMasks.set(k, square); return square;
+}
+// SunShadowBake._squared: every pane, and every thing in front of a pane, made a true rectangle (the slanting picture is read a dot off here and there).
+function squaredMask(mask) {
+  const mid = a => a.sort((p, q) => p - q)[a.length >> 1], out = new Uint8Array(MASK * MASK);
+  const patches = glass => {
+    const seen = new Uint8Array(MASK * MASK), list = [];
+    for (let i0 = 0; i0 < seen.length; i0++) {
+      if (seen[i0] || !!mask[i0] !== glass) continue;
+      const rows = new Map(), cols = new Map(), stack = [i0]; let n = 0; seen[i0] = 1;
+      while (stack.length) {
+        const i = stack.pop(), x = i % MASK, y = (i - x) / MASK; n++;
+        const a = rows.get(y) || [x, x], b = cols.get(x) || [y, y]; rows.set(y, [Math.min(a[0], x), Math.max(a[1], x)]); cols.set(x, [Math.min(b[0], y), Math.max(b[1], y)]);
+        for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) { const X = x + dx, Y = y + dy, j = Y * MASK + X; if (X >= 0 && Y >= 0 && X < MASK && Y < MASK && !seen[j] && !!mask[j] === glass) { seen[j] = 1; stack.push(j); } }
+      }
+      if (n >= 12) list.push([mid([...rows.values()].map(v => v[0])), mid([...cols.values()].map(v => v[0])), mid([...rows.values()].map(v => v[1])), mid([...cols.values()].map(v => v[1]))]);
+    }
+    return list;
+  };
+  const fill = ([x0, y0, x1, y1], v) => { for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) out[y * MASK + x] = v; };
+  patches(true).forEach(q => fill(q, 1)); patches(false).forEach(q => { if (q[0] > 0 && q[1] > 0 && q[2] < MASK - 1 && q[3] < MASK - 1) fill(q, 0); });
+  return out;
 }
 // The floor's sun bake for the preview phase (SunShadowBake): { ox, oy, n: [w, h], vis } with vis
 // four floats per texel (sunlit 0..1 at SHADOW.levels), made again when the map or the phase changes.
 let sunBakeCache = null;
+// SunShadowBake.spread_windows: windows side by side on one wall face are one row; its light spreads from the row's middle.
+// uid -> { ends: places of the window's two ends in the row (-1..1 along plan x or y), half: half the row (plan units), se }.
+const ROW_GAP = 0.6;
+function windowRows(f) {
+  const lines = new Map(), out = new Map();
+  for (const it of f.items) {
+    if (!isWallItem(it) || !asset(it.asset)?.window || !wallItemOk(f, it)) continue;
+    const c = unkey(it.wall), [t0, t1] = openingT(it), se = it.face === 'se', k = (se ? 'se' + c.x : 'sw' + c.y);
+    if (!lines.has(k)) lines.set(k, []); lines.get(k).push({ uid: it.uid, se, from: (se ? c.y + 1 - t1 : c.x + t0) * PLAN_CELL, to: (se ? c.y + 1 - t0 : c.x + t1) * PLAN_CELL });
+  }
+  for (const line of lines.values()) {
+    line.sort((a, b) => a.from - b.from); let first = 0;
+    line.forEach((w, i) => {
+      if (i + 1 < line.length && line[i + 1].from - w.to <= ROW_GAP * PLAN_CELL) return;
+      const a = line[first].from, b = w.to; for (let j = first; j <= i; j++) out.set(line[j].uid, { se: w.se, half: (b - a) / 2, ends: [(line[j].from - a) / (b - a) * 2 - 1, (line[j].to - a) / (b - a) * 2 - 1] });
+      first = i + 1;
+    });
+  }
+  return out;
+}
 function sunBake(f, sun) {
   const bakeKey = `${cur}|${previewPhase}|${geomRev}|${TW()}x${TH()}`;
   if (sunBakeCache && sunBakeCache.key === bakeKey) return sunBakeCache;
@@ -381,8 +429,8 @@ function sunBake(f, sun) {
   if (!cells.length) return (sunBakeCache = { key: bakeKey, vis: null });
   const minX = Math.min(...cells.map(c => c.x)), minY = Math.min(...cells.map(c => c.y)), maxX = Math.max(...cells.map(c => c.x)) + 1, maxY = Math.max(...cells.map(c => c.y)) + 1;
   const ox = minX * PLAN_CELL - 2 * T, oy = minY * PLAN_CELL - 2 * T, W2 = Math.ceil((maxX - minX) * PLAN_CELL / T) + 4, H2 = Math.ceil((maxY - minY) * PLAN_CELL / T) + 4;
-  const top = new Float32Array(W2 * H2), g0 = new Float32Array(W2 * H2), g1 = new Float32Array(W2 * H2), roof = new Float32Array(W2 * H2);
-  const wu = new Float32Array(W2 * H2), wmask = new Array(W2 * H2).fill(null);   // per texel: across the window (picture columns), its opening mask
+  const top = new Float32Array(W2 * H2), roof = new Float32Array(W2 * H2);
+  const rows = windowRows(f), panes = [];   // the windows, for windowLight (SunShadowBake._mark_window)
   const thing = new Float32Array(W2 * H2);   // top of a standing thing: shades walls, things, people, not the floor channel
   const each = (px, py, pw, ph, fn) => { const x0 = Math.max(0, Math.round((px - ox) / T)), y0 = Math.max(0, Math.round((py - oy) / T)), x1 = Math.min(W2, Math.round((px + pw - ox) / T)), y1 = Math.min(H2, Math.round((py + ph - oy) / T)); for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) fn(y * W2 + x); };
   let roofH = 0; for (const k of Object.keys(f.walls)) roofH = Math.max(roofH, wallTop(f, k));
@@ -393,48 +441,48 @@ function sunBake(f, sun) {
     const r = itemRect(it), side = r.w * PLAN_CELL / TW(), c = screenToPlan(r.x + r.w / 2, r.y + r.h - r.w * TH() / TW() / 2), hh = boxCap(r.w, r.h);
     each(c.x - side / 2, c.y - side / 2, side, side, i => { thing[i] = Math.max(thing[i], hh); });
   }
-  for (const k of Object.keys(f.walls)) { const c = unkey(k), hh = wallTop(f, k); each(c.x * PLAN_CELL, c.y * PLAN_CELL, PLAN_CELL, PLAN_CELL, i => { top[i] = hh; g0[i] = g1[i] = 0; roof[i] = 0; }); }
+  for (const k of Object.keys(f.walls)) { const c = unkey(k), hh = wallTop(f, k); each(c.x * PLAN_CELL, c.y * PLAN_CELL, PLAN_CELL, PLAN_CELL, i => { top[i] = hh; roof[i] = 0; }); }
   const strip = (e, t0, t1) => e.face === 'se' ? [(e.x + 1) * PLAN_CELL - T, (e.y + 1 - t1) * PLAN_CELL, T, (t1 - t0) * PLAN_CELL] : [(e.x + t0) * PLAN_CELL, (e.y + 1) * PLAN_CELL - T, (t1 - t0) * PLAN_CELL, T];
-  for (const [ek, id] of Object.entries(f.edges || {})) each(...strip(unedge(ek), 0, 1), i => { top[i] = edgeHeight(id); g0[i] = g1[i] = 0; roof[i] = 0; });   // thin walls
+  for (const [ek, id] of Object.entries(f.edges || {})) each(...strip(unedge(ek), 0, 1), i => { top[i] = edgeHeight(id); roof[i] = 0; });   // thin walls
   for (const it of f.items) {   // window openings (FieldScene._window_opening)
     if (!isWallItem(it) || !asset(it.asset)?.window || !wallItemOk(f, it)) continue;
     const c = unkey(it.wall), { vert } = wallItemSize(it), [t0, t1] = openingT(it), S = PLAN_CELL;
     const rect = edgeKey(it.wall, it.face) in (f.edges || {}) ? strip({ ...c, face: it.face }, t0, t1) : it.face === 'se' ? [c.x * S, (c.y + 1) * S - t1 * S, S, (t1 - t0) * S] : [c.x * S + t0 * S, c.y * S, (t1 - t0) * S, S];
     const mask = WINDOW_FRAME_PATTERN ? openingMask(asset(it.asset)) : null;   // null: all glass
-    each(...rect, i => {
-      g0[i] = it.v; g1[i] = it.v + vert; wmask[i] = mask;
-      const px = ox + (i % W2 + 0.5) * T, py = oy + (Math.floor(i / W2) + 0.5) * T;   // the texel's plan centre
-      const u = it.face === 'se' ? (rect[1] + rect[3] - py) / rect[3] : (px - rect[0]) / rect[2];
-      wu[i] = Math.min(1, Math.max(0, it.face === 'se' ? 1 - u : u));   // se is drawn mirrored
-    });
+    const R = rows.get(it.uid), se = it.face === 'se', from = se ? rect[1] : rect[0], len = se ? rect[3] : rect[2], mid = from + len * -R.ends[0] / Math.max(0.0001, R.ends[1] - R.ends[0]);
+    const c0 = se ? [rect[0] + rect[2], mid] : [mid, rect[1] + rect[3]], h = R.half / T;   // the middle of the row, on the wall's room side; places run right to left on a sw face
+    panes.push({ x: (c0[0] - ox) / T, y: (c0[1] - oy) / T, hx: se ? 0 : -h, hy: se ? h : 0, from: se ? R.ends[0] : -R.ends[1], to: se ? R.ends[1] : -R.ends[0], bottom: it.v, top: it.v + vert, mask, mirror: !se });
   }
-  // canvas_sun_bake: walk toward the sun; the first thing met decides (solid or a window's frame: shadow,
-  // its glass: sun). The sun's own ray decides; the window fan's rays add light only through glass.
-  const steps = Math.round(SHADOW.reach / T), L = SHADOW.levels, vis = new Float32Array(W2 * H2 * 4);
-  const el = Math.min(89, Math.max(1, sun.elevation)) * Math.PI / 180, fan = WINDOW_FAN.deg * Math.PI / 180;
-  const rays = [[0, 0], [fan, 0], [-fan, 0], [0, Math.min(fan, el * SHADOW.lowShare)]].slice(0, WINDOW_FAN.rays).map(([side, low]) => {
-    const cs = Math.cos(side), sn = Math.sin(side), dx = -sun.dir[0], dy = -sun.dir[1];
-    return [dx * cs - dy * sn, dx * sn + dy * cs, sun.rise * T * Math.max(0, Math.tan(el - low)) / Math.tan(el)];
-  });
+  // canvas_sun_bake: open sky by walking toward the sun; the light of a window by geometry (windowLight), then a walk up to it.
+  const steps = Math.round(SHADOW.reach / T), L = SHADOW.levels, vis = new Float32Array(W2 * H2 * 4), D = sun.dir, side = [-D[1], D[0]], fan = Math.tan(WINDOW_FAN.deg * Math.PI / 180), rise = sun.rise * T;
+  let highest = 1; for (let i = 0; i < top.length; i++) highest = Math.max(highest, top[i], thing[i]);
   const enclosed = f.roof !== false && roofH > 0;   // indoors the map's outside is sealed: sun only through glass
-  const walk = (x, y, lv, [tx, ty, rise]) => {   // 0 nothing, 1 solid, 2 glass; half-texel steps
-    for (let s = 1; s <= steps; s += SHADOW.step) {
-      const qx = Math.floor(x + 0.5 + tx * s), qy = Math.floor(y + 0.5 + ty * s); if (qx < 0 || qy < 0 || qx >= W2 || qy >= H2) return enclosed ? 1 : 0;
-      const i = qy * W2 + qx, ray = lv + rise * s, below = ray < top[i] - 0.5;
-      if (below && g1[i] > g0[i] + 0.5 && ray >= g0[i] && ray < g1[i]) {
-        const m = wmask[i], up = Math.min(0.999, (ray - g0[i]) / Math.max(1, g1[i] - g0[i]));
-        return !m || m[Math.floor(up * MASK) * MASK + Math.min(MASK - 1, Math.floor(wu[i] * MASK))] ? 2 : 1;
-      }
-      if (below || (roof[i] > 0.5 && ray >= roof[i] && lv < roof[i] - 0.5)) return 1;
-      if (enclosed && top[i] < 0.5 && roof[i] < 0.5) return 1;
-      if (lv > 0.5 && ray < thing[i] - 0.5) return 1;
+  const blocked = (x, y, lv, tx, ty, reach) => {   // is the way toward the sun blocked before reach texels
+    for (let s = 1; s <= reach && rise * s <= highest; s += SHADOW.step) {
+      const qx = Math.floor(x + 0.5 + tx * s), qy = Math.floor(y + 0.5 + ty * s); if (qx < 0 || qy < 0 || qx >= W2 || qy >= H2) return enclosed;
+      const i = qy * W2 + qx, ray = lv + rise * s;
+      if (ray < top[i] - 0.5 || (roof[i] > 0.5 && ray >= roof[i] && lv <= roof[i] - 0.5) || (enclosed && top[i] < 0.5 && roof[i] < 0.5) || ray < thing[i] - 0.5) return true;
     }
-    return 0;
+    return false;
+  };
+  const windowLight = (w, x, y, lv) => {   // does this window's light land here
+    const hs = w.hx * side[0] + w.hy * side[1], hd = w.hx * D[0] + w.hy * D[1], ax = x + 0.5 - w.x, ay = y + 0.5 - w.y, across = ax * side[0] + ay * side[1], far = ax * D[0] + ay * D[1];
+    let place = across / Math.max(hs + fan * far, 0.0001); for (let k = 0; k < 4; k++) place = across / Math.max(hs + fan * (far - place * hd), 0.0001);
+    const way = far - place * hd; if (hs <= 0 || way <= 0 || way > steps || place < w.from || place > w.to) return false;
+    const up = (lv + rise * way - w.bottom) / Math.max(1, w.top - w.bottom); if (up < 0 || up >= 1) return false;
+    let u = Math.min(0.9999, (place - w.from) / Math.max(0.0001, w.to - w.from)); if (w.mirror) u = 0.9999 - u;
+    if (w.mask && !w.mask[Math.floor(up * MASK) * MASK + Math.floor(u * MASK)]) return false;
+    return !blocked(x, y, lv, -D[0] - side[0] * place * fan, -D[1] - side[1] * place * fan, way - 1.5);
+  };
+  const pane = (x, y, lv) => {   // canvas_sun_bake pane(): does a ray that met nothing pass the glass part of the roof
+    if (f.roof !== false || !(roofH > 0)) return true;
+    const cy = ((y + 0.5 - D[1] * Math.max(0, (roofH - lv) / rise)) * T + oy) / PLAN_CELL;
+    return cy >= SKYLIGHT.strip[0] && cy <= SKYLIGHT.strip[1];
   };
   for (let y = 0; y < H2; y++) for (let x = 0; x < W2; x++) for (let l = 0; l < 4; l++) {
-    const m0 = walk(x, y, L[l], rays[0]);
-    let v = m0 === 2 || (m0 === 0 && !(enclosed && l < 3)) ? 1 : 0;   // indoors, meeting nothing under the wall tops is shade
-    for (let r = 1; r < rays.length && !v; r++) if (walk(x, y, L[l], rays[r]) === 2) v = 1;
+    const roofed = enclosed && roof[y * W2 + x] > 0.5;
+    let v = !roofed && !(enclosed && l < 3) && !blocked(x, y, L[l], -D[0], -D[1], steps) && pane(x, y, L[l]) ? 1 : 0;   // indoors only the wall tops see the sky
+    for (let k = 0; k < panes.length && !v; k++) if (windowLight(panes[k], x, y, L[l])) v = 1;
     vis[(y * W2 + x) * 4 + l] = v;
   }
   return (sunBakeCache = { key: bakeKey, ox, oy, n: [W2, H2], vis });
@@ -1735,6 +1783,11 @@ function drawShafts(f, sun) {
   const sc = shaftCanvas.getContext('2d'); sc.setTransform(1, 0, 0, 1, 0, 0); sc.clearRect(0, 0, shaftCanvas.width, shaftCanvas.height);
   sc.setTransform(dpr * view.s, 0, 0, dpr * view.s, dpr * view.ox, dpr * view.oy); sc.fillStyle = sun.color;
   ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  const shaftRows = windowRows(f);
+  {   // beams end at the floor's near edges (WindowShafts._within_floor)
+    const g = Object.keys(f.ground).map(unkey), ex = Math.max(...g.map(c => c.x + 1)) * PLAN_CELL, ey = Math.max(...g.map(c => c.y + 1)) * PLAN_CELL, far = 200 * PLAN_CELL;
+    sc.beginPath(); [[ex - far, ey - far], [ex, ey - far], [ex, ey], [ex - far, ey]].forEach(([x, y], i) => { const q = planToScreen(x, y); if (i) sc.lineTo(q.x, q.y); else sc.moveTo(q.x, q.y); }); sc.closePath(); sc.save(); sc.clip();
+  }
   for (const it of f.items) {
     if (!isWallItem(it) || !asset(it.asset)?.window || !wallItemOk(f, it)) continue;
     const c = unkey(it.wall), { vert } = wallItemSize(it), [t0, t1] = openingT(it), S = PLAN_CELL;
@@ -1745,20 +1798,24 @@ function drawShafts(f, sun) {
     if (gl) { const r0 = itemRect(it); ctx.save(); ctx.globalAlpha = WINDOW_GLOW; if (it.flip) { ctx.translate(it.x, 0); ctx.scale(-1, 1); ctx.translate(-it.x, 0); } ctx.drawImage(tintGlass(gl, sun.color), r0.x, r0.y, r0.w, r0.h); ctx.restore(); }
     const a = se ? [(c.x + 1) * S, (c.y + 1) * S - t1 * S] : [c.x * S + t0 * S, (c.y + 1) * S], e = se ? [(c.x + 1) * S, (c.y + 1) * S - t0 * S] : [c.x * S + t1 * S, (c.y + 1) * S];
     const land = (p, h) => { const d = Math.min(h / sun.rise, SHADOW.reach); return [p[0] + sun.dir[0] * d, p[1] + sun.dir[1] * d]; };
-    // The fan (WindowShafts): wider to each side and a little farther, the farther from the window.
-    const fanR = WINDOW_FAN.rays > 1 ? WINDOW_FAN.deg * Math.PI / 180 : 0, el = Math.min(89, Math.max(1, sun.elevation)) * Math.PI / 180;
-    const riseLow = sun.rise * Math.max(0.0001, Math.tan(el - Math.min(fanR, el * SHADOW.lowShare))) / Math.tan(el);
+    // The fan (WindowShafts): wider to each side of the middle of the window's row, the farther from the window.
+    const ends = shaftRows.get(it.uid)?.ends || [-1, 1];
+    const fanR = WINDOW_FAN.deg * Math.PI / 180;
     let side = [-sun.dir[1], sun.dir[0]]; if (side[0] * (e[0] - a[0]) + side[1] * (e[1] - a[1]) < 0) side = [-side[0], -side[1]];
-    const landFan = (p, h, way) => { const d = Math.min(h / riseLow, SHADOW.reach), w = way * d * Math.tan(fanR); return [p[0] + sun.dir[0] * d + side[0] * w, p[1] + sun.dir[1] * d + side[1] * w]; };
+    const landFan = (p, h, way) => { const d = Math.min(h / sun.rise, SHADOW.reach), w = way * d * Math.tan(fanR); return [p[0] + sun.dir[0] * d + side[0] * w, p[1] + sun.dir[1] * d + side[1] * w]; };
     const mid = land([(a[0] + e[0]) / 2, (a[1] + e[1]) / 2], it.v + vert / 2);
-    const panes = [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]].map(([u, k]) => land([a[0] + (e[0] - a[0]) * u, a[1] + (e[1] - a[1]) * u], it.v + vert * k));
+    const panes = [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]].map(([u, k]) => landFan([a[0] + (e[0] - a[0]) * u, a[1] + (e[1] - a[1]) * u], it.v + vert * k, ends[0] + (ends[1] - ends[0]) * u));
     if (Math.max(...panes.map(p => sunAt(b, p[0], p[1], 0))) < SHAFT.litEnough) continue;   // through one of its panes (the middle may be the cross bars)
     if (!(key({ x: Math.floor(mid[0] / S), y: Math.floor(mid[1] / S) }) in f.ground)) continue;   // its light lands off the floor
     const scr = (p, h) => { const q = planToScreen(p[0], p[1]); return [q.x, q.y - h]; };
-    const pts = [scr(a, it.v), scr(e, it.v), scr(e, it.v + vert), scr(a, it.v + vert), scr(landFan(a, it.v, -1), 0), scr(landFan(e, it.v, 1), 0), scr(landFan(e, it.v + vert, 1), 0), scr(landFan(a, it.v + vert, -1), 0)];
+    const pts = [scr(a, it.v), scr(e, it.v), scr(e, it.v + vert), scr(a, it.v + vert), scr(landFan(a, it.v, ends[0]), 0), scr(landFan(e, it.v, ends[1]), 0), scr(landFan(e, it.v + vert, ends[1]), 0), scr(landFan(a, it.v + vert, ends[0]), 0)];
     const hull = convexHull(pts);
+    // WindowShafts._fading: from the window's lower edge to the farthest floor point, straight into the room; black adds nothing.
+    const depth = q => { const o = screenToPlan(q[0], q[1]); return se ? o.x : o.y; }, d0 = depth(pts[0]), d1 = Math.max(d0 + 1, ...pts.slice(4).map(depth)), gx = (se ? 1 : -1) * TH(), gy = TW();
+    const base = pts[0], along = depth([base[0] + gx, base[1] + gy]) - d0, grad = sc.createLinearGradient(base[0], base[1], base[0] + gx * (d1 - d0) / along, base[1] + gy * (d1 - d0) / along); grad.addColorStop(0, sun.color); grad.addColorStop(1, '#000'); sc.fillStyle = grad;
     sc.beginPath(); hull.forEach((p, i) => i ? sc.lineTo(p[0], p[1]) : sc.moveTo(p[0], p[1])); sc.closePath(); sc.fill();
   }
+  sc.restore();
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = SHAFT.strength; ctx.drawImage(shaftCanvas, 0, 0);
   ctx.restore();
 }
