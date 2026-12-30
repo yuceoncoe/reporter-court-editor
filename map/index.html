@@ -282,6 +282,7 @@ const FLOOR_LOOKS = { floor1: [
   { label: '3 · 15:00', azimuth: 74, elevation: 20, color: '#ffa861', energy: 1.9, lift: 1, dim: 0.86, tint: [1.02, 0.96, 1], day: '#a89e94' },
   { label: '4 · 18:00', azimuth: 72, elevation: 10, color: '#8ca6e6', energy: 0, lift: 0, dim: 0.9, tint: [0.95, 1, 1.15] },
 ] };
+FLOOR_LOOKS.room_darkroom = [1, 2, 3, 4].map((n, i) => ({ label: ['1 · 09:00', '2 · 12:30', '3 · 15:00', '4 · 18:00'][i], azimuth: 72, elevation: 10, color: '#8ca6e6', energy: 0, lift: 0, dim: 1, tint: [1.08, 0.94, 0.95] }));   // no window: the lamps alone (field_light_darkroom.tres)
 FLOOR_LOOKS.room_shoe_shop = FLOOR_LOOKS.room_dress_shop = FLOOR_LOOKS.room_photo_studio;   // the shops share the studio's light (field_light_studio.tres)
 // FieldLightTuning.daylight_ambient: the colour a phase's lift (phase_ambient_lift) blends the floor's ambient toward.
 const DAYLIGHT_AMBIENT = '#f2f0e8';
@@ -564,7 +565,9 @@ const LEVEL_DEFAULT = 'mid';
 const WALL_SIDES = [['nw', '왼쪽 위'], ['ne', '오른쪽 위'], ['sw', '왼쪽 아래'], ['se', '오른쪽 아래']];
 const WALL_DRAG_DEAD = 0.4;   // cells from a cell's middle: a drag does not build on a cell it only clips
 const isWallItem = it => asset(it.asset)?.kind === 'wallitem';
-// A prop may be there only in some time phases (first_phase..last_phase, 0 = open; FieldScene.drop_out_of_phase). The light preview shows its phase, else all are drawn.
+// A prop, wall item or door may be there only in some time phases (first_phase..last_phase, 0 = open; FieldScene.drop_out_of_phase). The light preview shows its phase, else all are drawn.
+const phaseMeta = it => [...(+it.first_phase > 0 ? [`metadata/first_phase = ${+it.first_phase}`] : []), ...(+it.last_phase > 0 ? [`metadata/last_phase = ${+it.last_phase}`] : [])];
+const phaseRow = (it, note) => `<div class="row"><span>시간대</span><div class="pair"><input type="number" data-it="first_phase" value="${it.first_phase || 0}" min="0" max="9"><input type="number" data-it="last_phase" value="${it.last_phase || 0}" min="0" max="9"></div></div><p class="note">${note}</p>`;
 const itemInPhase = it => !lightPreview || ((!(+it.first_phase > 0) || previewPhase >= +it.first_phase) && (!(+it.last_phase > 0) || previewPhase <= +it.last_phase));
 function faceLine(c, face) {   // the face's floor edge, left end (x0, y0) to right end (x0 + dx, y0 + dy)
   const p = cellCenter(c.x, c.y);
@@ -3038,6 +3041,7 @@ function renderItem() {
     else if (a.stands) h += `<p class="note">벽을 따라 자유롭게 옮겨져요. 창문 앞에 두면 창턱에 올라서고, 유리와 바닥에 떨어지는 빛을 제 모양대로 가려요.</p>`;
     else h += `<div class="row"><span>높이</span><div class="levels">${WALL_LEVELS.map(l => `<button data-act="level" data-level="${l.id}" class="${it.level === l.id ? 'on' : ''}" aria-pressed="${it.level === l.id}">${l.label}</button>`).join('')}</div></div>`;
     if (a && a.window) h += `<p class="note">창문 · 벽에 뚫린 구멍이에요. 해가 이 벽 뒤쪽에서 오는 시간대에 그 구멍으로 햇빛이 들어와 바닥과 물건에 맺혀요(조명 미리보기에서 시간대별로 보여요). 높이 붙일수록, 해가 낮을수록 햇빛이 벽에서 멀리 떨어져요.</p>`;
+    h += phaseRow(it, isDoorAsset(a) ? '이 시간대에만 문이 있어요(0 = 늘). 닫혀 있는 시간대에는 같은 자리에 조사할 수 있는 벽 물건을 둬요(예: 사진관의 암실 문).' : '이 시간대에만 있어요(0 = 늘).');
     h += `<div class="btns"><button data-act="dupItem">복제</button><button data-act="delItem" class="danger">삭제</button><button data-act="deselect">닫기</button></div>`;
     sBody.innerHTML = h; return;
   }
@@ -3068,7 +3072,7 @@ function renderItem() {
   if (kind === 'prop' && !sup) {
     const painting = footPaint === footKey(), source = footSource(it), hasArt = Array.isArray(a?.footCells);
     h += `<div class="h">이동 막기</div>`;
-    h += `<div class="row"><span>시간대</span><div class="pair"><input type="number" data-it="first_phase" value="${it.first_phase || 0}" min="0" max="9"><input type="number" data-it="last_phase" value="${it.last_phase || 0}" min="0" max="9"></div></div><p class="note">처음과 끝 시간대에만 있어요(0 = 늘). 조명 미리보기에서 시간대를 바꾸면 보여요.</p>`;
+    h += phaseRow(it, '처음과 끝 시간대에만 있어요(0 = 늘). 조명 미리보기에서 시간대를 바꾸면 보여요.');
     h += `<div class="row"><span>막음</span><label><input type="checkbox" data-it="blocks" ${itemBlocks(it) ? 'checked' : ''}> 기자가 칠한 발밑을 지나가지 못해요</label></div>`;
     h += `<div class="row"><span>지금 모양</span><span data-footsource="${source}">${{ own: '이 물건만의 모양이에요', art: '그림 기본 모양이에요', cell: '발이 선 칸 하나예요 (그림 기본 모양 없음)' }[source]}</span></div>`;
     h += `<div class="btns"><button data-act="footPaint" class="${painting ? 'on' : ''}">${painting ? '발밑 칠하기 끝내기' : '발밑 칠하기'}</button></div>`;
@@ -4007,6 +4011,7 @@ function sceneText(f) {
         const ac = doorArrivalCell(it), pl = planOfCell(ac);
         out.push(`metadata/target_map = ${JSON.stringify(it.target_map || '')}`, `metadata/target_door = ${JSON.stringify(it.target_door || '')}`, `metadata/arrival = Vector2(${pl.x}, ${pl.y})`);
       }
+      out.push(...phaseMeta(it));   // a door that opens only in the evening (the darkroom's, 2026-12-30)
       out.push('');
       continue;
     }
@@ -4020,8 +4025,7 @@ function sceneText(f) {
     if (a.kind === 'person') out.push(`metadata/facing = "${DIRS.includes(it.facing) ? it.facing : FACING_DEFAULT}"`);   // story-113
     if (a.kind === 'prop') out.push(`metadata/blocks = ${itemBlocks(it) ? 'true' : 'false'}`, `metadata/foot_cells = Array[Vector2i]([${sup ? '' : footOffsets(it).map(k => { const c = unkey(k); return `Vector2i(${c.x}, ${c.y})`; }).join(', ')}])`);   // story-117, 238
     if (sup) out.push(`metadata/on = ${JSON.stringify(sup.id)}`, `metadata/lift = ${lift}`);
-    if (a.kind === 'prop' && +it.first_phase > 0) out.push(`metadata/first_phase = ${+it.first_phase}`);
-    if (a.kind === 'prop' && +it.last_phase > 0) out.push(`metadata/last_phase = ${+it.last_phase}`);
+    if (a.kind === 'prop') out.push(...phaseMeta(it));
     out.push(`metadata/casts_shadow = ${castsShadow(a) && !sup ? 'true' : 'false'}`);   // SunShadowBake: props cast, people and props on another never
     out.push('');
   }
