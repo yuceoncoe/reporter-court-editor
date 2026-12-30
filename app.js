@@ -5298,7 +5298,7 @@
                   file: sess.file,
                   section: fu.sub_id,
                   prop: "present_option_text",
-                  label: "증거 더 내기 버튼 문구 (present_option_text)",
+                  label: "증거를 낼 때 기자의 첫마디 (present_option_text)",
                   original: fu.present_option_text,
                   multiline: false,
                   limit: LIMITS.question,
@@ -9045,7 +9045,7 @@
             else more(sess.file, o.sub_id, "detective_line", o.detective_line, "오답을 고르면 받아치는 대사", where, nav);
           }
           if (presents) {
-            more(sess.file, fu.sub_id, "present_option_text", fu.present_option_text, "증거 더 내기 버튼 문구", where, nav);
+            more(sess.file, fu.sub_id, "present_option_text", fu.present_option_text, "증거를 낼 때 기자의 첫마디", where, nav);
             more(sess.file, fu.sub_id, "present_success_line", fu.present_success_line, "증거를 더 낸 뒤 형사 반응", where, nav);
           }
         }
@@ -9564,7 +9564,7 @@
           const hasWitnessButton = !blank(get(file, fu.sub_id, "witness_option_text", fu.witness_option_text));
           text(file, fu.sub_id, "prompt_line", fu.prompt_line, "형사가 캐묻는 말", where, nav, fold);
           if (!hasPresent && !witnesses.length) {
-            add(editKey(file, fu.sub_id, "present_option_text"), "증거 더 내기 버튼 문구", where, nav, fold);
+            add(editKey(file, fu.sub_id, "present_option_text"), "증거를 낼 때 기자의 첫마디", where, nav, fold);
           }
           if (hasPresent) {
             lines(file, fu.sub_id, "present_reporter_lines", fu.present_reporter_lines, "증거를 더 낸 뒤 기자 대사", where, nav, true);
