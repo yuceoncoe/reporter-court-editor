@@ -1024,6 +1024,7 @@ window.TresCore = (() => {
                 clue_id: csec.getStringName("clue_id"),
                 reaction_line: csec.getString("reaction_line"),
                 reveal_statement_id: csec.getStringName("reveal_statement_id"),
+                also_reveal_statement_id: csec.getStringName("also_reveal_statement_id"),
                 reveal_info: csec.getString("reveal_info"),
                 suspect_scores: csec.getScoreDict("suspect_scores"),
                 follow_up,
@@ -1632,7 +1633,7 @@ window.TresCore = (() => {
     const IGNORED_KEYS = new Set([
       "id", "script", "path", "uid", "resource_name", "floor_id", "region_id", "clue_id",
       "evidence_id", "record_id", "required_clue", "source_clue_id", "person_id",
-      "reveal_statement_id", "available_after_statement_id", "variant_until_clue",
+      "reveal_statement_id", "also_reveal_statement_id", "available_after_statement_id", "variant_until_clue",
       "return_clue", "appear_clue", "required_clues", "culprit_clue_id", "wrong_suspect_clue_id",
       "point_id", "correct_chip_id", "unlock_target", "paragraph_id", "axis",
       "correct_phrases", "correct_lines", ...LINE_ID_PROPS.map((prop) => `${prop}_ids`),
@@ -1907,8 +1908,10 @@ window.TresCore = (() => {
     for (const st of statements) {
       for (const cid of parseGdSubRefs(st.sec.getRaw("challenges") || "")) {
         const csec = doc.getSubResource(cid);
-        const rev = csec ? csec.getStringName("reveal_statement_id") : "";
-        if (rev && !parentOf.has(rev)) parentOf.set(rev, st.id);
+        for (const prop of ["reveal_statement_id", "also_reveal_statement_id"]) {
+          const rev = csec ? csec.getStringName(prop) : "";
+          if (rev && !parentOf.has(rev)) parentOf.set(rev, st.id);
+        }
       }
     }
     for (const csec of interviewChoices(doc)) {
@@ -1986,7 +1989,7 @@ window.TresCore = (() => {
           const key = m[1];
           const v = parseGdStringName(m[2].trim());
           let nv = v;
-          if (key === "reveal_statement_id" || key === "available_after_statement_id") nv = v === from ? to : v;
+          if (key === "reveal_statement_id" || key === "also_reveal_statement_id" || key === "available_after_statement_id") nv = v === from ? to : v;
           else if (key === "clue_id") nv = v === `mc_${from}` ? `mc_${to}` : v;
           if (nv !== v) line = `${key} = ${formatGdStringName(nv)}`;
         }

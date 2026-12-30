@@ -4116,20 +4116,17 @@
       }
     }
 
+    // 반박은 진술을 둘까지 열어요: 함께 열리는 진술(also_reveal_statement_id)과 reveal_statement_id. 기자 질문은 하나예요.
+    // 플레이어가 답하는 순서대로 돌려줘요.
+    const REVEAL_PROPS = ["also_reveal_statement_id", "reveal_statement_id"];
+    const revealIds = (src) => REVEAL_PROPS.map((prop) => getFieldValue(sess.file, src.sub_id, prop, src[prop] || "")).filter(Boolean);
+
     // Find which hidden statements are already linked as children of a challenge or attached choice
     const linkedHiddenIds = new Set();
     for (const s of sess.statements) {
-      for (const c of s.challenges) {
-        const revId = getFieldValue(sess.file, c.sub_id, "reveal_statement_id", c.reveal_statement_id || "");
-        if (revId && stmtById.has(revId)) {
-          const target = stmtById.get(revId);
-          const targetHidden = Boolean(getFieldValue(sess.file, target.sub_id, "is_hidden", target.is_hidden));
-          if (targetHidden) linkedHiddenIds.add(revId);
-        }
-      }
-      for (const ch of choicesByStmtId.get(s.id) || []) {
-        const revId = getFieldValue(sess.file, ch.sub_id, "reveal_statement_id", ch.reveal_statement_id || "");
-        if (revId && stmtById.has(revId)) {
+      for (const src of [...s.challenges, ...(choicesByStmtId.get(s.id) || [])]) {
+        for (const revId of revealIds(src)) {
+          if (!stmtById.has(revId)) continue;
           const target = stmtById.get(revId);
           const targetHidden = Boolean(getFieldValue(sess.file, target.sub_id, "is_hidden", target.is_hidden));
           if (targetHidden) linkedHiddenIds.add(revId);
@@ -4154,16 +4151,9 @@
       const attachedChoices = choicesByStmtId.get(st.id) || [];
       const choiceTexts = attachedChoices.flatMap((c) => [c.id, c.question, c.answer_line]);
       if (matchesSearch(st.id, st.line, st.ask_again_line, st.skip_answer, st.blocks_advance_line, chTexts, choiceTexts)) return true;
-      for (const c of st.challenges) {
-        const revId = getFieldValue(sess.file, c.sub_id, "reveal_statement_id", c.reveal_statement_id || "");
-        if (revId && stmtById.has(revId) && statementOrDescendantMatches(stmtById.get(revId), seen)) {
-          return true;
-        }
-      }
-      for (const ch of attachedChoices) {
-        const revId = getFieldValue(sess.file, ch.sub_id, "reveal_statement_id", ch.reveal_statement_id || "");
-        if (revId && stmtById.has(revId) && statementOrDescendantMatches(stmtById.get(revId), seen)) {
-          return true;
+      for (const src of [...st.challenges, ...attachedChoices]) {
+        for (const revId of revealIds(src)) {
+          if (stmtById.has(revId) && statementOrDescendantMatches(stmtById.get(revId), seen)) return true;
         }
       }
       return false;
@@ -4269,8 +4259,10 @@
         ...sess.choices.filter((c) => getFieldValue(sess.file, c.sub_id, "available_after_statement_id", c.available_after_statement_id || "") === st.id),
       ];
       for (const src of sources) {
-        const child = sess.statements.find((x) => x.id === getFieldValue(sess.file, src.sub_id, "reveal_statement_id", src.reveal_statement_id || ""));
-        if (child && getFieldValue(sess.file, child.sub_id, "is_hidden", child.is_hidden)) statementGroup(child, out);
+        for (const revId of revealIds(src)) {
+          const child = sess.statements.find((x) => x.id === revId);
+          if (child && getFieldValue(sess.file, child.sub_id, "is_hidden", child.is_hidden)) statementGroup(child, out);
+        }
       }
       return out;
     }
@@ -4332,14 +4324,16 @@
 
     const renderedIds = new Set();
 
-    function clearUnlockLinksTo(targetStmtId, exceptSection = null) {
+    function clearUnlockLinksTo(targetStmtId, exceptSection = null, exceptProp = "reveal_statement_id") {
       if (!targetStmtId) return;
       for (const s of sess.statements) {
         for (const c of s.challenges || []) {
-          if (c.sub_id === exceptSection) continue;
-          const cur = getFieldValue(sess.file, c.sub_id, "reveal_statement_id", c.reveal_statement_id || "");
-          if (cur === targetStmtId) {
-            setFieldValue(sess.file, c.sub_id, "reveal_statement_id", "", c.reveal_statement_id || "", "string_name");
+          for (const prop of REVEAL_PROPS) {
+            if (c.sub_id === exceptSection && prop === exceptProp) continue;
+            const cur = getFieldValue(sess.file, c.sub_id, prop, c[prop] || "");
+            if (cur === targetStmtId) {
+              setFieldValue(sess.file, c.sub_id, prop, "", c[prop] || "", "string_name", "PackedStringArray", { delete_if_empty: prop === "also_reveal_statement_id" });
+            }
           }
         }
       }
@@ -4356,8 +4350,8 @@
       if (!targetStmtId) return "";
       for (const s of sess.statements) {
         for (const c of s.challenges || []) {
-          const cur = getFieldValue(sess.file, c.sub_id, "reveal_statement_id", c.reveal_statement_id || "");
-          if (cur === targetStmtId) return `ch:${c.sub_id}`;
+          if (getFieldValue(sess.file, c.sub_id, "reveal_statement_id", c.reveal_statement_id || "") === targetStmtId) return `ch:${c.sub_id}`;
+          if (getFieldValue(sess.file, c.sub_id, "also_reveal_statement_id", c.also_reveal_statement_id || "") === targetStmtId) return `also:${c.sub_id}`;
         }
       }
       for (const c of sess.choices || []) {
@@ -4371,8 +4365,9 @@
       if (!rootSt || out.has(rootSt.id)) return out;
       out.add(rootSt.id);
       for (const c of rootSt.challenges || []) {
-        const revId = getFieldValue(sess.file, c.sub_id, "reveal_statement_id", c.reveal_statement_id || "");
-        if (revId && stmtById.has(revId)) collectDescendantIds(stmtById.get(revId), out);
+        for (const revId of revealIds(c)) {
+          if (stmtById.has(revId)) collectDescendantIds(stmtById.get(revId), out);
+        }
       }
       return out;
     }
@@ -4381,12 +4376,13 @@
       if (!targetStmt) return;
       clearUnlockLinksTo(targetStmt.id);
       if (!sourceKey) return;
-      if (sourceKey.startsWith("ch:")) {
-        const chSubId = sourceKey.slice(3);
+      if (sourceKey.startsWith("ch:") || sourceKey.startsWith("also:")) {
+        const chSubId = sourceKey.slice(sourceKey.indexOf(":") + 1);
+        const prop = sourceKey.startsWith("also:") ? "also_reveal_statement_id" : "reveal_statement_id";
         for (const s of sess.statements) {
           const found = (s.challenges || []).find((c) => c.sub_id === chSubId);
           if (found) {
-            setFieldValue(sess.file, found.sub_id, "reveal_statement_id", targetStmt.id, found.reveal_statement_id || "", "string_name");
+            setFieldValue(sess.file, found.sub_id, prop, targetStmt.id, found[prop] || "", "string_name");
             break;
           }
         }
@@ -4416,8 +4412,8 @@
     // 해금 대상 목록: 고르면 무슨 일이 생기는지 이름에 적어 둠
     function describeUnlockSource(key) {
       if (!key) return "";
-      if (key.startsWith("ch:")) {
-        const sub = key.slice(3);
+      if (key.startsWith("ch:") || key.startsWith("also:")) {
+        const sub = key.slice(key.indexOf(":") + 1);
         const owner = sess.statements.find((x) => (x.challenges || []).some((c) => c.sub_id === sub));
         return owner ? `진술 ${owner.id} 반박` : "다른 반박";
       }
@@ -4425,7 +4421,7 @@
       return c ? `기자 질문 ${c.id}` : "다른 질문";
     }
     function revealOptionsFor(sourceSubId, ownerStatementId) {
-      const ownKeys = [`ch:${sourceSubId}`, `choice:${sourceSubId}`];
+      const ownKeys = [`ch:${sourceSubId}`, `also:${sourceSubId}`, `choice:${sourceSubId}`];
       const hiddenOpts = [];
       const visibleOpts = [];
       for (const s of sess.statements) {
@@ -4494,10 +4490,9 @@
             const cClue = getFieldValue(sess.file, c.sub_id, "clue_id", c.clue_id || "");
             const cIsQuiz = Boolean(c.is_quiz || (c.quiz_options && c.quiz_options.length > 0));
             const cEv = cIsQuiz ? null : describeEvidenceId(cClue, srcCatalog);
-            srcOpts.push({
-              value: `ch:${c.sub_id}`,
-              label: `${s.id} 반박 성공 (${cIsQuiz ? "객관식" : cEv ? cEv.name : "증거 안 정함"})`,
-            });
+            const how = cIsQuiz ? "객관식" : cEv ? cEv.name : "증거 안 정함";
+            srcOpts.push({ value: `ch:${c.sub_id}`, label: `${s.id} 반박 성공 (${how})` });
+            srcOpts.push({ value: `also:${c.sub_id}`, label: `${s.id} 반박 성공 — 함께 열림 (${how})` });
           }
         }
         for (const c of sess.choices || []) {
@@ -5436,7 +5431,8 @@
 
         // ④ 반박 성공 시
         const chScore = scoreText(getFieldValue(sess.file, ch.sub_id, "suspect_scores", ch.suspect_scores || {}));
-        const resultParts = [curRevId ? `열림: ${curRevId}` : "여는 진술 없음", chScore ? `🎯 ${chScore}` : "점수 변동 없음"];
+        const openedIds = revealIds(ch);
+        const resultParts = [openedIds.length ? `열림: ${openedIds.join(", ")}` : "여는 진술 없음", chScore ? `🎯 ${chScore}` : "점수 변동 없음"];
         const reactionEmpty = isReactionEmpty(sess.file, ch);
         if (reactionEmpty) resultParts.unshift("⚠ 형사 반응 비어 있음");
         sections.push(
@@ -5457,7 +5453,7 @@
               }),
               el("div", {
                 class: "fold-hint",
-                text: "성공하면 숨어 있던 진술을 하나 열 수 있어요. 열린 진술은 흐름 화면에서 이 진술 아래에 매달려요.",
+                text: "성공하면 숨어 있던 진술을 둘까지 열 수 있어요. 열린 진술은 흐름 화면에서 이 진술 아래에 매달려요.",
               }),
               createSelectField({
                 file: sess.file,
@@ -5478,6 +5474,43 @@
                   renderWorkspace();
                 },
               }),
+              createSelectField({
+                file: sess.file,
+                section: ch.sub_id,
+                prop: "also_reveal_statement_id",
+                label: "함께 나타나는 숨김 진술 (also_reveal_statement_id) — 위 진술 다음에 보이고 먼저 답해요. 그다음 위 진술을 다시 물어요",
+                original: ch.also_reveal_statement_id || "",
+                options: revealOptionsFor(ch.sub_id, st.id),
+                kind: "string_name",
+                deleteIfEmpty: true,
+                onAfterChange: (val) => {
+                  if (val) {
+                    clearUnlockLinksTo(val, ch.sub_id, "also_reveal_statement_id");
+                    const target = stmtById.get(val);
+                    if (target && !Boolean(getFieldValue(sess.file, target.sub_id, "is_hidden", target.is_hidden))) {
+                      setFieldValue(sess.file, target.sub_id, "is_hidden", true, target.is_hidden, "bool");
+                    }
+                  }
+                  renderWorkspace();
+                },
+              }),
+              ...(getFieldValue(sess.file, ch.sub_id, "also_reveal_statement_id", ch.also_reveal_statement_id || "")
+                ? revealIds(ch)
+                    .filter((id) => id !== curRevId && stmtById.has(id))
+                    .map((id) =>
+                      el("button", {
+                        type: "button",
+                        class: "btn btn-ghost btn-sm",
+                        text: `→ 함께 나타나는 진술 ${id} 편집하러 가기`,
+                        onClick: () => {
+                          const t = stmtById.get(id);
+                          state.selectedInterviewNode = { sessionIdx: state.interviewSubTab, type: "statement", subId: t.sub_id };
+                          state.flashNodeSub = t.sub_id;
+                          renderWorkspace();
+                        },
+                      })
+                    )
+                : []),
               el("div", { class: "fold-foot" }, [
                 curRevId && stmtById.has(curRevId)
                   ? el("button", {
@@ -5665,11 +5698,13 @@
       const body = el("div", { class: "card-body fold-stack" }, sections);
 
       if (ch && includeNestedChildren) {
-        const nestedChild = curRevId && stmtById.has(curRevId) && !renderedIds.has(curRevId) ? stmtById.get(curRevId) : null;
-        const nestedChildHidden = nestedChild ? Boolean(getFieldValue(sess.file, nestedChild.sub_id, "is_hidden", nestedChild.is_hidden)) : false;
-        if (nestedChild && nestedChildHidden) {
-          const nestedCard = renderStatementCard(nestedChild, depth + 1, { parentId: st.id, clueId: curClueId });
-          if (nestedCard) body.appendChild(nestedCard);
+        for (const revId of revealIds(ch)) {
+          const nestedChild = stmtById.has(revId) && !renderedIds.has(revId) ? stmtById.get(revId) : null;
+          const nestedChildHidden = nestedChild ? Boolean(getFieldValue(sess.file, nestedChild.sub_id, "is_hidden", nestedChild.is_hidden)) : false;
+          if (nestedChild && nestedChildHidden) {
+            const nestedCard = renderStatementCard(nestedChild, depth + 1, { parentId: st.id, clueId: curClueId });
+            if (nestedCard) body.appendChild(nestedCard);
+          }
         }
       }
 
@@ -6065,23 +6100,23 @@
       // Collect unlocked hidden children (from challenges AND attached choices) as visual branches underneath
       const branchItems = [];
       for (const ch of challenges) {
-        const curRevId = getFieldValue(sess.file, ch.sub_id, "reveal_statement_id", ch.reveal_statement_id || "");
         const curClueId = getFieldValue(sess.file, ch.sub_id, "clue_id", ch.clue_id || "");
-        const isQuiz = Boolean(ch.is_quiz || (ch.quiz_options && ch.quiz_options.length > 0));
-        const child = curRevId && stmtById.has(curRevId) && !nodeVisited.has(curRevId) ? stmtById.get(curRevId) : null;
-        const childHidden = child ? Boolean(getFieldValue(sess.file, child.sub_id, "is_hidden", child.is_hidden)) : false;
-        if (child && childHidden) {
-          const childTree = buildStatementNodeTree(child, depth + 1, { parentId: st.id, clueId: curClueId });
-          if (childTree) {
-            branchItems.push(
-              el("div", { class: "node-branch-item" }, [
-                el("div", {
-                  class: "node-branch-pill",
-                  text: `↳ ${st.id} 반박 성공 → 열림`,
-                }),
-                childTree,
-              ])
-            );
+        for (const curRevId of revealIds(ch)) {
+          const child = stmtById.has(curRevId) && !nodeVisited.has(curRevId) ? stmtById.get(curRevId) : null;
+          const childHidden = child ? Boolean(getFieldValue(sess.file, child.sub_id, "is_hidden", child.is_hidden)) : false;
+          if (child && childHidden) {
+            const childTree = buildStatementNodeTree(child, depth + 1, { parentId: st.id, clueId: curClueId });
+            if (childTree) {
+              branchItems.push(
+                el("div", { class: "node-branch-item" }, [
+                  el("div", {
+                    class: "node-branch-pill",
+                    text: `↳ ${st.id} 반박 성공 → 열림`,
+                  }),
+                  childTree,
+                ])
+              );
+            }
           }
         }
       }
@@ -9847,8 +9882,8 @@
     sessions.forEach((sess, sessionIdx) => {
       const ids = new Set(sess.statements.map((st) => st.id));
       const revealed = new Set();
-      const checkReveal = (srcLabel, srcStmt, file, subId, orig) => {
-        const target = getFieldValue(file, subId, "reveal_statement_id", orig || "");
+      const checkReveal = (srcLabel, srcStmt, file, subId, orig, prop = "reveal_statement_id") => {
+        const target = getFieldValue(file, subId, prop, orig || "");
         if (!target) return;
         if (ids.has(target)) revealed.add(target);
         else
@@ -9862,6 +9897,7 @@
       for (const st of sess.statements) {
         for (const ch of st.challenges || []) {
           checkReveal(`진술 ${st.id}의 반박`, st, sess.file, ch.sub_id, ch.reveal_statement_id);
+          checkReveal(`진술 ${st.id}의 반박`, st, sess.file, ch.sub_id, ch.also_reveal_statement_id, "also_reveal_statement_id");
           // Story 126: quiz must have exactly 1 correct answer
           if (ch.is_quiz || (ch.quiz_options && ch.quiz_options.length > 0)) {
             const correctCount = (ch.quiz_options || []).filter((o) =>
