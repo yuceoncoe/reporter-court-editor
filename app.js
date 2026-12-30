@@ -6435,12 +6435,14 @@
                 sub_id: subId,
                 round_number: lastRound,
                 witness_name: "새 증인",
+                call_reason_line: "",
                 testimony_text: "",
                 prosecutor_line_broken: "",
                 missing_lines: [],
                 has_missing_lines: false,
                 prosecutor_line_standing: "",
                 correct_line: "",
+                link_line: "",
                 wrong_line: "",
                 correct_clue_ids: firstEv,
               };
@@ -6472,6 +6474,8 @@
         courtRoundOf(st) === state.courtRound &&
         matchesSearch(
           st.witness_name,
+          st.call_reason_line,
+          st.link_line,
           st.testimony_text,
           st.prosecutor_line_broken,
           st.prosecutor_line_standing,
@@ -6498,7 +6502,7 @@
             el("div", { class: "card-title-group" }, [
               el("span", { class: "tag tag-ev", text: `${curRound}회차` }),
               curKeyWitness ? el("span", { class: "tag tag-warn", text: "⭐ 핵심 증인" }) : null,
-              el("h3", { class: "card-title", text: `증인: ${curWitness || "(이름 없음)"}` }),
+              el("h3", { class: "card-title", text: `${curKeyWitness ? "피고인" : "증인"}: ${curWitness || "(이름 없음)"}` }),
               el("span", { class: "tag tag-id", text: evidenceNames(curClues) || "증거 안 정함", title: curClues.join(", ") }),
             ]),
             el("button", {
@@ -6517,7 +6521,7 @@
           el("div", { class: "card-body" }, [
             el("label", { class: "checkbox-row", style: "font-size:12px; color:var(--ink-soft);" }, [
               kwCb,
-              el("span", { text: "⭐ 핵심 증인" }),
+              el("span", { text: "⭐ 핵심 증인 — 법정에 피고인으로 나와요" }),
             ]),
             createSelectField({
               file: court.file,
@@ -6544,6 +6548,14 @@
               prop: "correct_clue_ids",
               label: "이 증언을 무너뜨리는 증거 (correct_clue_ids)",
               original: st.correct_clue_ids,
+            }),
+            createTextField({
+              file: court.file,
+              section: st.sub_id,
+              prop: "call_reason_line",
+              label: `증언 전 ${curKeyWitness ? "검사" : "변호사"}의 한마디 — 이 사람을 왜 부르는지 말해요. 비워 두면 안 나와요 (call_reason_line)`,
+              original: st.call_reason_line,
+              shake: Boolean(st.call_reason_line_shake),
             }),
             createTextField({
               file: court.file,
@@ -6653,6 +6665,15 @@
               original: st.correct_line,
               shake: Boolean(st.correct_line_shake),
             }),
+            // 피고인 뒤에는 게임에 나오지 않는 말이에요
+            curKeyWitness ? null : createTextField({
+              file: court.file,
+              section: st.sub_id,
+              prop: "link_line",
+              label: "증인이 무너진 뒤 검사의 한마디 — 이 증언이 피고인과 무슨 상관인지 말해요. 비워 두면 안 나와요 (link_line)",
+              original: st.link_line,
+              shake: Boolean(st.link_line_shake),
+            }),
             createTextField({
               file: court.file,
               section: st.sub_id,
@@ -6739,7 +6760,7 @@
 
         const inspector = createBottomInspector({
           title: selectedStage
-            ? `${getFieldValue(court.file, selectedStage.sub_id, "round_number", selectedStage.round_number)}회차 — 증인: ${getFieldValue(court.file, selectedStage.sub_id, "witness_name", selectedStage.witness_name) || "(이름 없음)"}`
+            ? `${getFieldValue(court.file, selectedStage.sub_id, "round_number", selectedStage.round_number)}회차 — ${getFieldValue(court.file, selectedStage.sub_id, "is_key_witness", Boolean(selectedStage.is_key_witness)) ? "피고인" : "증인"}: ${getFieldValue(court.file, selectedStage.sub_id, "witness_name", selectedStage.witness_name) || "(이름 없음)"}`
             : "",
           badges: selectedStage ? [el("span", { class: "tag tag-id", text: selectedStage.sub_id })] : [],
           content: selectedStage ? renderCourtStageCard(selectedStage) : null,
@@ -9458,9 +9479,12 @@
       for (const p of fl.people) {
         const where = `${fl.floor_label} · ${p.display_name || p.id}`;
         lines(f, p.sub_id, "greeting_lines", p.greeting_lines, "첫인사 대사", where, nav);
-        text(f, p.sub_id, "resume_line", p.resume_line, "다시 말 걸었을 때 대사", where, nav);
-        lines(f, p.sub_id, "leave_lines", p.leave_lines, "자리 비울 때 대사", where, nav);
-        lines(f, p.sub_id, "farewell_lines", p.farewell_lines, "작별 대사", where, nav);
+        // 질문이 없는 인물은 첫인사로 대화가 끝나고 다음부터 반복 대사만 하므로, 나머지 세 칸은 비워도 됨
+        const talksOnce = !p.questions.length;
+        if (!talksOnce) text(f, p.sub_id, "resume_line", p.resume_line, "다시 말 걸었을 때 대사", where, nav);
+        else if (!(get(f, p.sub_id, "farewell_lines", p.farewell_lines) || []).length) text(f, p.sub_id, "repeat_line", p.repeat_line, "대화 완료 후 반복 대사", where, nav);
+        lines(f, p.sub_id, "leave_lines", p.leave_lines, "자리 비울 때 대사", where, nav, talksOnce);
+        lines(f, p.sub_id, "farewell_lines", p.farewell_lines, "작별 대사", where, nav, talksOnce);
         for (const q of p.questions) {
           const qw = `${where} · 질문 ${q.id}`;
           text(f, q.sub_id, "label", q.label, "질문 버튼 문구", qw, nav);

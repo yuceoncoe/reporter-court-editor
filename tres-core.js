@@ -623,6 +623,7 @@ window.TresCore = (() => {
   const COURT_SCREEN_TEXTS = [
     ["board_title", "왼쪽 장 제목"],
     ["witness_format", "증인 이름 줄 (%s 자리에 증인 이름)"],
+    ["defendant_format", "피고인 이름 줄 (%s 자리에 피고인 이름. 핵심 증인에게 써요)"],
     ["tab_format", "회차 탭 (%d 자리에 회차 숫자)"],
     ["state_waiting", "카드: 아직 안 터짐"],
     ["state_active", "카드: 터지는 중"],
@@ -1139,6 +1140,7 @@ window.TresCore = (() => {
           is_key_witness: sec.getBool("is_key_witness", false),
           requires_broken_stage: sec.getInt("requires_broken_stage", -1),
           witness_name: sec.getString("witness_name"),
+          call_reason_line: sec.getString("call_reason_line"),
           testimony_text: sec.getString("testimony_text"),
           prosecutor_line_broken: sec.getString("prosecutor_line_broken"),
           fallback_prosecutor_line_broken: sec.getString("fallback_prosecutor_line_broken"),
@@ -1150,9 +1152,10 @@ window.TresCore = (() => {
           has_fallback_missing_lines: sec.getRaw("fallback_missing_lines") !== null,
           prosecutor_line_standing: sec.getString("prosecutor_line_standing"),
           correct_line: sec.getString("correct_line"),
+          link_line: sec.getString("link_line"),
           wrong_line: sec.getString("wrong_line"),
           correct_clue_ids: scanQuotedStrings(sec.getRaw("correct_clue_ids") || ""),
-          ...sec.getShakeFlags("testimony_text", "prosecutor_line_broken", "fallback_prosecutor_line_broken", "prosecutor_line_standing", "correct_line", "wrong_line"),
+          ...sec.getShakeFlags("call_reason_line", "link_line", "testimony_text", "prosecutor_line_broken", "fallback_prosecutor_line_broken", "prosecutor_line_standing", "correct_line", "wrong_line"),
           ...sec.getShakeLines("missing_lines", "missing_wrong_lines", "fallback_missing_lines"),
         });
       });
@@ -1570,7 +1573,7 @@ window.TresCore = (() => {
       for (const k of [
         "witness_name", "testimony_text", "prosecutor_line_broken", "fallback_prosecutor_line_broken",
         "missing_lines", "missing_wrong_lines", "fallback_missing_lines",
-        "prosecutor_line_standing", "correct_line", "wrong_line",
+        "prosecutor_line_standing", "correct_line", "wrong_line", "call_reason_line", "link_line",
       ]) {
         mark(court.file, st.sub_id, k);
       }
@@ -3058,6 +3061,7 @@ window.TresCore = (() => {
     for (const st of court.stages) {
       const stl = `법정 ${st.round_number}회차 ${st.witness_name}`;
       add("법정", court.file, st.sub_id, "witness_name", "", `${stl} 증인명`, st.witness_name);
+      if (st.call_reason_line) add("법정", court.file, st.sub_id, "call_reason_line", "", `${stl} 증언 전 한마디`, st.call_reason_line);
       add("법정", court.file, st.sub_id, "testimony_text", "", `${stl} 증언`, st.testimony_text);
       add("법정", court.file, st.sub_id, "prosecutor_line_broken", "", `${stl} 검사반박(성공)`, st.prosecutor_line_broken);
       st.missing_lines.forEach((l, i) => add("법정", court.file, st.sub_id, "missing_lines", String(i), `${stl} 검사부족[${i + 1}]`, l, "string_array", "Array[String]"));
@@ -3066,6 +3070,7 @@ window.TresCore = (() => {
       (st.fallback_missing_lines || []).forEach((l, i) => add("법정", court.file, st.sub_id, "fallback_missing_lines", String(i), `${stl} 검사부족대체[${i + 1}]`, l, "string_array", "Array[String]"));
       add("법정", court.file, st.sub_id, "prosecutor_line_standing", "", `${stl} 검사실패`, st.prosecutor_line_standing);
       add("법정", court.file, st.sub_id, "correct_line", "", `${stl} 증인 무너짐`, st.correct_line);
+      if (st.link_line) add("법정", court.file, st.sub_id, "link_line", "", `${stl} 무너진 뒤 검사의 한마디`, st.link_line);
       add("법정", court.file, st.sub_id, "wrong_line", "", `${stl} 증인버팀`, st.wrong_line);
     }
     for (const ed of court.endings) {
