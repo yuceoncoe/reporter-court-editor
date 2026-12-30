@@ -1075,6 +1075,18 @@ function createStairsOn(fb, fa, from) {
   const r = stairsSpot(fb, { x: from.x + (o(fb).x - o(fa).x) / PLAN_CELL, y: from.y + (o(fb).y - o(fa).y) / PLAN_CELL, w: from.w, h: from.h });
   return r ? addStairs(fb, r) : null;
 }
+// Stairs made by picking a target map (2026-12-30), as they were made: picking another map takes an untouched one away again.
+const autoPairs = new WeakMap();
+const stairsStamp = s => JSON.stringify([s.id, s.x, s.y, s.w, s.h, s.name, s.up, s.arrival]);
+/** s now leads to map tm: joined to the free stairs at the same place of tm, or to new ones made there. Returns { o, made }, or null when tm has no room. */
+function pairStairs(f, s, tm) {
+  const d = m => m.planOffset || { x: 0, y: 0 }, x = s.x + (d(tm).x - d(f).x) / PLAN_CELL, y = s.y + (d(tm).y - d(f).y) / PLAN_CELL;
+  const there = stairsOf(tm).find(o => o.x === x && o.y === y && !o.target_map), o = there || createStairsOn(tm, f, s); if (!o) return null;
+  linkStairs(f, s, tm, o); if (!there) autoPairs.set(o, stairsStamp(o));
+  return { o, made: !there };
+}
+/** Takes away the partner of s that pairStairs made, if nobody changed it since. */
+function dropAutoPair(f, s) { const p = stairsPartner(f, s); if (p && autoPairs.get(p.s) === stairsStamp(p.s)) dropStairs(p.m, p.s); }
 /** Takes stairs off a map; a map left without stairs loses the key. */
 function dropStairs(f, s) { f.stairs = f.stairs.filter(o => o !== s); if (!f.stairs.length) delete f.stairs; }
 /** Name shown on the stairs: set by hand, else the target map's name. */
@@ -2898,7 +2910,7 @@ function lightPaletteHTML() {
 }
 /** Side panel of the stairs layer with nothing picked: how to place, and this map's stairs. */
 function stairsListHTML(f) {
-  let h = `<p class="note">맵의 바닥을 누르면 ${STAIRS_SIZE}×${STAIRS_SIZE}칸 계단이 놓여요. 놓은 뒤 "어디로 통하나요?"에서 상대 맵과 계단을 골라 이어요. 놓인 계단은 끌어 옮겨요.${stairTile() ? '' : ' <b style="color:#ffb3a8">계단 판 그림이 없어서 바닥은 그대로 보여요. 바닥 그림의 이름에 "계단"을 넣어 올려요.</b>'}</p>`;
+  let h = `<p class="note">맵의 바닥을 누르면 ${STAIRS_SIZE}×${STAIRS_SIZE}칸 계단이 놓여요. 놓은 뒤 "어디로 통하나요?"에서 상대 맵을 고르면 그 맵의 같은 자리에 상대 계단이 생기고 이어져요. 놓인 계단은 끌어 옮겨요.${stairTile() ? '' : ' <b style="color:#ffb3a8">계단 판 그림이 없어서 바닥은 그대로 보여요. 바닥 그림의 이름에 "계단"을 넣어 올려요.</b>'}</p>`;
   h += `<div class="h">이 맵의 계단 ${stairsOf(f).length}개</div>`;
   return h + stairsOf(f).map(s => { const p = stairsLinkProblem(f, s); return `<div class="evcard" data-act="stPick" data-uid="${esc(s.uid)}" style="cursor:pointer"><b>${stairsIsUp(f, s) ? '↑' : '↓'} ${esc(stairsLabel(s))}</b><div class="note">${esc(s.id)} · 칸 ${s.x},${s.y} · ${s.w}×${s.h}칸${p ? ` · <b style="color:#ffb3a8">⚠ ${esc(p)}</b>` : ` · → ${esc(mapLabel(mapByKey(s.target_map)))}`}</div></div>`; }).join('');
 }
@@ -2914,7 +2926,7 @@ function renderStairs() {
     const list = stairsOf(tm);
     h += `<div class="row"><span>상대 계단</span><select data-st="stairs"><option value="">고르기…</option>${list.map(o => `<option value="${esc(o.id)}" ${o.id === s.target_stairs ? 'selected' : ''}>${esc(o.id)}${o.target_map ? ` → ${esc(o.target_map)}/${esc(o.target_stairs || '?')}` : ' (비어 있음)'}</option>`).join('')}${s.target_stairs && !list.some(o => o.id === s.target_stairs) ? `<option value="${esc(s.target_stairs)}" selected>없는 계단 ${esc(s.target_stairs)}</option>` : ''}<option value="__new">＋ ${esc(tm.name)}의 같은 자리에 새 계단 만들어 잇기</option></select></div>`;
   }
-  h += `<p class="note">${prob ? `<b style="color:#ffb3a8">⚠ ${esc(prob)}</b>` : `✓ ${esc(mapLabel(tm))}의 계단 ${esc(s.target_stairs)}과 서로 이어졌어요`}. 계단을 고르면 그 계단도 이 계단을 가리키게 바뀌어요.</p>`;
+  h += `<p class="note">${prob ? `<b style="color:#ffb3a8">⚠ ${esc(prob)}</b>` : `✓ ${esc(mapLabel(tm))}의 계단 ${esc(s.target_stairs)}과 서로 이어졌어요`}. 상대 맵을 고르면 같은 자리에 상대 계단이 저절로 생겨요. 다른 계단과 잇고 싶으면 상대 계단에서 골라요.</p>`;
   h += `<div class="btns">${tm && stairsRef(s.target_map, s.target_stairs) ? '<button data-act="gotoStairs">상대 계단으로 가기 →</button>' : ''}</div></div>`;
   h += `<div class="h">게임에 보이는 것</div>`;
   h += `<div class="row"><span>이름표</span><input type="text" data-st="name" value="${esc(s.name || '')}" placeholder="자동: ${esc(autoName)}"></div>`;
@@ -2954,7 +2966,11 @@ function editStairs(k, value) {
     pushUndo(); setStairsRect(f, s, r); changed(); return;
   }
   pushUndo();
-  if (k === 'map') { unlinkStairsPartner(f, s); s.target_map = value; s.target_stairs = ''; }
+  if (k === 'map') {
+    dropAutoPair(f, s); unlinkStairsPartner(f, s); s.target_map = value; s.target_stairs = '';
+    const tm = mapByKey(value);
+    if (tm && tm !== f) { const p = pairStairs(f, s, tm); toast(!p ? `${tm.name}에 계단을 놓을 자리가 없어요` : p.made ? `${tm.name}에 계단을 만들어 이었어요 (칸 ${p.o.x},${p.o.y})` : `${tm.name}의 같은 자리 계단과 이었어요`); }
+  }
   if (k === 'name') { const t = value.trim(); delete s.name; if (t && t !== stairsLabel(s)) s.name = t; }
   if (k === 'up') { if (value) s.up = value === 'true'; else delete s.up; }
   if (k === 'ax' || k === 'ay') {
