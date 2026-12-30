@@ -327,7 +327,7 @@ function sunOf(phase, f = F()) {   // FieldLighting.sun_for_phase
   return { ...s, dir, screenDir: [(e.x - o.x) / l, (e.y - o.y) / l], rise: uprightScale() * Math.tan(el) };
 }
 // Heights of a picture (SpriteHeights.auto_heights): per column, how far a pixel sits above the
-// column's lowest opaque pixel, at most cap, plus base; an uploaded _h.png is used as it is.
+// floor under it (the lowest opaque pixels, rising to both sides like a tile's front edges), at most cap, plus base; an uploaded _h.png is used as it is.
 const heightCanvases = new Map();
 function heightCanvas(key, im, cap, base, given) {
   const k = key + '|' + cap + '|' + base; let c = heightCanvases.get(k); if (c) return c;
@@ -340,9 +340,13 @@ function heightCanvas(key, im, cap, base, given) {
     g.putImageData(d, 0, 0);
   } else {
     g.drawImage(im, 0, 0); const src = g.getImageData(0, 0, w, h), out = g.createImageData(w, h);
+    const line = new Float32Array(w).fill(-1);   // SpriteHeights.floor_lines
+    for (let x = 0; x < w; x++) for (let y = h - 1; y >= 0; y--) if (src.data[(y * w + x) * 4 + 3] > 127) { line[x] = y; break; }
+    for (let x = 1; x < w; x++) if (line[x - 1] >= 0) line[x] = Math.max(line[x], line[x - 1] - 0.5);
+    for (let x = w - 2; x >= 0; x--) if (line[x + 1] >= 0) line[x] = Math.max(line[x], line[x + 1] - 0.5);
     for (let x = 0; x < w; x++) {
-      let bottom = -1; for (let y = h - 1; y >= 0; y--) if (src.data[(y * w + x) * 4 + 3] > 127) { bottom = y; break; }
-      for (let y = 0; y <= bottom; y++) { const i = (y * w + x) * 4; if (!src.data[i + 3]) continue; const t = Math.round(Math.min(HEIGHT_MAX, Math.min(bottom - y, cap) + base)); out.data[i] = t % 256; out.data[i + 2] = t >> 8; out.data[i + 3] = 255; }
+      if (line[x] < 0) continue;
+      for (let y = 0; y < h; y++) { const i = (y * w + x) * 4; if (!src.data[i + 3]) continue; const t = Math.round(Math.min(HEIGHT_MAX, Math.min(Math.max(line[x] - y, 0), cap) + base)); out.data[i] = t % 256; out.data[i + 2] = t >> 8; out.data[i + 3] = 255; }
     }
     g.putImageData(out, 0, 0);
   }
