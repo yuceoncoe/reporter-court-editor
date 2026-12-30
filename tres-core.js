@@ -635,6 +635,9 @@ window.TresCore = (() => {
     ["media_memo", "발동 블록 종류: 메모"],
     ["continue_text", "다음 단추"],
     ["silence_text", "증거가 빠졌을 때의 침묵"],
+    ["evolution_tag", "감정서: 블록 띠와 카드 상태"],
+    ["evolution_agency", "감정서: 감정한 기관"],
+    ["evolution_stamp", "감정서: 도장 글자"],
   ];
 
   // -------------------------------------------------------------------------
@@ -1158,6 +1161,21 @@ window.TresCore = (() => {
           wrong_line: sec.getString("wrong_line"),
           correct_clue_ids: scanQuotedStrings(sec.getRaw("correct_clue_ids") || ""),
           optional_clue_ids: scanQuotedStrings(sec.getRaw("optional_clue_ids") || ""),
+          evolutions: parseGdSubRefs(sec.getRaw("evolutions"))
+            .map((eid) => {
+              const esec = cDoc.getSubResource(eid);
+              if (!esec) return null;
+              return {
+                sub_id: eid,
+                clue_id: esec.getStringName("clue_id"),
+                required_clue_ids: scanQuotedStrings(esec.getRaw("required_clue_ids") || ""),
+                display_name: esec.getString("display_name"),
+                content_line: esec.getString("content_line"),
+                prosecutor_line: esec.getString("prosecutor_line"),
+                ...esec.getShakeFlags("prosecutor_line"),
+              };
+            })
+            .filter(Boolean),
           ...sec.getShakeFlags("fallback_wrong_line", "call_reason_line", "link_line", "testimony_text", "prosecutor_line_broken", "fallback_prosecutor_line_broken", "prosecutor_line_standing", "correct_line", "wrong_line"),
           ...sec.getShakeLines("missing_lines", "missing_wrong_lines", "fallback_missing_lines"),
         });
@@ -1580,6 +1598,9 @@ window.TresCore = (() => {
         "fallback_wrong_line",
       ]) {
         mark(court.file, st.sub_id, k);
+      }
+      for (const ev of st.evolutions || []) {
+        for (const k of ["display_name", "content_line", "prosecutor_line"]) mark(court.file, ev.sub_id, k);
       }
     }
     for (const k of ["transcript_title", "transcript_round_format"]) mark(court.file, "__resource__", k);
@@ -2328,6 +2349,8 @@ window.TresCore = (() => {
       }
       case "remove_court_stage": {
         const stExt = findScriptExtId(doc, "court_stage.gd", "res://src/court/court_stage.gd", "2_stage");
+        const stSec = doc.getSubResource(op.sub_id);
+        for (const eid of stSec ? parseGdSubRefs(stSec.getRaw("evolutions")) : []) doc.removeSubResource(eid);
         doc.removeSubResource(op.sub_id);
         const ids = parseGdSubRefs(res.getRaw("stages")).filter((id) => id !== op.sub_id);
         res.setRaw("stages", formatSubRefArray(stExt, ids));
@@ -3079,6 +3102,12 @@ window.TresCore = (() => {
       add("법정", court.file, st.sub_id, "correct_line", "", `${stl} 증인 무너짐`, st.correct_line);
       if (st.link_line) add("법정", court.file, st.sub_id, "link_line", "", `${stl} 무너진 뒤 검사의 한마디`, st.link_line);
       add("법정", court.file, st.sub_id, "wrong_line", "", `${stl} 증인버팀`, st.wrong_line);
+      for (const ev of st.evolutions || []) {
+        const evl = `${stl} 감정서(${ev.clue_id})`;
+        add("법정", court.file, ev.sub_id, "display_name", "", `${evl} 이름`, ev.display_name);
+        add("법정", court.file, ev.sub_id, "content_line", "", `${evl} 내용`, ev.content_line);
+        add("법정", court.file, ev.sub_id, "prosecutor_line", "", `${evl} 검사 대사`, ev.prosecutor_line);
+      }
     }
     for (const ed of court.endings) {
       add("엔딩", court.file, ed.sub_id, "title", "", `엔딩(${ed.id}) 제목`, ed.title);

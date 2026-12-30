@@ -2199,6 +2199,9 @@
     for (const st of court.stages) {
       for (const id of getFieldValue(court.file, st.sub_id, "correct_clue_ids", st.correct_clue_ids) || []) add(id, "법정");
       for (const id of getFieldValue(court.file, st.sub_id, "optional_clue_ids", st.optional_clue_ids || []) || []) add(id, "법정");
+      for (const ev of st.evolutions || []) {
+        for (const id of getFieldValue(court.file, ev.sub_id, "required_clue_ids", ev.required_clue_ids) || []) add(id, "법정");
+      }
     }
     for (const [photoId, crops] of getCropEvidenceByPhoto()) {
       for (const crop of crops) for (const where of used.get(crop.id) || []) add(photoId, where);
@@ -6292,7 +6295,7 @@
     return frag;
   }
 
-  function createEvidenceListField({ file, section, prop, label, original, onAfterChange }) {
+  function createEvidenceListField({ file, section, prop, label, original, onAfterChange, addText = "+ 정답 증거 추가" }) {
     const origArr = Array.isArray(original) ? original : [];
     const wrapper = el("div", { class: "sub-block", style: "background:#f6f1e7;" });
 
@@ -6315,7 +6318,7 @@
 
       const addBtn = el("button", {
         class: "btn btn-ghost btn-sm",
-        text: "+ 정답 증거 추가",
+        text: addText,
         type: "button",
         onClick: () =>
           openEvidencePicker({
@@ -6340,7 +6343,7 @@
 
       if (currentArr.length === 0) {
         wrapper.appendChild(
-          el("div", { style: "font-size:12px; color:var(--ink-muted);", text: "연결된 정답 증거가 없어요. '+ 정답 증거 추가'를 눌러 추가하세요." })
+          el("div", { style: "font-size:12px; color:var(--ink-muted);", text: `연결된 증거가 없어요. '${addText}'를 눌러 추가하세요.` })
         );
         return;
       }
@@ -6573,9 +6576,45 @@
           st.missing_lines,
           st.correct_clue_ids,
           st.optional_clue_ids,
-          st.fallback_wrong_line
+          st.fallback_wrong_line,
+          ...(st.evolutions || []).flatMap((ev) => [ev.display_name, ev.content_line, ev.prosecutor_line])
         )
       );
+
+      // 증거가 감정서로 바뀌는 장면 (스토리 136)
+      function renderEvolutionBlock(st, ev) {
+        const boardIds = [
+          ...(getFieldValue(court.file, st.sub_id, "correct_clue_ids", st.correct_clue_ids) || []),
+          ...(getFieldValue(court.file, st.sub_id, "optional_clue_ids", st.optional_clue_ids || []) || []),
+        ];
+        const source = getFieldValue(court.file, ev.sub_id, "clue_id", ev.clue_id);
+        if (source && !boardIds.includes(source)) boardIds.push(source);
+        const name = getFieldValue(court.file, ev.sub_id, "display_name", ev.display_name);
+        const line = (prop, label, extra = {}) =>
+          createTextField({ file: court.file, section: ev.sub_id, prop, label, original: ev[prop], ...extra });
+        return el("div", { class: "sub-block", style: "background:#faf6ee;", dataset: { evolution: ev.sub_id } }, [
+          el("div", { class: "field-label", style: "margin-bottom:4px;", text: `감정서: ${name || "(이름 없음)"} — 증거가 터진 뒤 감정서로 바뀌며 한 번 더 터져요` }),
+          createSelectField({
+            file: court.file,
+            section: ev.sub_id,
+            prop: "clue_id",
+            label: "감정서로 바뀌는 증거 (clue_id)",
+            original: ev.clue_id,
+            options: boardIds.map((id) => ({ value: id, label: `${evidenceNames([id])} (${id})` })),
+          }),
+          createEvidenceListField({
+            file: court.file,
+            section: ev.sub_id,
+            prop: "required_clue_ids",
+            label: "함께 냈어야 하는 증거 — 하나라도 안 냈으면 원래 증거로만 터져요. 비워 두면 조건이 없어요 (required_clue_ids)",
+            original: ev.required_clue_ids,
+            addText: "+ 필요한 증거 추가",
+          }),
+          line("display_name", "감정서 이름 (display_name)", { multiline: false, limit: LIMITS.short }),
+          line("content_line", "감정서 내용 한 줄 (content_line)"),
+          line("prosecutor_line", "감정서가 터진 뒤 검사의 말 (prosecutor_line)", { shake: Boolean(ev.prosecutor_line_shake) }),
+        ]);
+      }
 
       function renderCourtStageCard(st) {
         const curRound = Number(getFieldValue(court.file, st.sub_id, "round_number", st.round_number));
@@ -6648,6 +6687,7 @@
               label: "없어도 무너지는 증거 — 냈으면 위 증거 뒤에 발동해요. 안 냈으면 카드만 '미제출'이에요 (optional_clue_ids)",
               original: st.optional_clue_ids || [],
             }),
+            ...(st.evolutions || []).map((ev) => renderEvolutionBlock(st, ev)),
             curKeyWitness ? renderConfessionWarning() : null,
             createTextField({
               file: court.file,
@@ -9751,6 +9791,15 @@
         ["wrong_line", "증인이 버틸 때 하는 말"],
       ]) {
         text(court.file, st.sub_id, prop, st[prop], name, where, nav);
+      }
+      for (const ev of st.evolutions || []) {
+        for (const [prop, name] of [
+          ["display_name", "감정서 이름"],
+          ["content_line", "감정서 내용"],
+          ["prosecutor_line", "감정서 뒤 검사의 말"],
+        ]) {
+          text(court.file, ev.sub_id, prop, ev[prop], name, where, nav);
+        }
       }
     }
     for (const ed of court.endings) {
