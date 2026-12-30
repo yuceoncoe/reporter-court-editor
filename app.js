@@ -2198,6 +2198,7 @@
     const court = state.data.court;
     for (const st of court.stages) {
       for (const id of getFieldValue(court.file, st.sub_id, "correct_clue_ids", st.correct_clue_ids) || []) add(id, "법정");
+      for (const id of getFieldValue(court.file, st.sub_id, "optional_clue_ids", st.optional_clue_ids || []) || []) add(id, "법정");
     }
     for (const [photoId, crops] of getCropEvidenceByPhoto()) {
       for (const crop of crops) for (const where of used.get(crop.id) || []) add(photoId, where);
@@ -6291,7 +6292,7 @@
     return frag;
   }
 
-  function createEvidenceListField({ file, section, prop, label, original }) {
+  function createEvidenceListField({ file, section, prop, label, original, onAfterChange }) {
     const origArr = Array.isArray(original) ? original : [];
     const wrapper = el("div", { class: "sub-block", style: "background:#f6f1e7;" });
 
@@ -6308,6 +6309,7 @@
         onClick: () => {
           setFieldValue(file, section, prop, [...origArr], origArr, "string_name_array");
           renderList();
+          onAfterChange?.();
         },
       });
 
@@ -6324,6 +6326,7 @@
               const next = [...getFieldValue(file, section, prop, origArr), id];
               setFieldValue(file, section, prop, next, origArr, "string_name_array");
               renderList();
+              onAfterChange?.();
             },
           }),
       });
@@ -6358,6 +6361,7 @@
                 next[idx] = id;
                 setFieldValue(file, section, prop, next, origArr, "string_name_array");
                 renderList();
+                onAfterChange?.();
               },
             }),
         });
@@ -6372,6 +6376,7 @@
             next.splice(idx, 1);
             setFieldValue(file, section, prop, next, origArr, "string_name_array");
             renderList();
+            onAfterChange?.();
           },
         });
 
@@ -6432,6 +6437,55 @@
           field(c.sub_id, "card_name", `${clueName(c.clue_id)} — 짧은 이름`, c.card_name),
           field(c.sub_id, "fact_line", `${clueName(c.clue_id)} — 발동 블록 한 줄. 비워 두면 증거의 설명을 써요`, c.fact_line, true),
         ])),
+    ]);
+  }
+
+  // 피고인이 자백하는 조건: 피고인의 증거 + 먼저 무너져야 하는 증언의 증거 (저장 전 화면의 값)
+  function confessionClueIds(stageIndex, seen = new Set()) {
+    const court = state.data.court;
+    const st = court.stages[stageIndex];
+    if (!st || seen.has(stageIndex)) return [];
+    seen.add(stageIndex);
+    const own = getFieldValue(court.file, st.sub_id, "correct_clue_ids", st.correct_clue_ids) || [];
+    const before = Number(getFieldValue(court.file, st.sub_id, "requires_broken_stage", st.requires_broken_stage ?? -1));
+    return before >= 0 ? [...own, ...confessionClueIds(before, seen)] : [...own];
+  }
+
+  // 노멀 결말(법정이 열려야 하고 원고지는 보지 않는, 필요 증거가 있는 엔딩)과 자백 조건이 어긋나면 알려 줘요
+  function confessionWarnings() {
+    const court = state.data.court;
+    const value = (ed, prop, orig) => getFieldValue(court.file, ed.sub_id, prop, orig);
+    const defendants = court.stages
+      .map((st, i) => (getFieldValue(court.file, st.sub_id, "is_key_witness", Boolean(st.is_key_witness)) ? i : -1))
+      .filter((i) => i >= 0);
+    const confession = new Set(defendants.flatMap((i) => confessionClueIds(i)));
+    if (!confession.size) return [];
+    const warnings = [];
+    for (const ed of court.endings) {
+      if (ed.is_unlisted) continue;
+      if (!value(ed, "requires_culprit_caught", Boolean(ed.requires_culprit_caught))) continue;
+      if (value(ed, "requires_manuscript_correct", Boolean(ed.requires_manuscript_correct))) continue;
+      const required = value(ed, "required_clue_ids", ed.required_clue_ids || []) || [];
+      if (!required.length) continue;
+      const title = value(ed, "title", ed.title);
+      const notRequired = [...confession].filter((id) => !required.includes(id));
+      const extra = required.filter((id) => !confession.has(id));
+      if (notRequired.length) {
+        warnings.push(`피고인이 자백하려면 필요한데 '${title}' 결말에는 없어요: ${evidenceNames(notRequired)}`);
+      }
+      if (extra.length) {
+        warnings.push(`'${title}' 결말에는 필요한데 자백 조건에는 없어요: ${evidenceNames(extra)}`);
+      }
+    }
+    return warnings;
+  }
+
+  function renderConfessionWarning() {
+    const warnings = confessionWarnings();
+    if (!warnings.length) return null;
+    return el("div", { class: "confession-warning", role: "alert" }, [
+      el("div", { text: "⚠ 법정에서 자백하는 조건과 노멀 결말의 필요 증거가 어긋나요. 무너지는 장면과 결말이 다르게 나올 수 있어요." }),
+      ...warnings.map((text) => el("div", { text })),
     ]);
   }
 
@@ -6517,7 +6571,9 @@
           st.correct_line,
           st.wrong_line,
           st.missing_lines,
-          st.correct_clue_ids
+          st.correct_clue_ids,
+          st.optional_clue_ids,
+          st.fallback_wrong_line
         )
       );
 
@@ -6583,7 +6639,16 @@
               prop: "correct_clue_ids",
               label: "이 증언을 무너뜨리는 증거 (correct_clue_ids)",
               original: st.correct_clue_ids,
+              onAfterChange: () => renderWorkspace(),
             }),
+            createEvidenceListField({
+              file: court.file,
+              section: st.sub_id,
+              prop: "optional_clue_ids",
+              label: "없어도 무너지는 증거 — 냈으면 위 증거 뒤에 발동해요. 안 냈으면 카드만 '미제출'이에요 (optional_clue_ids)",
+              original: st.optional_clue_ids || [],
+            }),
+            curKeyWitness ? renderConfessionWarning() : null,
             createTextField({
               file: court.file,
               section: st.sub_id,
@@ -6613,7 +6678,7 @@
               file: court.file,
               section: st.sub_id,
               prop: "requires_broken_stage",
-              label: "먼저 무너져야 하는 증언 (requires_broken_stage, 아니면 대신할 대사가 나옴)",
+              label: "먼저 무너져야 하는 증언 — 그 증언이 버티면 이 사람도 버텨요 (requires_broken_stage)",
               original: st.requires_broken_stage ?? -1,
               kind: "int",
               options: [
@@ -6623,15 +6688,24 @@
                   label: `법정 ${cst.round_number}회차 · ${cst.witness_name || "이름 없음"}`,
                 })),
               ],
+              onAfterChange: () => renderWorkspace(),
             }),
             createTextField({
               file: court.file,
               section: st.sub_id,
               prop: "fallback_prosecutor_line_broken",
-              label: "먼저 무너져야 할 증언이 버텼을 때 검사의 반박 (fallback_prosecutor_line_broken)",
+              label: "증거는 다 있는데 먼저 무너져야 할 증언이 버텼을 때 검사의 말 (fallback_prosecutor_line_broken)",
               original: st.fallback_prosecutor_line_broken || "",
               shake: Boolean(st.fallback_prosecutor_line_broken_shake),
               limit: LIMITS.description,
+            }),
+            createTextField({
+              file: court.file,
+              section: st.sub_id,
+              prop: "fallback_wrong_line",
+              label: "그 검사의 말에 빠져나가는 대답 — 비워 두면 '버틸 때 하는 말'이 나와요 (fallback_wrong_line)",
+              original: st.fallback_wrong_line || "",
+              shake: Boolean(st.fallback_wrong_line_shake),
             }),
             (() => {
               const clueIds = [...getFieldValue(court.file, st.sub_id, "correct_clue_ids", st.correct_clue_ids || [])];
@@ -6840,6 +6914,9 @@
         ])
       );
 
+      const confessionWarning = renderConfessionWarning();
+      if (confessionWarning) frag.appendChild(confessionWarning);
+
       frag.appendChild(
         el("div", { style: "display:flex; gap:8px; margin-bottom:14px;" }, [
           el("button", {
@@ -6974,6 +7051,7 @@
                         prop: "required_clue_ids",
                         label: "필요 증거 — 모두 법정에 제출돼야 함 (required_clue_ids)",
                         original: ed.required_clue_ids || [],
+                        onAfterChange: () => renderWorkspace(),
                       }),
                       makeBoolCb("allows_interview_return", ed.allows_interview_return, curAllowRet, "↺ 면담으로 돌아가기 버튼 표시 (allows_interview_return)"),
                     ]),

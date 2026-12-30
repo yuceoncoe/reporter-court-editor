@@ -1151,12 +1151,14 @@ window.TresCore = (() => {
           has_missing_wrong_lines: sec.getRaw("missing_wrong_lines") !== null,
           fallback_missing_lines: sec.getStringArray("fallback_missing_lines")[0],
           has_fallback_missing_lines: sec.getRaw("fallback_missing_lines") !== null,
+          fallback_wrong_line: sec.getString("fallback_wrong_line"),
           prosecutor_line_standing: sec.getString("prosecutor_line_standing"),
           correct_line: sec.getString("correct_line"),
           link_line: sec.getString("link_line"),
           wrong_line: sec.getString("wrong_line"),
           correct_clue_ids: scanQuotedStrings(sec.getRaw("correct_clue_ids") || ""),
-          ...sec.getShakeFlags("call_reason_line", "link_line", "testimony_text", "prosecutor_line_broken", "fallback_prosecutor_line_broken", "prosecutor_line_standing", "correct_line", "wrong_line"),
+          optional_clue_ids: scanQuotedStrings(sec.getRaw("optional_clue_ids") || ""),
+          ...sec.getShakeFlags("fallback_wrong_line", "call_reason_line", "link_line", "testimony_text", "prosecutor_line_broken", "fallback_prosecutor_line_broken", "prosecutor_line_standing", "correct_line", "wrong_line"),
           ...sec.getShakeLines("missing_lines", "missing_wrong_lines", "fallback_missing_lines"),
         });
       });
@@ -1575,6 +1577,7 @@ window.TresCore = (() => {
         "witness_name", "testimony_text", "prosecutor_line_broken", "fallback_prosecutor_line_broken",
         "missing_lines", "missing_wrong_lines", "fallback_missing_lines",
         "prosecutor_line_standing", "correct_line", "wrong_line", "call_reason_line", "link_line",
+        "fallback_wrong_line",
       ]) {
         mark(court.file, st.sub_id, k);
       }
@@ -3071,6 +3074,7 @@ window.TresCore = (() => {
       (st.missing_wrong_lines || []).forEach((l, i) => add("법정", court.file, st.sub_id, "missing_wrong_lines", String(i), `${stl} 부족시증인반박[${i + 1}]`, l, "string_array", "Array[String]"));
       if (st.fallback_prosecutor_line_broken) add("법정", court.file, st.sub_id, "fallback_prosecutor_line_broken", "", `${stl} 검사반박(대체)`, st.fallback_prosecutor_line_broken);
       (st.fallback_missing_lines || []).forEach((l, i) => add("법정", court.file, st.sub_id, "fallback_missing_lines", String(i), `${stl} 검사부족대체[${i + 1}]`, l, "string_array", "Array[String]"));
+      if (st.fallback_wrong_line) add("법정", court.file, st.sub_id, "fallback_wrong_line", "", `${stl} 증인반박(대체)`, st.fallback_wrong_line);
       add("법정", court.file, st.sub_id, "prosecutor_line_standing", "", `${stl} 검사실패`, st.prosecutor_line_standing);
       add("법정", court.file, st.sub_id, "correct_line", "", `${stl} 증인 무너짐`, st.correct_line);
       if (st.link_line) add("법정", court.file, st.sub_id, "link_line", "", `${stl} 무너진 뒤 검사의 한마디`, st.link_line);
