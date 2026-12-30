@@ -1003,6 +1003,10 @@ const stairTile = () => P.assets.find(isStairAsset) || null;
 function stairsCells(s) { const out = []; for (let y = s.y; y < s.y + s.h; y++) for (let x = s.x; x < s.x + s.w; x++) out.push({ x, y }); return out; }
 /** Screen point of the footprint's centre: the exported node's position. */
 const stairsCentre = s => planToScreen((s.x + s.w / 2) * PLAN_CELL, (s.y + s.h / 2) * PLAN_CELL);
+// The real flight of a 2x2 staircase (2026-12-30): a floor picture standing on the footprint's middle, its bottom edge
+// STAIRS_DROP px below it. Other sizes keep the stair tile and the arrow. Up stairs need a wall behind them.
+const STAIRS_PICTURE = { up: 'prop_stairs_up_a_01_sw', down: 'prop_stairs_down_a_01_sw' }, STAIRS_DROP = 66;
+const stairsPicture = (f, s) => s.w === STAIRS_SIZE && s.h === STAIRS_SIZE ? P.assets.find(a => a.file === STAIRS_PICTURE[stairsIsUp(f, s) ? 'up' : 'down']) || null : null;
 /** The ground as drawn, walked and exported: f.ground with the stair tile on stairs cells. */
 function shownGround(f) {
   const tile = stairTile(); if (!tile || !stairsOf(f).length) return f.ground;
@@ -1143,6 +1147,7 @@ function footGrid(f, people) {
     for (let j = 0; j < FOOT_SUB; j++) for (let i = 0; i < FOOT_SUB; i++) fill(x * FOOT_SUB + i, y * FOOT_SUB + j);
   }
   for (const it of f.items) if (asset(it.asset)?.kind === 'prop' && itemBlocks(it)) for (const c of footSubCells(it)) fill(c.x, c.y);
+  for (const s of stairsOf(f)) if (stairsPicture(f, s)) for (const c of stairsCells(s)) for (let j = 0; j < FOOT_SUB; j++) for (let i = 0; i < FOOT_SUB; i++) fill(c.x * FOOT_SUB + i, c.y * FOOT_SUB + j);   // a real flight is walked up to, not over
   // face walls: the strip inside the named cell (FieldEdgeWalls.strip); walking is also stopped just before it (closed)
   const strips = [], closed = [], S = PLAN_CELL, T = EDGE_THICKNESS;
   for (const ek of Object.keys(f.edges || {})) {
@@ -1185,7 +1190,11 @@ function walkInfo(f) {
     return out;
   };
   // the map's stairs; without any, runs of touching painted stair tiles
-  const where = c => `칸 ${c.x},${c.y}`, stairs = stairsOf(f).map(s => ({ keys: stairsCells(s).map(key), name: `계단 ${s.id}`, uid: s.uid }));
+  const where = c => `칸 ${c.x},${c.y}`, stairs = stairsOf(f).map(s => {
+    const own = stairsCells(s), taken = new Set(own.map(key)); let keys = own.map(key);
+    if (stairsPicture(f, s)) { const beside = own.flatMap(c => N4.filter(([dx, dy]) => !edgeBetween(f, c, dx, dy)).map(([dx, dy]) => (c.x + dx) + ',' + (c.y + dy))).filter(k => k in ground && !taken.has(k)); if (beside.length) keys = [...new Set(beside)]; }   // a real flight blocks: it is used from beside it
+    return { keys, name: `계단 ${s.id}`, uid: s.uid };
+  });
   const stairKeys = stairs.length ? [] : Object.keys(f.ground).filter(k => isStairAsset(asset(f.ground[k]))), stairSet = new Set(stairKeys), seen = new Set();
   for (const k0 of stairKeys) {
     if (seen.has(k0)) continue; const g = [], st = [k0]; seen.add(k0);
@@ -1651,6 +1660,7 @@ function draw() {
     ws.push({ y: drawOrderY(it),   // a prop on another right after it
       draw: () => drawItem(it), heights: g => drawItemHeights(g, it), item: it });
   }
+  for (const s of stairsOf(f)) { const a = stairsPicture(f, s), p = stairsCentre(s); if (a) ws.push({ y: p.y, draw: () => { const im = img(a.id); if (im) ctx.drawImage(im, p.x - a.w / 2, p.y + STAIRS_DROP - a.h); }, heights: () => {} }); }
   ws.sort((a, b) => a.y - b.y).forEach(o => o.draw());
   if (lightPreview) drawLightPreview(f, ws);
   drawStairs(f);
@@ -3946,7 +3956,7 @@ function cellBytes(L) {
 const gdColor = h => { const [r, g, b] = hexRgb(h); const f = v => +(v / 255).toFixed(4); return `Color(${f(r)}, ${f(g)}, ${f(b)}, 1)`; };
 function sceneText(f) {
   floorLights(f);
-  const used = [...new Set(f.items.map(i => i.asset))].map(asset).filter(Boolean);
+  const used = [...new Set([...f.items.map(i => i.asset), ...stairsOf(f).map(s => stairsPicture(f, s)?.id).filter(Boolean)])].map(asset).filter(Boolean);
   const hasLights = f.lights.length > 0;
   const out = [`[gd_scene load_steps=${used.length + 2 + (hasLights ? 1 : 0)} format=3]`, '', `[ext_resource type="TileSet" path="${tilesetPath()}" id="ts"]`];
   if (hasLights) out.push(`[ext_resource type="Texture2D" path="${LIGHT_TEX_PATH}" id="light_tex"]`);
@@ -4000,10 +4010,12 @@ function sceneText(f) {
     out.push('');
   }
   const wi = stairsOf(f).length ? walkInfo(f) : null;
-  for (const s of stairsOf(f)) {   // story-130: no picture of its own, the stair tile is in Ground
+  for (const s of stairsOf(f)) {   // story-130; its picture (2026-12-30) when it is 2x2, else only the stair tile in Ground
     const p = stairsCentre(s), ac = planOfCell(stairsArrivalCell(f, s, wi) || s);
     let n = nodeName(s.id), base = n, i = 2; while (names.has(n)) n = base + '_' + i++; names.add(n);
-    out.push(`[node name="${n}" type="Node2D" parent="World"]`, `position = Vector2(${p.x}, ${p.y})`, `metadata/id = ${JSON.stringify(s.id)}`, `metadata/kind = "stairs"`, `metadata/display_name = ${JSON.stringify(stairsLabel(s))}`,
+    const pic = stairsPicture(f, s), cells = [];
+    if (pic) for (let y = -s.h * FOOT_SUB / 2; y < s.h * FOOT_SUB / 2; y++) for (let x = -s.w * FOOT_SUB / 2; x < s.w * FOOT_SUB / 2; x++) cells.push(`Vector2i(${x}, ${y})`);
+    out.push(`[node name="${n}" type="${pic ? 'Sprite2D' : 'Node2D'}" parent="World"]`, `position = Vector2(${p.x}, ${p.y})`, ...(pic ? [`texture = ExtResource("${tid.get(pic.id)}")`, `offset = Vector2(0, ${+(STAIRS_DROP - pic.h / 2).toFixed(2)})`, `metadata/foot_cells = Array[Vector2i]([${cells.join(', ')}])`, 'metadata/casts_shadow = false'] : []), `metadata/id = ${JSON.stringify(s.id)}`, `metadata/kind = "stairs"`, `metadata/display_name = ${JSON.stringify(stairsLabel(s))}`,
       `metadata/is_up = ${stairsIsUp(f, s)}`, `metadata/cells = Rect2i(${s.x}, ${s.y}, ${s.w}, ${s.h})`, `metadata/target_map = ${JSON.stringify(s.target_map)}`, `metadata/target_stairs = ${JSON.stringify(s.target_stairs)}`, `metadata/arrival = Vector2(${ac.x}, ${ac.y})`, '');
   }
   for (const L of f.lights) {
