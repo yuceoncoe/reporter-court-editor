@@ -790,8 +790,8 @@
   }
 
   // 사진/인물/녹음/메모 탭으로 나눠 보여 주고 하나를 고르는 모달
-  function openEvidencePicker({ title = "증거 고르기", current = "", includeCrops = false, includeQuiz = false, onlyCats = null, allowEmpty = false, emptyLabel = "선택 안 함", onPick }) {
-    const catalog = getEvidenceCatalog({ includeCrops, includeQuiz }).filter((it) => !onlyCats || onlyCats.includes(it.cat));
+  function openEvidencePicker({ title = "증거 고르기", current = "", includeCrops = false, includeQuiz = false, onlyCats = null, noAssign = false, allowEmpty = false, emptyLabel = "선택 안 함", onPick }) {
+    const catalog = getEvidenceCatalog({ includeCrops, includeQuiz }).filter((it) => (!onlyCats || onlyCats.includes(it.cat)) && !(noAssign && it.assign));
     const cats = EV_CATS.filter((c) => (c.id !== "quiz" || includeQuiz) && (!onlyCats || onlyCats.includes(c.id)))
       .filter((c) => ["photo", "person", "recording", "memo"].includes(c.id) || catalog.some((it) => it.cat === c.id));
     const curItem = catalog.find((it) => it.id === current);
@@ -2518,7 +2518,7 @@
     for (const fl of state.data.field.floors) {
       for (const o of fl.objects) {
         const op = timingOp(fl, o);
-        if (!op) continue;
+        if (!op || op.manual) continue;
         for (const ov of planObjectStates(fl, o, op.want).overlaps) {
           out.push({ timing: true, session: `증거 · 인물 · ${o.display_name || o.id}`, text: overlapText(ov.clues, ov.phases) });
         }
@@ -2560,6 +2560,13 @@
 
   function objectTiming(fl, o, clueId, navCat) {
     const op = timingOp(fl, o);
+    if (op && op.manual) {
+      const now = getEvidenceAvailability().get(clueId);
+      return el("div", { class: "timing-block" }, [
+        el("div", { class: "required-row" }, [el("span", { class: "field-label", text: "얻는 때" }), el("span", { text: now ? phaseList([...now.phases]) : "얻을 수 없어요" })]),
+        timingNote(`${getFieldValue(fl.file, o.sub_id, "display_name", o.display_name) || o.id} 카드에서 상황을 고치는 중이에요. 저장하기 전에는 그 카드에서 때를 바꿔 주세요.`),
+      ]);
+    }
     const plan = planObjectStates(fl, o, op ? op.want : {});
     const times = plan.times.get(clueId) || [];
     const first = Math.min(...times);
@@ -2665,6 +2672,277 @@
     });
     return el("div", { class: "timing-block" }, [
       el("div", { class: "required-row" }, [el("span", { class: "field-label", text: "얻는 때" }), select, el("span", { class: "timing-note", text: `${cs.speaker} 장면 (한 시간대만)` })]),
+    ]);
+  }
+
+  // -------------------------------------------------------------------------
+  // 사물의 상황: 언제, 어떤 증거가 있을 때 누르면 무엇이 나오나 (phase_states).
+  // 게임은 위에서부터 보고 처음 맞는 상황 하나만 써요 (field_progress.gd get_object_state).
+  // -------------------------------------------------------------------------
+  const SCENE_KEYS = ["sub_id", "first_phase", "last_phase", "required_clue", "gives_evidence", "photo_shot_id"];
+  const sceneShape = (states) => JSON.stringify(states.map((s) => SCENE_KEYS.map((k) => s[k])));
+
+  function dropSectionEdits(file, section) {
+    for (const [key, edit] of state.pendingEdits) if (edit.file === file && edit.section === section) state.pendingEdits.delete(key);
+  }
+
+  // 고친 상황 목록을 저장할 변경으로 적어요. 원래와 같아지면 변경을 없애요.
+  function setObjectScenes(fl, o, next) {
+    const previous = effectiveStates(fl, o);
+    const hasPhoto = o.needs_photo && shotClueIds().get(o.id);
+    // 자세히 조사하는 상황이 하나도 없으면 게임은 늘 사진을 찍게 해요. 하나라도 생기면 다른 상황의 사진은 따로 적어야 남아요.
+    // 원래부터 하나도 없던 사물만요. 고치다가 잠깐 없어진 사물은 저장된 값을 그대로 써요.
+    if (hasPhoto && ![...o.phase_states, ...previous].some((s) => s.gives_evidence) && next.some((s) => s.gives_evidence)) {
+      const before = new Set(previous.map((s) => s.sub_id));
+      next = next.map((s) => (before.has(s.sub_id) && !s.gives_evidence && !s.photo_shot_id ? { ...s, photo_shot_id: o.id } : s));
+    }
+    const op = timingOp(fl, o);
+    if (op) state.structuralOps.splice(state.structuralOps.indexOf(op), 1);
+    const kept = new Set(next.map((s) => s.sub_id));
+    if (sceneShape(next) !== sceneShape(o.phase_states)) {
+      const removed = o.phase_states.map((s) => s.sub_id).filter((id) => !kept.has(id));
+      state.structuralOps.push({ op: "set_object_states", manual: true, file: fl.file, sub_id: o.sub_id, want: {}, states: next, removed });
+    }
+    for (const s of [...previous, ...o.phase_states]) if (!kept.has(s.sub_id)) dropSectionEdits(fl.file, s.sub_id);
+    updateDirtyUI();
+    renderWorkspace();
+  }
+
+  // 이 사물에서 고를 수 있는 사진: 이 사물의 사진과, 어느 사물에도 이어지지 않은 사진
+  function sceneShots(fl, o) {
+    if (!o.needs_photo) return [];
+    const mine = new Set([o.id, ...o.phase_states, ...effectiveStates(fl, o)].map((s) => (s.sub_id ? s.photo_shot_id : s)).filter(Boolean));
+    const taken = new Set();
+    for (const f of state.data.field.floors) {
+      for (const x of f.objects) if (x !== o) [x.id, ...effectiveStates(f, x).map((s) => s.photo_shot_id)].forEach((id) => taken.add(id));
+    }
+    return [...shotClueIds()].filter(([id, clue]) => clue && (mine.has(id) || !taken.has(id))).map(([shot, clue]) => ({ shot, clue }));
+  }
+
+  // 상황마다, 게임에서 실제로 나오는 시간대. 앞의 상황에 늘 가려지는 시간대는 빼요.
+  function sceneLivePhases(states, i) {
+    const s = states[i];
+    return phaseNumbers().filter(
+      (p) => coversPhase(s, p) && !states.slice(0, i).some((b) => coversPhase(b, p) && (!b.required_clue || b.required_clue === s.required_clue))
+    );
+  }
+
+  function sceneWhen(s) {
+    return `${phaseList(phaseNumbers(s.first_phase, s.last_phase))}${s.required_clue ? ` · “${evidenceNames([s.required_clue])}” 있을 때` : ""}`;
+  }
+
+  // 이 사물의 상황을 바꿔서 필수 증거를 얻을 수 없게 된 것
+  function sceneRequiredProblems(available) {
+    return state.data.field.timeline.phases.flatMap((ph, i) =>
+      requiredList(ph).map((id) => {
+        const crop = getClueOfCrop(id);
+        const text = requiredProblem(crop ? [id, crop] : [id], i + 1, available);
+        return text ? `“${evidenceNames([id])}” ${text}` : "";
+      })
+    ).filter(Boolean);
+  }
+
+  function getClueOfCrop(id) {
+    const base = basePhotoOf(id);
+    return base && base !== id ? base : "";
+  }
+
+  function renderObjectScenes(fl, o) {
+    const states = effectiveStates(fl, o);
+    const op = timingOp(fl, o);
+    const available = getEvidenceAvailability();
+    const shots = sceneShots(fl, o);
+    const shotClue = shotClueIds();
+    const hasEvidenceScene = states.some((s) => s.gives_evidence);
+    // 자세히 조사하는 상황이 없는 사물은 누를 때마다 사진을 찍어요
+    const alwaysPhoto = o.needs_photo && !hasEvidenceScene && Boolean(shotClue.get(o.id));
+    const count = phaseNumbers().length;
+    const rest = phaseNumbers().filter((p) => !states.some((s) => !s.required_clue && coversPhase(s, p)));
+    const change = (i, values) => setObjectScenes(fl, o, states.map((s, j) => (j === i ? { ...s, ...values } : s)));
+    const investigateLine = String((getFieldValue(fl.file, o.sub_id, "lines", o.lines) || [])[0] || "").trim();
+    const got = (ids) => [...ids].map((id) => `“${evidenceNames([id])}”`).join(", ");
+
+    const addScene = () => {
+      const used = state.data.field.floors.flatMap((f) => f.objects.flatMap((x) => [...x.phase_states, ...effectiveStates(f, x)].map((s) => s.sub_id)));
+      const base = `st_${o.id}_new`;
+      let n = 1;
+      while (used.includes(`${base}${n}`)) n++;
+      // 새 상황은 맨 위에 둬요. 아래에 두면 '아침부터 끝까지' 상황에 가려 안 나올 수 있어요.
+      const blank = { sub_id: `${base}${n}`, first_phase: 1, last_phase: 1, required_clue: "", gives_evidence: false, photo_shot_id: "", line: "", line_shake: false, result_lines: [], result_lines_shake: [], result_lines_ids: [], has_result_lines: false };
+      setObjectScenes(fl, o, [blank, ...states]);
+      showToast("맨 위에 새 상황을 추가했어요. 언제 나올지 고르고 대사를 적어 주세요.", "ok");
+    };
+
+    const flow = states.length
+      ? el(
+          "div",
+          { class: "scene-flow" },
+          phaseNumbers().map((p) => {
+            const names = [];
+            for (const [i, s] of states.entries()) {
+              if (!sceneLivePhases(states, i).includes(p)) continue;
+              names.push(`상황 ${i + 1}${s.required_clue ? `(“${evidenceNames([s.required_clue])}” 있으면)` : ""}`);
+            }
+            if (rest.includes(p)) names.push("자세히 조사하기");
+            return el("div", { class: "scene-flow-row" }, [el("b", { text: phaseLabel(p) }), el("span", { text: names.join(" → 아니면 ") })]);
+          })
+        )
+      : null;
+
+    const sceneBlock = (s, i) => {
+      const live = sceneLivePhases(states, i);
+      const mode = s.gives_evidence ? "gives" : s.photo_shot_id || alwaysPhoto ? "photo" : "line";
+      const modes = [
+        alwaysPhoto ? null : ["line", "한마디만 나와요"],
+        shots.length ? ["photo", "한마디가 나오고 사진을 찍어요"] : null,
+        ["gives", o.needs_photo ? "자세히 조사하고 사진·증거를 얻어요" : "자세히 조사하고 증거를 얻어요"],
+      ].filter(Boolean);
+      const modeSelect = el(
+        "select",
+        { class: "field-input", "aria-label": `상황 ${i + 1} 누르면`, dataset: { fkey: `scene:${s.sub_id}:mode` } },
+        modes.map(([value, text]) => el("option", { value, text, selected: value === mode }))
+      );
+      modeSelect.addEventListener("change", () => {
+        const v = modeSelect.value;
+        const shot = s.photo_shot_id || (shotClue.get(o.id) ? o.id : (shots[0] || {}).shot || "");
+        change(i, { gives_evidence: v === "gives", photo_shot_id: v === "line" ? "" : v === "photo" ? shot : s.photo_shot_id === o.id ? "" : s.photo_shot_id });
+      });
+      const shotNow = s.photo_shot_id || o.id;
+      const shotSelect =
+        mode !== "line" && shots.length > 1
+          ? el(
+              "select",
+              { class: "field-input", "aria-label": `상황 ${i + 1} 찍는 사진`, dataset: { fkey: `scene:${s.sub_id}:shot` } },
+              shots.map((x) => el("option", { value: x.shot, text: evidenceNames([x.clue]), selected: x.shot === shotNow }))
+            )
+          : null;
+      if (shotSelect) shotSelect.addEventListener("change", () => change(i, { photo_shot_id: s.gives_evidence && shotSelect.value === o.id ? "" : shotSelect.value }));
+
+      const gives = cluesGiven(fl, o, s.gives_evidence, s.photo_shot_id, hasEvidenceScene);
+      const need = s.required_clue ? available.get(s.required_clue) : null;
+      const lineNow = String(getFieldValue(fl.file, s.sub_id, "line", s.line) || "").trim();
+      const warnings = [];
+      if (!live.length) warnings.push("⚠ 위의 상황이 늘 먼저 나와서 이 상황은 게임에 나오지 않아요. 위로 옮기거나 시간대를 바꿔 주세요.");
+      else if (s.required_clue && !need) warnings.push("⚠ 필요한 증거를 게임에서 얻을 수 없어서 이 상황은 나오지 않아요.");
+      else if (need && need.phase > Math.max(...live)) warnings.push(`⚠ 필요한 증거는 ${phaseLabel(need.phase)}부터 얻을 수 있어서 이 상황은 나오지 않아요.`);
+      const hidden = phaseNumbers(s.first_phase, s.last_phase).filter((p) => !live.includes(p));
+
+      const move = (d) => {
+        const next = [...states];
+        [next[i], next[i + d]] = [next[i + d], next[i]];
+        setObjectScenes(fl, o, next);
+      };
+      return el("div", { class: "sub-block scene-block" }, [
+        el("div", { class: "sub-block-title scene-title" }, [
+          el("span", { class: "tag", text: `상황 ${i + 1}`, title: s.sub_id }),
+          el("span", { class: "scene-when", text: sceneWhen(s) }),
+          el("span", { class: "scene-buttons" }, [
+            i > 0 ? el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "↑", "aria-label": `상황 ${i + 1} 위로`, onClick: () => move(-1) }) : null,
+            i < states.length - 1 ? el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "↓", "aria-label": `상황 ${i + 1} 아래로`, onClick: () => move(1) }) : null,
+            el("button", {
+              type: "button",
+              class: "btn btn-danger-ghost btn-sm",
+              text: "삭제",
+              "aria-label": `상황 ${i + 1} 삭제`,
+              onClick: () => {
+                armUndo(`상황 ${i + 1}을 지웠어요.`);
+                setObjectScenes(fl, o, states.filter((x) => x !== s));
+              },
+            }),
+          ]),
+        ]),
+        ...warnings.map(timingWarning),
+        el("div", { class: "scene-grid" }, [
+          el("div", {}, [
+            el("span", { class: "field-label", text: "언제" }),
+            el(
+              "div",
+              { class: "scene-range" },
+              rangeSelects(s.first_phase, s.last_phase || count, `scene:${s.sub_id}`, (a, b) => change(i, { first_phase: a, last_phase: b === count && s.last_phase !== count ? 0 : b }))
+            ),
+          ]),
+          el("div", {}, [
+            el("span", { class: "field-label", text: "이 증거가 있을 때만" }),
+            createEvidenceButton({
+              value: s.required_clue,
+              placeholder: "조건 없음 (늘 나와요)",
+              onClick: () =>
+                openEvidencePicker({
+                  title: "이 상황에 필요한 증거",
+                  current: s.required_clue,
+                  onlyCats: ["photo", "recording", "memo"],
+                  noAssign: true, // 현장 진행에 쓰이는 증거만
+                  allowEmpty: true,
+                  emptyLabel: "조건 없음 (늘 나와요)",
+                  onPick: (id) => change(i, { required_clue: id || "" }),
+                }),
+            }),
+          ]),
+          el("div", {}, [el("span", { class: "field-label", text: "누르면" }), modeSelect]),
+          shotSelect ? el("div", {}, [el("span", { class: "field-label", text: "찍는 사진" }), shotSelect]) : null,
+        ]),
+        gives.size ? timingNote(`얻는 것: ${got(gives)}`) : null,
+        live.length && hidden.length ? timingNote(`${phaseList(hidden)}에는 위의 상황이 먼저 나와요.`) : null,
+        s.gives_evidence
+          ? timingNote(`대사는 위의 ‘조사했을 때’ 칸에서 고쳐요${investigateLine ? `: “${investigateLine.length > 40 ? `${investigateLine.slice(0, 40)}…` : investigateLine}”` : ""}`)
+          : createTextField({
+              file: fl.file,
+              section: s.sub_id,
+              prop: "line",
+              label: "이때 나오는 대사 (line)",
+              original: s.line,
+              multiline: true,
+              shake: s.line_shake,
+            }),
+        s.gives_evidence && lineNow ? timingNote(`전에 적은 한마디는 나오지 않지만 지우지 않고 남겨 둬요: “${lineNow}”`) : null,
+        s.gives_evidence
+          ? createArrayField({
+              file: fl.file,
+              section: s.sub_id,
+              prop: "result_lines",
+              label: "조사가 끝난 뒤 이어지는 대사 (없으면 비워 두세요) (result_lines)",
+              original: s.result_lines,
+              shake: s.result_lines_shake,
+              ids: s.result_lines_ids || [],
+              idPrefix: `${s.sub_id}-l`,
+            })
+          : null,
+      ]);
+    };
+
+    const doorNote = o.opens_from_phase
+      ? timingNote(
+          `${phaseLabel(o.opens_from_phase)}부터${o.opens_with_clue ? ` “${evidenceNames([o.opens_with_clue])}” 증거가 있으면` : ""} 문이 열려서, 누르면 바로 지나가요. 상황은 문이 열리기 전에만 나와요.`
+        )
+      : null;
+
+    return el("div", { class: "scene-list" }, [
+      el("div", { class: "scene-head" }, [
+        el("div", {}, [
+          el("h4", { text: "언제 누르느냐에 따라 달라지는 것" }),
+          el("p", { class: "section-desc", text: states.length ? "위에서부터 보고, 처음으로 맞는 상황 하나만 나와요." : "지금은 언제 눌러도 ‘조사했을 때’ 대사가 나와요. 시간대나 증거에 따라 다르게 하려면 상황을 추가하세요." }),
+        ]),
+        op && op.manual
+          ? el("button", {
+              type: "button",
+              class: "btn btn-ghost btn-sm",
+              text: "상황 되돌리기",
+              onClick: () => {
+                armUndo("상황을 저장된 모습으로 되돌렸어요.");
+                for (const s of op.states) if (!o.phase_states.some((x) => x.sub_id === s.sub_id)) dropSectionEdits(fl.file, s.sub_id);
+                setObjectScenes(fl, o, o.phase_states);
+              },
+            })
+          : null,
+      ]),
+      flow,
+      doorNote,
+      states.length && !hasEvidenceScene && !rest.length ? timingNote("‘자세히 조사’하는 상황이 하나도 없어서, 위의 ‘조사했을 때’와 ‘다시 조사했을 때’ 대사는 게임에 나오지 않아요.") : null,
+      alwaysPhoto && states.length ? timingNote("‘자세히 조사’하는 상황이 없으면 이 사물은 누를 때마다 사진도 찍을 수 있어요. 하나라도 만들면 사진을 상황마다 따로 고를 수 있어요.") : null,
+      ...(op ? sceneRequiredProblems(available) : []).map(timingWarning),
+      ...states.map(sceneBlock),
+      states.length && rest.length ? timingNote(`${phaseList(rest)}에 맞는 상황이 없으면 자세히 조사하고 증거를 얻어요 (‘조사했을 때’ 대사).`) : null,
+      el("div", {}, [el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "+ 상황 추가", onClick: addScene })]),
     ]);
   }
 
@@ -3581,43 +3859,7 @@
           }),
         ]);
 
-        for (const st of states) {
-          if (!st.line && !st.has_result_lines) continue;
-          body.appendChild(
-            el("div", { class: "sub-block" }, [
-              el("div", { class: "sub-block-title" }, [
-                el("span", { class: "tag", text: `상태 ${st.sub_id}` }),
-                el("span", {
-                  style: "font-size:11px; color:var(--ink-muted);",
-                  text: `${phaseRange(st.first_phase, st.last_phase)}${st.required_clue ? ` · 필요한 증거: ${st.required_clue}` : ""}`,
-                }),
-              ]),
-              st.line
-                ? createTextField({
-                    file: floor.file,
-                    section: st.sub_id,
-                    prop: "line",
-                    label: "이 상태에서 조사했을 때 (line)",
-                    original: st.line,
-                    multiline: true,
-                    shake: st.line_shake,
-                  })
-                : null,
-              st.has_result_lines
-                ? createArrayField({
-                    file: floor.file,
-                    section: st.sub_id,
-                    prop: "result_lines",
-                    label: "조사한 뒤 이어지는 대사 (result_lines)",
-                    original: st.result_lines,
-                    shake: st.result_lines_shake,
-            ids: st.result_lines_ids || [],
-            idPrefix: `${st.sub_id}-l`,
-                  })
-                : null,
-            ])
-          );
-        }
+        body.appendChild(renderObjectScenes(floor, obj));
 
         for (const sh of objShots) body.appendChild(renderPhotoShotBlock(sh, objShots.length > 1));
 
@@ -9649,19 +9891,22 @@
       for (const o of fl.objects) {
         const where = `${fl.floor_label} · ${o.display_name || o.id}`;
         text(f, o.sub_id, "display_name", o.display_name, "사물 이름", where, nav);
-        lines(f, o.sub_id, "lines", o.lines, "조사 대사", where, nav);
+        // 모든 때가 한마디 상황이면 "조사했을 때" 대사는 나오지 않으니 비어 있어도 돼요 (2층 비상계단 문)
+        const scenes = saved ? o.phase_states : effectiveStates(fl, o);
+        const investigates = scenes.some((s) => s.gives_evidence) || phaseNumbers().some((p) => !scenes.some((s) => !s.required_clue && coversPhase(s, p)));
+        lines(f, o.sub_id, "lines", o.lines, "조사 대사", where, nav, !investigates);
         if (o.has_empty_refill_line && visit) {
           const value = get(f, o.sub_id, "empty_refill_line", o.empty_refill_line);
           visit(editKey(f, o.sub_id, "empty_refill_line"), "필름이 떨어졌다고 하면 하는 말", where, nav, value);
         }
         // Story 258: 얻는 때를 바꿔 생긴 빈칸도 채워야 해요 (CSV 검사는 불러온 값 기준)
         const op = saved ? null : timingOp(fl, o);
-        for (const st of op ? op.states : o.phase_states) {
-          const sw = `${where} · 상태 ${st.sub_id}`;
+        for (const [i, st] of (op ? op.states : o.phase_states).entries()) {
+          const sw = `${where} · 상황 ${i + 1}`;
           if (op && !st.gives_evidence && !String(get(f, st.sub_id, "line", st.line) || "").trim()) {
-            text(f, st.sub_id, "line", st.line, NO_EVIDENCE_LINE, where, at("clues", { clueFilter: op.navCat }));
-          } else if (st.line && !st.gives_evidence) text(f, st.sub_id, "line", st.line, "이 상태의 조사 대사", sw, nav);
-          if (st.has_result_lines) lines(f, st.sub_id, "result_lines", st.result_lines, "조사 뒤 대사", sw, nav, true);
+            text(f, st.sub_id, "line", st.line, NO_EVIDENCE_LINE, op.manual ? sw : where, op.manual ? nav : at("clues", { clueFilter: op.navCat }));
+          } else if (st.line && !st.gives_evidence) text(f, st.sub_id, "line", st.line, "이때 나오는 대사", sw, nav);
+          if (st.has_result_lines) lines(f, st.sub_id, "result_lines", st.result_lines, "조사 뒤 이어지는 대사", sw, nav, true);
         }
         for (const sh of shotsForObject(o)) {
           const file = d.photo_shots.file;

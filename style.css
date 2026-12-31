@@ -2495,3 +2495,19 @@ button.cut-chip { cursor: pointer; }
 .line-pick-name { flex: 0 0 auto; min-width: 44px; font-size: 12px; line-height: 1.75; font-weight: 700; color: var(--ink-muted); }
 .line-pick-row.me .line-pick-name { color: #2f6f9f; }
 .line-pick-text { flex: 1 1 0; min-width: 0; }
+
+/* 사물의 상황 */
+.scene-list { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--border); padding-top: 14px; }
+.scene-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.scene-head h4 { margin: 0 0 2px; font-size: 14px; }
+.scene-head .section-desc { margin: 0; }
+.scene-flow { display: flex; flex-direction: column; gap: 4px; font-size: 13px; background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+.scene-flow-row { display: grid; grid-template-columns: 44px 1fr; gap: 8px; }
+.scene-title { flex-wrap: wrap; }
+.scene-when { font-weight: 500; }
+.scene-buttons { display: flex; gap: 4px; margin-left: auto; }
+.scene-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.scene-grid > div { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.scene-range { display: flex; gap: 6px; }
+.scene-range .field-input { flex: 1; min-width: 0; }
+@media (max-width: 640px) { .scene-grid { grid-template-columns: 1fr; } }

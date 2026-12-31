@@ -807,6 +807,8 @@ window.TresCore = (() => {
             has_empty_refill_line: osec.getRaw("empty_refill_line") !== null,
             clue_path: doc.resolveExtPath(osec.getRaw("clue")),
             needs_photo: osec.getBool("needs_photo", false),
+            opens_from_phase: osec.getInt("opens_from_phase", 0),
+            opens_with_clue: osec.getStringName("opens_with_clue"),
             phase_states,
           };
         })
@@ -2081,12 +2083,18 @@ window.TresCore = (() => {
             if (st.photo_shot_id) sec.setRaw("photo_shot_id", formatGdStringName(st.photo_shot_id));
             else sec.deleteKey("photo_shot_id");
           }
+          if (st.required_clue !== undefined && sec.getStringName("required_clue") !== st.required_clue) {
+            if (st.required_clue) sec.setRaw("required_clue", formatGdStringName(st.required_clue));
+            else sec.deleteKey("required_clue");
+          }
         }
         const ids = op.states.map((st) => st.sub_id);
         if (ids.join() !== parseGdSubRefs(obj.getRaw("phase_states")).join()) {
           obj.setRaw("phase_states", formatSubRefArray(stateExt, ids));
         }
-        // load_steps는 늘어난 만큼만 더해요. 원래 값이 개수와 달라도 다른 줄은 건드리지 않아요.
+        // 작가가 지운 상황 (사물 카드의 삭제)
+        for (const id of op.removed || []) if (!ids.includes(id)) doc.removeSubResource(id);
+        // load_steps는 늘거나 준 만큼만 고쳐요. 원래 값이 개수와 달라도 다른 줄은 건드리지 않아요.
         const added = count() - before;
         doc.loadStepsDirty = wasDirty;
         if (added) doc.headerLine = doc.headerLine.replace(RE_LOAD_STEPS, (m, n) => `load_steps=${Number(n) + added}`);
@@ -3034,9 +3042,9 @@ window.TresCore = (() => {
         obj.lines.forEach((l, i) => add("현장-사물", fl.file, obj.sub_id, "lines", String(i), `${ol} 조사[${i + 1}]`, l, "string_array"));
         add("현장-사물", fl.file, obj.sub_id, "repeat_line", "", `${ol} 반복`, obj.repeat_line);
         if (obj.has_empty_refill_line) add("현장-사물", fl.file, obj.sub_id, "empty_refill_line", "", `${ol} 필름 재지급`, obj.empty_refill_line);
-        for (const st of obj.phase_states) {
-          if (st.line) add("현장-사물", fl.file, st.sub_id, "line", "", `${ol} 상태(${st.sub_id})`, st.line);
-          st.result_lines.forEach((l, i) => add("현장-사물", fl.file, st.sub_id, "result_lines", String(i), `${ol} 상태결과(${st.sub_id})[${i + 1}]`, l, "string_array"));
+        for (const [n, st] of obj.phase_states.entries()) {
+          if (st.line) add("현장-사물", fl.file, st.sub_id, "line", "", `${ol} 상황 ${n + 1}`, st.line);
+          st.result_lines.forEach((l, i) => add("현장-사물", fl.file, st.sub_id, "result_lines", String(i), `${ol} 상황 ${n + 1} 조사 뒤[${i + 1}]`, l, "string_array"));
         }
       }
     }
