@@ -247,25 +247,25 @@ const SUN_PHASES = [
 // The same for a floor under a skylight (지붕 off): FieldLightTuning.skylight
 // (assets/data/field/field_light_skylight.tres). Keep in step.
 const SKY_PHASES = [
-  { label: '1 · 09:00', azimuth: 52, elevation: 42, color: '#ffe3ad', energy: 1.8, lift: 1, dim: 0.9, day: '#87859c' },
-  { label: '2 · 12:30', azimuth: 62, elevation: 54, color: '#fff0c7', energy: 1.75, lift: 1, tint: [1.1, 1.1, 1.1], day: '#87859c' },
-  { label: '3 · 15:00', azimuth: 72, elevation: 24, color: '#ffa861', energy: 1.4, lift: 1, dim: 0.66, tint: [1, 0.94, 1.04], day: '#87859c' },
-  { label: '4 · 18:00', azimuth: 72, elevation: 10, color: '#8ca6e6', energy: 0, lift: 0, dim: 0.9, tint: [0.85, 1.1, 1.5] },
+  { label: '1 · 09:00', azimuth: 222, elevation: 42, color: '#ffe3ad', energy: 1.35, lift: 1, dim: 0.9, day: '#87859c' },
+  { label: '2 · 12:30', azimuth: 240, elevation: 54, color: '#fff0c7', energy: 1.3, lift: 1, tint: [1.1, 1.1, 1.1], day: '#87859c' },
+  { label: '3 · 15:00', azimuth: 254, elevation: 24, color: '#ffa861', energy: 1.3, lift: 1, dim: 0.66, tint: [1, 0.94, 1.04], day: '#87859c' },
+  { label: '4 · 18:00', azimuth: 252, elevation: 10, color: '#8ca6e6', energy: 0, lift: 0, dim: 0.9, tint: [0.85, 1.1, 1.5] },
 ];
 // Floors with a look of their own: FieldLightTuning.floor_looks (assets/data/field/field_light_hall.tres for floor1, field_light_gallery.tres for floor2, field_light_cafe.tres for the coffee house, field_light_street.tres for the street). Keep in step.
 // The glass roof of a floor without a roof (FieldLightTuning.skylight_strip, field_light_skylight.tres): its glass along y, in cells.
-const SKYLIGHT = { strip: [0, 7.6] };
-const OPEN_SKY = new Set(['room_mall_front']);   // no roof and no glass over it: the street (field_light_street.tres)
+const SKYLIGHT = { strip: [1.5, 14.6] };
+const OPEN_SKY = new Set(['room_mall_front', 'room_fire_stairs']);   // no roof and no glass over it: the street (field_light_street.tres)
 const FLOOR_LOOKS = { floor1: [
-  { label: '1 · 09:00', azimuth: 56, elevation: 27, color: '#ffe3ad', energy: 1.45, lift: 1, day: '#8a828c' },
-  { label: '2 · 12:30', azimuth: 66, elevation: 34, color: '#fff0c7', energy: 1.45, lift: 1, tint: [1.1, 1.1, 1.1], day: '#8a828c' },
-  { label: '3 · 15:00', azimuth: 74, elevation: 17, color: '#ffa861', energy: 1.5, lift: 1, dim: 0.8, tint: [1, 0.94, 1.04], day: '#8a828c' },
-  { label: '4 · 18:00', azimuth: 72, elevation: 10, color: '#8ca6e6', energy: 0, lift: 0, dim: 0.8, tint: [0.98, 1, 1.25] },
+  { label: '1 · 09:00', azimuth: 222, elevation: 27, color: '#ffe3ad', energy: 1.45, lift: 1, day: '#8a828c' },
+  { label: '2 · 12:30', azimuth: 240, elevation: 34, color: '#fff0c7', energy: 1.45, lift: 1, tint: [1.1, 1.1, 1.1], day: '#8a828c' },
+  { label: '3 · 15:00', azimuth: 254, elevation: 17, color: '#ffa861', energy: 1.5, lift: 1, dim: 0.8, tint: [1, 0.94, 1.04], day: '#8a828c' },
+  { label: '4 · 18:00', azimuth: 252, elevation: 10, color: '#8ca6e6', energy: 0, lift: 0, dim: 0.8, tint: [0.98, 1, 1.25] },
 ], floor2: [
-  { label: '1 · 09:00', azimuth: 56, elevation: 30, color: '#ffe3ad', energy: 1.55, lift: 1, dim: 0.95, day: '#8c8b9c' },
-  { label: '2 · 12:30', azimuth: 66, elevation: 38, color: '#fff0c7', energy: 1.55, lift: 1, tint: [1.1, 1.1, 1.1], day: '#8c8b9c' },
-  { label: '3 · 15:00', azimuth: 74, elevation: 18, color: '#ffa861', energy: 1.5, lift: 1, dim: 0.68, tint: [1, 0.94, 1.04], day: '#8c8b9c' },
-  { label: '4 · 18:00', azimuth: 72, elevation: 10, color: '#8ca6e6', energy: 0, lift: 0, dim: 0.9, tint: [0.95, 1.1, 1.4] },
+  { label: '1 · 09:00', azimuth: 222, elevation: 30, color: '#ffe3ad', energy: 1.55, lift: 1, dim: 0.95, day: '#8c8b9c' },
+  { label: '2 · 12:30', azimuth: 240, elevation: 38, color: '#fff0c7', energy: 1.55, lift: 1, tint: [1.1, 1.1, 1.1], day: '#8c8b9c' },
+  { label: '3 · 15:00', azimuth: 254, elevation: 18, color: '#ffa861', energy: 1.5, lift: 1, dim: 0.68, tint: [1, 0.94, 1.04], day: '#8c8b9c' },
+  { label: '4 · 18:00', azimuth: 252, elevation: 10, color: '#8ca6e6', energy: 0, lift: 0, dim: 0.9, tint: [0.95, 1.1, 1.4] },
 ], room_mall_front: [
   { label: '1 · 09:00', azimuth: 222, elevation: 34, color: '#ffe3ad', energy: 1.1, lift: 1, day: '#666b80' },
   { label: '2 · 12:30', azimuth: 240, elevation: 46, color: '#fff0c7', energy: 1.05, lift: 1, tint: [1.1, 1.1, 1.1], day: '#666b80' },
@@ -283,6 +283,8 @@ const FLOOR_LOOKS = { floor1: [
   { label: '4 · 18:00', azimuth: 72, elevation: 10, color: '#8ca6e6', energy: 0, lift: 0, dim: 0.9, tint: [0.95, 1, 1.15] },
 ] };
 FLOOR_LOOKS.room_darkroom = [1, 2, 3, 4].map((n, i) => ({ label: ['1 · 09:00', '2 · 12:30', '3 · 15:00', '4 · 18:00'][i], azimuth: 72, elevation: 10, color: '#8ca6e6', energy: 0, lift: 0, dim: 1, tint: [1.08, 0.94, 0.95] }));   // no window: the lamps alone (field_light_darkroom.tres)
+FLOOR_LOOKS.floor3 = FLOOR_LOOKS.floor2;   // both under an ordinary ceiling, lit through their windows (field_light_gallery.tres)
+FLOOR_LOOKS.room_fire_stairs = FLOOR_LOOKS.room_mall_front;   // out on the emergency stairs (field_light_street.tres)
 FLOOR_LOOKS.room_shoe_shop = FLOOR_LOOKS.room_dress_shop = FLOOR_LOOKS.room_photo_studio;   // the shops share the studio's light (field_light_studio.tres)
 // FieldLightTuning.daylight_ambient: the colour a phase's lift (phase_ambient_lift) blends the floor's ambient toward.
 const DAYLIGHT_AMBIENT = '#f2f0e8';
@@ -295,7 +297,7 @@ function ambientFor(f, sun) {   // FieldLighting.ambient_for_phase
 // game (texel 8 plan units against 4) and reaches as far (steps × texel = 640 plan units).
 // The game (texel 2, floorCells off, soft window edges) draws finer edges than this preview.
 const SHADOW = { texel: 4, reach: 640, levels: [0, 59, 118, 177], keep: 0.25, crisp: true, step: 0.5, floorCells: true };
-const FLOOR_LEVELS = { room_mall_front: [0, 111, 223, 334] };   // a look's own_shadow_levels
+const FLOOR_LEVELS = { room_mall_front: [0, 111, 223, 334], room_fire_stairs: [0, 111, 223, 334] };   // a look's own_shadow_levels
 // Silhouette shadows of people and props on sunlit floor (SunSilhouetteShadows): one flat tint.
 const SILHOUETTE = { alpha: 0.36, color: '#141217', maxThrow: 2.6, midBody: 45 };
 // FieldLightTuning.figure_floor_light: people show the floor's sun pattern right behind each pixel
@@ -304,7 +306,7 @@ const SILHOUETTE = { alpha: 0.36, color: '#141217', maxThrow: 2.6, midBody: 45 }
 const FIGURE_FLOOR_LIGHT = true;
 // FieldLightTuning.window_fan_deg / window_fan_rays / window_glow_strength: window light widens into the room;
 // a sunlit window's glass glows.
-const WINDOW_FAN = { deg: 0 }, WINDOW_GLOW = 0.55;
+const WINDOW_FAN = { deg: 0 }, WINDOW_GLOW = 0.55, WINDOW_SKY = 0.55;   // a back window the sun does not reach, in the sun's colour all the same (window_sky_strength)
 // Sunbeams in the air (WindowShafts): strength where they leave the window and where they reach the floor.
 const SHAFT = { strength: 0.11, litEnough: 0.3 };   // FieldLightTuning.shaft_strength at the window, thinning to nothing on the floor; overlaps do not stack
 const MASK = 64;   // SunShadowBake.MASK: a window's opening mask, across and up
@@ -499,8 +501,9 @@ function sunBake(f, sun) {
     const rect = edgeKey(it.wall, it.face) in (f.edges || {}) ? strip({ ...c, face: it.face }, t0, t1) : it.face === 'se' ? [c.x * S, (c.y + 1) * S - t1 * S, S, (t1 - t0) * S] : [c.x * S + t0 * S, c.y * S, (t1 - t0) * S, S];
     const mask = WINDOW_FRAME_PATTERN ? shadedMask(f, it, openingMask(asset(it.asset))) : null;   // null: all glass
     const R = rows.get(it.uid), se = it.face === 'se', from = se ? rect[1] : rect[0], len = se ? rect[3] : rect[2], mid = from + len * -R.ends[0] / Math.max(0.0001, R.ends[1] - R.ends[0]);
-    const c0 = se ? [rect[0] + rect[2], mid] : [mid, rect[1] + rect[3]], h = R.half / T;   // the middle of the row, on the wall's room side; places run right to left on a sw face
-    panes.push({ x: (c0[0] - ox) / T, y: (c0[1] - oy) / T, hx: se ? 0 : -h, hy: se ? h : 0, from: se ? R.ends[0] : -R.ends[1], to: se ? R.ends[1] : -R.ends[0], bottom: it.v, top: it.v + vert, mask, mirror: !se });
+    const c0 = se ? [rect[0] + rect[2], mid] : [mid, rect[1] + rect[3]], h = (itemFront(f, it) ? -1 : 1) * R.half / T, turned = itemFront(f, it);   // the middle of the row, on the wall's room side; places run right to left on a sw face, the other way on a front wall
+    if (turned) c0[se ? 0 : 1] = rect[se ? 0 : 1];
+    panes.push({ x: (c0[0] - ox) / T, y: (c0[1] - oy) / T, hx: se ? 0 : -h, hy: se ? h : 0, from: se !== turned ? R.ends[0] : -R.ends[1], to: se !== turned ? R.ends[1] : -R.ends[0], bottom: it.v, top: it.v + vert, mask, mirror: se === turned });
   }
   // canvas_sun_bake: open sky by walking toward the sun; the light of a window by geometry (windowLight), then a walk up to it.
   const steps = Math.round(SHADOW.reach / T), L = FLOOR_LEVELS[f.key] || SHADOW.levels, vis = new Float32Array(W2 * H2 * 4), D = sun.dir, side = [-D[1], D[0]], fan = Math.tan(WINDOW_FAN.deg * Math.PI / 180), rise = sun.rise * T;
@@ -589,7 +592,7 @@ function sideEdge(c, side) {   // side: 'sw' | 'se' | 'ne' | 'nw' of cell c
 const stepSide = (dx, dy) => dx === 1 ? 'se' : dx === -1 ? 'nw' : dy === 1 ? 'sw' : 'ne';
 const edgeBetween = (f, c, dx, dy) => sideEdge(c, stepSide(dx, dy)) in (f.edges || {});
 // A wall with floor behind it stands between the camera and that floor: drawn see-through.
-const FRONT_ALPHA = 0.22;
+const FRONT_ALPHA = 0.22, FRONT_ITEM_ALPHA = 0.65, FRONT_WINDOW_ALPHA = 0.35;   // iso_projection.tres edge_front_*
 const isFrontWall = (f, k) => k in f.ground && !(k in f.walls);
 const edgeHeight = id => Math.max(0, dims(id).h - TH());
 const hasFace = (f, k, face) => edgeKey(k, face) in (f.edges || {}) || (k in f.walls && faceExposed(f, unkey(k), face));
@@ -775,7 +778,7 @@ function syncWallItem(f, it) {   // height step, anchor and mirror from the plac
     const w = windowBehind(f, it), v = w && sillV(w); it.v = v ?? Math.max(0, Math.round((+it.v || 0) / 2) * 2);
   } else it.t = anchorT(it.face, itSpan(it));
   if (isStanding(it)) { /* its height is set above */ }
-  else if (isDoorAsset(asset(it.asset))) { it.v = 0; delete it.level; }
+  else if (isDoorAsset(asset(it.asset))) { it.v = Math.max(0, Math.round(+it.raise || 0)); delete it.level; }   // raise: a door up at a landing of the outdoor stairs
   else {
     if (!WALL_LEVELS.some(l => l.id === it.level)) it.level = nearestLevel(f, it, +it.v || 0);
     if (spanHeight(f, it) > 0) it.v = levelV(f, it, it.level);   // with its wall gone it stays where it was
@@ -1150,6 +1153,19 @@ function segmentHitsRect(a, b, r) {
   }
   return t0 <= t1;
 }
+// Decks (2026-12-31): the landings and flights of the outdoor stairs, walked on up in the air. it.decks of a prop: [[x0, x1, y0, h0, y1, h1], …], plan units
+// from its feet, h = screen px above the ground. The small cells they are drawn over (FieldWalkArea._add_deck; one screen px up is one plan unit along -x and -y).
+function deckCells(f) {
+  const out = [];
+  for (const it of f.items) for (const d of it.decks || []) {
+    const p = screenToPlan(it.x, it.y), a = p.y + d[2] - d[3], b = p.y + d[4] - d[5];
+    for (let y = Math.floor(Math.min(a, b) / SUB); y < Math.ceil(Math.max(a, b) / SUB); y++) {
+      const t = ((y + 0.5) * SUB - a) / (b - a); if (t < 0 || t > 1) continue; const up = d[3] + (d[5] - d[3]) * t;
+      for (let x = Math.floor((p.x + d[0] - up) / SUB + 0.5); x < Math.floor((p.x + d[1] - up) / SUB + 0.5); x++) out.push({ x, y });
+    }
+  }
+  return out;
+}
 // The game's blockers on small cells (FieldWalkArea.blocker_rects) and whether the player's feet fit at a plan point.
 function footGrid(f, people) {
   const ground = shownGround(f); let cols = 1, rows = 1;   // the game's map ends where the ground ends
@@ -1163,6 +1179,7 @@ function footGrid(f, people) {
   }
   for (const it of f.items) if (asset(it.asset)?.kind === 'prop' && itemBlocks(it)) for (const c of footSubCells(it)) fill(c.x, c.y);
   for (const s of stairsOf(f)) if (stairsPicture(f, s)) for (const c of stairsCells(s)) for (let j = 0; j < FOOT_SUB; j++) for (let i = 0; i < FOOT_SUB; i++) fill(c.x * FOOT_SUB + i, c.y * FOOT_SUB + j);   // a real flight is walked up to, not over
+  for (const c of deckCells(f)) if (c.x >= 0 && c.y >= 0 && c.x < w && c.y < h && !(key({ x: Math.floor(c.x / FOOT_SUB), y: Math.floor(c.y / FOOT_SUB) }) in ground)) solid[c.y * w + c.x] = 0;
   // face walls: the strip inside the named cell (FieldEdgeWalls.strip); walking is also stopped just before it (closed)
   const strips = [], closed = [], S = PLAN_CELL, T = EDGE_THICKNESS;
   for (const ek of Object.keys(f.edges || {})) {
@@ -1197,6 +1214,7 @@ function walkInfo(f) {
   }
   const walk = new Set(), blocked = new Set();
   for (const k of Object.keys(ground)) { const c = planOfCell(unkey(k)); (!(k in f.walls) && !people.has(k) && fits(c.x, c.y) ? walk : blocked).add(k); }
+  for (const k of new Set(deckCells(f).map(c => key({ x: Math.floor(c.x / FOOT_SUB), y: Math.floor(c.y / FOOT_SUB) })))) { const c = planOfCell(unkey(k)); if (!(k in ground) && fits(c.x, c.y)) walk.add(k); }   // up on a landing
   for (const k of Object.keys(f.walls)) blocked.add(k);
   // The regions of a walkable cell: those of the route points around its centre.
   const regions = k => {
@@ -1667,10 +1685,10 @@ function draw() {
   // walls + items sorted by y (as Godot y-sort)
   const ws = [];
   for (const [k, id] of Object.entries(f.walls)) { const c = unkey(k), p = cellCenter(c.x, c.y); ws.push({ y: p.y, draw: () => drawTileImg(id, p.x, p.y), heights: g => drawTileHeights(g, f, k, p), wall: k }); }
-  for (const ek of Object.keys(f.edges || {})) { const e = unedge(ek); ws.push({ y: cellCenter(e.x, e.y).y + TH() / 4, draw: () => drawEdge(f, ek), heights: g => drawEdgeHeights(g, f, ek) }); }
+  for (const ek of Object.keys(f.edges || {})) { const e = unedge(ek); ws.push({ y: cellCenter(e.x, e.y).y + TH() / 4, draw: () => drawEdge(f, ek), heights: g => { if (!isFrontWall(f, e.k)) drawEdgeHeights(g, f, ek); } }); }   // a front wall is see-through: the light shown there is the floor's
   for (const it of f.items) {
     if (isWallItem(it)) { if (it.wall) { syncWallItem(f, it); const c = unkey(it.wall), on = edgeKey(it.wall, it.face) in (f.edges || {}); const wb = isStanding(it) && windowBehind(f, it), wy = wb ? cellCenter(unkey(wb.wall).x, unkey(wb.wall).y).y : -1e9;   // an upright one over the window behind it
-      ws.push({ y: Math.max(cellCenter(c.x, c.y).y, wy) + (on ? TH() / 4 : 0) + (isStanding(it) ? 0.002 : 0.001), draw: () => drawItem(it), heights: g => drawItemHeights(g, it), item: it }); } continue; }   // right after its wall block
+      ws.push({ y: Math.max(cellCenter(c.x, c.y).y, wy) + (on ? TH() / 4 : 0) + (isStanding(it) ? 0.002 : 0.001), draw: () => drawItem(it), heights: g => { if (!itemFront(f, it)) drawItemHeights(g, it); }, item: it }); } continue; }   // right after its wall block
     if (!itemInPhase(it)) continue;
     ws.push({ y: drawOrderY(it),   // a prop on another right after it
       draw: () => drawItem(it), heights: g => drawItemHeights(g, it), item: it });
@@ -1810,7 +1828,7 @@ function drawItem(it) {
   const ps = personSprite(it), im = ps ? sprImg(ps.fr) : img(it.asset), r = itemRect(it), wi = isWallItem(it);
   if (!im) { ctx.fillStyle = '#555'; ctx.fillRect(r.x, r.y, r.w || 20, r.h || 20); return; }
   const lost = wi && !wallItemOk(F(), it);   // its wall was erased or covered: it will not be exported
-  ctx.save(); if (lost) ctx.globalAlpha = 0.4; else if (wi && itemFront(F(), it)) ctx.globalAlpha = 0.65;
+  ctx.save(); if (lost) ctx.globalAlpha = 0.4; else if (wi && itemFront(F(), it)) ctx.globalAlpha = asset(it.asset)?.window && !isDoor(it) ? FRONT_WINDOW_ALPHA : FRONT_ITEM_ALPHA;
   if (ps ? ps.flip : it.flip) { ctx.translate(it.x, 0); ctx.scale(-1, 1); ctx.translate(-it.x, 0); }
   ctx.drawImage(im, r.x, r.y, r.w, r.h); ctx.restore();
   if (lost) { ctx.strokeStyle = '#ff6a5a'; ctx.lineWidth = 2 / view.s; ctx.strokeRect(r.x, r.y, r.w, r.h); }
@@ -1926,12 +1944,14 @@ function drawShafts(f, sun) {
   for (const it of f.items) {
     if (!isWallItem(it) || !asset(it.asset)?.window || !wallItemOk(f, it)) continue;
     const c = unkey(it.wall), { vert } = wallItemSize(it), [t0, t1] = openingT(it), S = PLAN_CELL;
-    const se = it.face === 'se', into = se ? [1, 0] : [0, 1]; if (sun.dir[0] * into[0] + sun.dir[1] * into[1] <= 0) continue;
+    const se = it.face === 'se', back = itemFront(f, it), sg = back ? -1 : 1, into = se ? [sg, 0] : [0, sg], shaded = sun.dir[0] * into[0] + sun.dir[1] * into[1] <= 0; if (shaded && back) continue;   // back: a front wall, its room behind it
     const half = (t0 + t1) / 2, front = se ? { x: c.x + 1, y: Math.floor(c.y + 1 - half) } : { x: Math.floor(c.x + half), y: c.y + 1 };   // in front of the window's middle
-    if (!(key(front) in f.ground)) continue;   // the window looks out of the map, not into a room
+    if (!back && !(key(front) in f.ground)) continue;   // the window looks out of the map, not into a room
     let gl = glassCanvas(asset(it.asset)); if (gl) gl = clearedGlass(f, it, gl);   // the window's glass glows in the sun's colour, even when a thing inside blocks its floor patch
-    if (gl) { const r0 = itemRect(it); ctx.save(); ctx.globalAlpha = WINDOW_GLOW; if (it.flip) { ctx.translate(it.x, 0); ctx.scale(-1, 1); ctx.translate(-it.x, 0); } ctx.drawImage(tintGlass(gl, sun.color), r0.x, r0.y, r0.w, r0.h); ctx.restore(); }
+    if (gl && !back) { const r0 = itemRect(it); ctx.save(); ctx.globalAlpha = shaded ? WINDOW_SKY : WINDOW_GLOW; if (it.flip) { ctx.translate(it.x, 0); ctx.scale(-1, 1); ctx.translate(-it.x, 0); } ctx.drawImage(tintGlass(gl, sun.color), r0.x, r0.y, r0.w, r0.h); ctx.restore(); }
+    if (shaded) continue;
     const a = se ? [(c.x + 1) * S, (c.y + 1) * S - t1 * S] : [c.x * S + t0 * S, (c.y + 1) * S], e = se ? [(c.x + 1) * S, (c.y + 1) * S - t0 * S] : [c.x * S + t1 * S, (c.y + 1) * S];
+    if (back) for (const q of [a, e]) q[se ? 0 : 1] -= SHADOW.texel;
     const land = (p, h) => { const d = Math.min(h / sun.rise, SHADOW.reach); return [p[0] + sun.dir[0] * d, p[1] + sun.dir[1] * d]; };
     // The fan (WindowShafts): wider to each side of the middle of the window's row, the farther from the window.
     const ends = shaftRows.get(it.uid)?.ends || [-1, 1];
@@ -1947,11 +1967,11 @@ function drawShafts(f, sun) {
     const glass = (WINDOW_FRAME_PATTERN && openingMask(asset(it.asset)) && maskPanes.get(glassKey(asset(it.asset)))) || [[0, 0, 1, 1]], sill = Math.min(...glass.map(q => q[1]));
     const pts = [scr(a, it.v + vert * sill), 0, 0, 0, scr(landFan(a, it.v, ends[0]), 0), scr(landFan(e, it.v, ends[1]), 0), scr(landFan(e, it.v + vert, ends[1]), 0), scr(landFan(a, it.v + vert, ends[0]), 0)];
     // WindowShafts._fading: from the window's lower edge to the farthest floor point, straight into the room; black adds nothing.
-    const depth = q => { const o = screenToPlan(q[0], q[1]); return se ? o.x : o.y; }, d0 = depth(pts[0]), d1 = Math.max(d0 + 1, ...pts.slice(4).map(depth)), gx = (se ? 1 : -1) * TH(), gy = TW();
+    const depth = q => { const o = screenToPlan(q[0], q[1]); return sg * (se ? o.x : o.y); }, d0 = depth(pts[0]), d1 = Math.max(d0 + 1, ...pts.slice(4).map(depth)), gx = sg * (se ? 1 : -1) * TH(), gy = sg * TW();
     const base = pts[0], along = depth([base[0] + gx, base[1] + gy]) - d0, grad = sc.createLinearGradient(base[0], base[1], base[0] + gx * (d1 - d0) / along, base[1] + gy * (d1 - d0) / along); grad.addColorStop(0, sun.color); grad.addColorStop(1, '#000'); sc.fillStyle = grad;
     // Only below the line of the lowest glass (WindowShafts._in_room): the frame keeps its own colour.
     const wide = 200 * PLAN_CELL; sc.save(); sc.beginPath();
-    (se ? [[d0, -wide], [d0 + wide, -wide], [d0 + wide, wide], [d0, wide]] : [[-wide, d0], [wide, d0], [wide, d0 + wide], [-wide, d0 + wide]]).forEach(([x, y], i) => { const q = planToScreen(x, y); if (i) sc.lineTo(q.x, q.y); else sc.moveTo(q.x, q.y); }); sc.closePath(); sc.clip();
+    (se ? [[d0, -wide], [d0 + wide, -wide], [d0 + wide, wide], [d0, wide]] : [[-wide, d0], [wide, d0], [wide, d0 + wide], [-wide, d0 + wide]]).map(q => se ? [sg * q[0], q[1]] : [q[0], sg * q[1]]).forEach(([x, y], i) => { const q = planToScreen(x, y); if (i) sc.lineTo(q.x, q.y); else sc.moveTo(q.x, q.y); }); sc.closePath(); sc.clip();
     for (const [u0, v0, u1, v1] of glass) {
       const q = []; for (const u of [u0, u1]) for (const v of [v0, v1]) { const f0 = [a[0] + (e[0] - a[0]) * u, a[1] + (e[1] - a[1]) * u], h = it.v + vert * v; q.push(scr(f0, h), scr(landFan(f0, h, ends[0] + (ends[1] - ends[0]) * u), 0)); }
       const hull = convexHull(q); sc.beginPath(); hull.forEach((p, i) => i ? sc.lineTo(p[0], p[1]) : sc.moveTo(p[0], p[1])); sc.closePath(); sc.fill();
@@ -1997,7 +2017,7 @@ function sunLayer(f, ws, sun, key) {
   const fg = floorLitBuf.getContext('2d'), lit = fg.createImageData(bw, bh);   // sunlit bare floor: where silhouettes may fall
   for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) {
     const i = (y * bw + x) * 4, h = hd[i + 3] ? hd[i] + 256 * hd[i + 2] : 0;
-    const mx = (x / k - view.ox) / view.s, my = (y / k - view.oy) / view.s, p = screenToPlan(mx, my + h), v = sunAt(b, p.x, p.y, h);
+    const mx = (x / k - view.ox) / view.s, my = (y / k - view.oy) / view.s, p = screenToPlan(mx, my + h), off = h > 0 ? 4 : 0, v = sunAt(b, p.x - sun.dir[0] * off, p.y - sun.dir[1] * off, h);   // off: canvas_sun_receive's off_wall
     out.data[i] = key[0] * v; out.data[i + 1] = key[1] * v; out.data[i + 2] = key[2] * v; out.data[i + 3] = 255;
     lit.data[i + 3] = h === 0 && !(hd[i + 3] && hd[i + 1] > 127) && v > SHADOW.keep + 0.5 * (1 - SHADOW.keep) ? 255 : 0;
   }
@@ -3101,6 +3121,7 @@ function doorPanelHTML(f, it) {
   }
   h += `<p class="note">${prob ? `<b style="color:#ffb3a8">⚠ ${esc(prob)}</b>` : `✓ ${esc(mapLabel(tm))}의 문 ${esc(it.target_door)}과 서로 이어졌어요`}. 문을 고르면 그 문도 이 문을 가리키게 바뀌어요.</p>`;
   h += `<div class="btns">${tm && doorRef(it.target_map, it.target_door) ? '<button data-act="gotoDoor">상대 문으로 가기 →</button>' : ''}</div>`;
+  h += `<div class="row"><span>바닥에서 높이</span><input type="number" data-it="raise" value="${+it.raise || 0}" step="2" min="0"></div><p class="note">보통 0이에요. 바깥 비상계단의 발판 앞 문처럼 공중에 있는 문만 올려요(화면 px).</p>`;
   h += `<div class="row"><span>도착 칸</span><div class="pair"><input type="number" data-door="ax" value="${cell ? cell.x : ''}" step="1"><input type="number" data-door="ay" value="${cell ? cell.y : ''}" step="1"></div></div>`;
   h += `<p class="note">상대 문으로 들어온 기자가 이 맵에서 서는 칸(문 앞 걸을 수 있는 칸). ${it.arrival ? `직접 정했어요 (자동이면 ${auto ? `${auto.x},${auto.y}` : '없음'}).` : '문이 붙은 벽면 바로 앞 칸으로 자동 계산해요.'} 내보내기: metadata/arrival = 그 칸 가운데의 평면 좌표${cell ? ` (${planOfCell(cell).x}, ${planOfCell(cell).y})` : ''}.</p>`;
   h += `<div class="btns">${it.arrival ? '<button data-act="doorAutoArrival">도착 칸 자동으로</button>' : ''}</div></div>`;
@@ -3306,6 +3327,7 @@ sBody.addEventListener('change', e => {
       it.id = nid; changed(); return;
     }
     if ((k === 'flip' || k === 'scale') && Array.isArray(it.footCells) && !it.footAt) it.footAt = { flip: !!it.flip, scale: it.scale || 1 };
+    if (k === 'raise') { it.raise = Math.max(0, Math.min(1200, Math.round(+t.value) || 0)); if (!it.raise) delete it.raise; changed(); return; }
     if (k === 'lift') { it.lift = Math.max(0, Math.min(400, Math.round(+t.value) || 0)); changed(); return; }   // the picture moves up or down; the floor point under it stays
     if (k === 'blocks') it.blocks = t.checked; else if (k === 'flip') it.flip = t.checked; else if (k === 'x' || k === 'y' || k === 'scale') it[k] = +t.value; else it[k] = k === 'id' ? slug(t.value) || it.id : t.value;
     changed(); return;
@@ -4024,6 +4046,7 @@ function sceneText(f) {
     out.push(`offset = Vector2(0, ${+(-a.h / 2 - lift / (+it.scale || 1)).toFixed(2)})`, `metadata/id = ${JSON.stringify(it.id)}`, `metadata/kind = ${JSON.stringify(a.kind)}`, `metadata/display_name = ${JSON.stringify(it.name)}`);
     if (a.kind === 'person') out.push(`metadata/facing = "${DIRS.includes(it.facing) ? it.facing : FACING_DEFAULT}"`);   // story-113
     if (a.kind === 'prop') out.push(`metadata/blocks = ${itemBlocks(it) ? 'true' : 'false'}`, `metadata/foot_cells = Array[Vector2i]([${sup ? '' : footOffsets(it).map(k => { const c = unkey(k); return `Vector2i(${c.x}, ${c.y})`; }).join(', ')}])`);   // story-117, 238
+    if (it.decks?.length) out.push(`metadata/decks = [${it.decks.map(d => `PackedFloat32Array(${d.join(', ')})`).join(', ')}]`);   // FieldWalkArea: walked on up in the air
     if (sup) out.push(`metadata/on = ${JSON.stringify(sup.id)}`, `metadata/lift = ${lift}`);
     if (a.kind === 'prop') out.push(...phaseMeta(it));
     out.push(`metadata/casts_shadow = ${castsShadow(a) && !sup ? 'true' : 'false'}`);   // SunShadowBake: props cast, people and props on another never
@@ -4081,7 +4104,7 @@ function readmeText() {
   L.push('## 좌표 규칙', `- 칸 (x, y)의 중심 = ((x−y)·${TW() / 2} + ${TW() / 2}, (x+y)·${TH() / 2} + ${TH() / 2}). Godot \`TileMapLayer.map_to_local\`과 같아요.`, '- Sprite2D의 position은 발 위치(이미지 아래 가운데). offset = (0, −높이/2).', '- 사물·인물 노드 metadata: id, kind(prop/person), display_name. 인물은 facing도.', '- 벽에 붙이는 물건(창문·간판 등) 노드: kind="wall_item", wall_cell(붙은 벽 칸), face(sw=왼쪽 아래 면, se=오른쪽 아래 면, se는 좌우반전), height(그림 아래 변의 바닥에서 높이 px), window(창문 여부). 벽 한 칸보다 넓은 그림은 span(차지하는 벽 칸 수)도 있고, wall_cell은 그중 가장 앞 칸(sw면 x가 가장 큰 칸, se면 y가 가장 큰 칸)이에요. position은 그림 가운데 아래 변이 벽면에 닿는 점. 게임은 이 그림을 그 벽 칸과 같이 그리고, 해가 드는 창문(se 면, 앞이 방 바닥, 벽 뒤가 바깥)으로 바닥에 햇빛을 눕혀요.', '');
   L.push('## 맵 종류: 층과 방 (story-118)', '- 루트 노드 metadata/map_kind = "floor" 또는 "room", metadata/floor_label = 맵 이름. 위·왼쪽으로 칸을 늘린 맵은 metadata/plan_offset(평면 px)도 있고, 게임은 층 데이터의 시작 위치를 이만큼 옮겨 써요(계단 노드의 좌표는 이미 옮긴 값이라 더하지 않아요). 방은 metadata/parent_floor = 속한 층 키(floorN)도 있어요. 방 키는 room_<영문>.', '- 문 노드(Sprite2D): metadata/kind = "door", id(맵 안에서 유일), target_map(상대 맵 키), target_door(상대 문 id), arrival(Vector2, 이 문으로 들어올 때 기자가 설 평면 좌표 = 문 앞 칸 가운데, 칸 (x, y) → ((x+0.5)·64, (y+0.5)·64)). 벽에 붙이는 물건과 같이 wall_cell·face·height도 있어요.', '');
   L.push('## 계단 (story-130)', '- 계단 노드(Node2D, World 아래, 그림 없음)의 position = 계단 칸 묶음 가운데의 화면 좌표. 계단 판 그림은 Ground 타일로 나가요. 계단은 기자의 길을 막지 않아요.', '- metadata: kind = "stairs", id(모든 맵에서 유일), display_name(이름표), is_up(화살표가 위인지), cells(Rect2i, 맨 위 칸 x, y와 가로·세로 칸 수), target_map(상대 맵 키), target_stairs(상대 계단 id), arrival(Vector2, 상대 계단에서 이 계단으로 온 기자가 설 평면 좌표 = 도착 칸 가운데). 이어지지 않은 계단은 target_map·target_stairs가 빈 글자예요.', '');
-  L.push('## 이동 영역 (story-117)', '- 걸을 수 있는 칸 = Ground에 타일이 있고 Walls에 타일이 없는 칸. 막는 물건 발밑과 인물(NPC)이 선 칸은 막혀요.', '- 물건 Sprite2D: metadata/blocks(bool, 기본 true), metadata/foot_cells(Array[Vector2i]). 작은 칸(평면 16px)으로 칠한 막는 모양이고, 발 위치가 든 작은 칸이 (0, 0)이에요. 빈 배열은 아무것도 막지 않아요.', '');
+  L.push('## 이동 영역 (story-117)', '- 걸을 수 있는 칸 = Ground에 타일이 있고 Walls에 타일이 없는 칸. 막는 물건 발밑과 인물(NPC)이 선 칸은 막혀요.', '- 물건 Sprite2D: metadata/blocks(bool, 기본 true), metadata/foot_cells(Array[Vector2i]). 작은 칸(평면 16px)으로 칠한 막는 모양이고, 발 위치가 든 작은 칸이 (0, 0)이에요. 빈 배열은 아무것도 막지 않아요.', '- metadata/decks(Array[PackedFloat32Array]): 공중에서 걷는 발판. [x0, x1, y0, h0, y1, h1] = 발 위치에서 잰 평면 px와 바닥에서의 높이(화면 px). 바닥 타일이 없어도 그 위를 걸어요(바깥 비상계단).', '');
   L.push('## 개발 세션에서 할 일', '- 지금 게임 필드(`src/field/`)는 이 씬을 아직 읽지 않아요. FieldData의 사각형 좌표 대신 이 씬을 그리도록 연결해야 해요.',  '- metadata/id를 기존 사물·인물 id(대사·증거 데이터)와 맞춰 연결하세요.', '');
   for (const f of P.floors) {
     L.push(`### ${f.name} (${f.key}${isRoom(f) ? `, 방 · 속한 층 ${f.parent}` : ''})`, `- 바닥 ${Object.keys(f.ground).length}칸, 벽 ${Object.keys(f.walls).length}칸`);
