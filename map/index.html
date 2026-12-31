@@ -248,7 +248,7 @@ const SUN_PHASES = [
 // (assets/data/field/field_light_skylight.tres). Keep in step.
 const SKY_PHASES = [
   { label: '1 · 09:00', azimuth: 52, elevation: 42, color: '#ffe3ad', energy: 1.8, lift: 1, dim: 0.9, day: '#87859c' },
-  { label: '2 · 12:30', azimuth: 62, elevation: 54, color: '#fff0c7', energy: 1.75, lift: 1, day: '#87859c' },
+  { label: '2 · 12:30', azimuth: 62, elevation: 54, color: '#fff0c7', energy: 1.75, lift: 1, tint: [1.1, 1.1, 1.1], day: '#87859c' },
   { label: '3 · 15:00', azimuth: 72, elevation: 24, color: '#ffa861', energy: 1.4, lift: 1, dim: 0.66, tint: [1, 0.94, 1.04], day: '#87859c' },
   { label: '4 · 18:00', azimuth: 72, elevation: 10, color: '#8ca6e6', energy: 0, lift: 0, dim: 0.9, tint: [0.85, 1.1, 1.5] },
 ];
@@ -258,17 +258,17 @@ const SKYLIGHT = { strip: [0, 7.6] };
 const OPEN_SKY = new Set(['room_mall_front']);   // no roof and no glass over it: the street (field_light_street.tres)
 const FLOOR_LOOKS = { floor1: [
   { label: '1 · 09:00', azimuth: 56, elevation: 27, color: '#ffe3ad', energy: 1.45, lift: 1, day: '#8a828c' },
-  { label: '2 · 12:30', azimuth: 66, elevation: 34, color: '#fff0c7', energy: 1.45, lift: 1, day: '#8a828c' },
+  { label: '2 · 12:30', azimuth: 66, elevation: 34, color: '#fff0c7', energy: 1.45, lift: 1, tint: [1.1, 1.1, 1.1], day: '#8a828c' },
   { label: '3 · 15:00', azimuth: 74, elevation: 17, color: '#ffa861', energy: 1.5, lift: 1, dim: 0.8, tint: [1, 0.94, 1.04], day: '#8a828c' },
   { label: '4 · 18:00', azimuth: 72, elevation: 10, color: '#8ca6e6', energy: 0, lift: 0, dim: 0.8, tint: [0.98, 1, 1.25] },
 ], floor2: [
   { label: '1 · 09:00', azimuth: 56, elevation: 30, color: '#ffe3ad', energy: 1.55, lift: 1, dim: 0.95, day: '#8c8b9c' },
-  { label: '2 · 12:30', azimuth: 66, elevation: 38, color: '#fff0c7', energy: 1.55, lift: 1, day: '#8c8b9c' },
+  { label: '2 · 12:30', azimuth: 66, elevation: 38, color: '#fff0c7', energy: 1.55, lift: 1, tint: [1.1, 1.1, 1.1], day: '#8c8b9c' },
   { label: '3 · 15:00', azimuth: 74, elevation: 18, color: '#ffa861', energy: 1.5, lift: 1, dim: 0.68, tint: [1, 0.94, 1.04], day: '#8c8b9c' },
   { label: '4 · 18:00', azimuth: 72, elevation: 10, color: '#8ca6e6', energy: 0, lift: 0, dim: 0.9, tint: [0.95, 1.1, 1.4] },
 ], room_mall_front: [
   { label: '1 · 09:00', azimuth: 222, elevation: 34, color: '#ffe3ad', energy: 1.1, lift: 1, day: '#666b80' },
-  { label: '2 · 12:30', azimuth: 240, elevation: 46, color: '#fff0c7', energy: 1.05, lift: 1, day: '#666b80' },
+  { label: '2 · 12:30', azimuth: 240, elevation: 46, color: '#fff0c7', energy: 1.05, lift: 1, tint: [1.1, 1.1, 1.1], day: '#666b80' },
   { label: '3 · 15:00', azimuth: 254, elevation: 20, color: '#ffa861', energy: 1.1, lift: 1, dim: 0.8, tint: [1, 0.94, 1.04], day: '#a8abbf' },
   { label: '4 · 18:00', azimuth: 252, elevation: 10, color: '#8ca6e6', energy: 0, lift: 0, dim: 0.68, tint: [0.98, 1, 1.25] },
 ], room_room_cafe: [
