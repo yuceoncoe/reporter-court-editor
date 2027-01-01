@@ -6990,6 +6990,54 @@
     ]);
   }
 
+  // 증거마다 한 줄인 칸 하나(글과 흔들림 체크). 줄 번호가 증거 목록의 순서예요
+  function clueLineCell(st, prop, count, idx, placeholder) {
+    const file = state.data.court.file;
+    const orig = st[prop] || [];
+    const ta = el("textarea", { class: "field-input", rows: 2, placeholder, style: "font-size:12px;" });
+    ta.dataset.fkey = `${editKey(file, st.sub_id, prop)}|${idx}`;
+    ta.value = (getFieldValue(file, st.sub_id, prop, orig) || [])[idx] || "";
+    ta.addEventListener("change", () => {
+      // 표를 그린 뒤 다른 칸을 고쳤을 수 있으니 지금 값에서 시작해요
+      const next = [...getFieldValue(file, st.sub_id, prop, orig)];
+      while (next.length < count) next.push("");
+      next[idx] = ta.value;
+      setFieldValue(file, st.sub_id, prop, next, orig, "string_array", "Array[String]");
+    });
+    const shakeProp = `${prop}_shake`;
+    const origMarks = st[shakeProp] || [];
+    const marksNow = () => getFieldValue(file, st.sub_id, shakeProp, origMarks);
+    const shakeCheck = createShakeCheck(`${editKey(file, st.sub_id, shakeProp)}|${idx}`, marksNow().includes(idx), (on) => {
+      const others = marksNow().filter((i) => i !== idx);
+      setFieldValue(file, st.sub_id, shakeProp, (on ? [...others, idx] : others).sort((a, b) => a - b), origMarks, "int_array");
+    });
+    return [ta, shakeCheck];
+  }
+
+  // 증거 목록이 바뀌면 증거마다 적은 줄도 그 증거를 따라가요. prev는 바뀌기 전 목록
+  function realignClueLines(st, listProp, prev, props) {
+    const file = state.data.court.file;
+    const origIds = st[listProp] || [];
+    const next = getFieldValue(file, st.sub_id, listProp, origIds) || [];
+    for (const prop of props) {
+      const orig = st[prop] || [];
+      const cur = getFieldValue(file, st.sub_id, prop, orig) || [];
+      const shakeProp = `${prop}_shake`;
+      const origMarks = st[shakeProp] || [];
+      const marks = getFieldValue(file, st.sub_id, shakeProp, origMarks);
+      if (!cur.length && !orig.length) continue;
+      const from = next.map((id, i) => {
+        const at = prev.indexOf(id);
+        // 그 자리에서 다른 증거로 바꾼 것이면 글을 남겨 고쳐 쓰게 해요
+        return at >= 0 ? at : next.length === prev.length && !next.includes(prev[i]) ? i : -1;
+      });
+      const moved = from.map((at, i) => (at >= 0 ? cur[at] || "" : orig[origIds.indexOf(next[i])] || ""));
+      const shakes = from.flatMap((at, i) => ((at >= 0 ? marks.includes(at) : origMarks.includes(origIds.indexOf(next[i]))) ? [i] : []));
+      setFieldValue(file, st.sub_id, prop, moved, orig, "string_array", "Array[String]");
+      setFieldValue(file, st.sub_id, shakeProp, shakes, origMarks, "int_array");
+    }
+  }
+
   function renderCourtTab() {
     const court = state.data.court;
     const frag = document.createDocumentFragment();
@@ -7028,6 +7076,9 @@
                 call_reason_line: "",
                 testimony_text: "",
                 prosecutor_line_broken: "",
+                evidence_lines: [],
+                optional_evidence_lines: [],
+                fallback_evidence_lines: [],
                 missing_lines: [],
                 has_missing_lines: false,
                 prosecutor_line_standing: "",
@@ -7068,6 +7119,9 @@
           st.link_line,
           st.testimony_text,
           st.prosecutor_line_broken,
+          st.evidence_lines,
+          st.optional_evidence_lines,
+          st.fallback_evidence_lines,
           st.prosecutor_line_standing,
           st.correct_line,
           st.wrong_line,
@@ -7119,6 +7173,9 @@
         const curWitness = getFieldValue(court.file, st.sub_id, "witness_name", st.witness_name);
         const curClues = getFieldValue(court.file, st.sub_id, "correct_clue_ids", st.correct_clue_ids);
         const curKeyWitness = Boolean(getFieldValue(court.file, st.sub_id, "is_key_witness", Boolean(st.is_key_witness)));
+        const correctIds = [...(curClues || [])];
+        const optionalIds = [...(getFieldValue(court.file, st.sub_id, "optional_clue_ids", st.optional_clue_ids || []) || [])];
+        const waitsForStage = Number(getFieldValue(court.file, st.sub_id, "requires_broken_stage", st.requires_broken_stage ?? -1)) >= 0;
         const kwCb = el("input", { type: "checkbox", checked: curKeyWitness });
         kwCb.addEventListener("change", () => {
           setFieldValue(court.file, st.sub_id, "is_key_witness", kwCb.checked, Boolean(st.is_key_witness), "bool");
@@ -7176,7 +7233,10 @@
               prop: "correct_clue_ids",
               label: "이 증언을 무너뜨리는 증거 (correct_clue_ids)",
               original: st.correct_clue_ids,
-              onAfterChange: () => renderWorkspace(),
+              onAfterChange: () => {
+                realignClueLines(st, "correct_clue_ids", correctIds, ["evidence_lines", "fallback_evidence_lines", "missing_lines", "missing_wrong_lines", "fallback_missing_lines"]);
+                renderWorkspace();
+              },
             }),
             createEvidenceListField({
               file: court.file,
@@ -7184,6 +7244,10 @@
               prop: "optional_clue_ids",
               label: "없어도 무너지는 증거 — 냈으면 위 증거 뒤에 발동해요. 안 냈으면 카드만 '미제출'이에요 (optional_clue_ids)",
               original: st.optional_clue_ids || [],
+              onAfterChange: () => {
+                realignClueLines(st, "optional_clue_ids", optionalIds, ["optional_evidence_lines"]);
+                renderWorkspace();
+              },
             }),
             ...(st.evolutions || []).map((ev) => renderEvolutionBlock(st, ev)),
             curKeyWitness ? renderConfessionWarning() : null,
@@ -7203,11 +7267,34 @@
               original: st.testimony_text,
               shake: Boolean(st.testimony_text_shake),
             }),
+            correctIds.length + optionalIds.length === 0 ? null : el("div", { class: "sub-block", style: "background:#faf6ee;" }, [
+              el("div", { class: "field-label", style: "margin-bottom:4px;", text: "증거를 꺼낼 때 검사의 말 (증거마다 한 줄)" }),
+              el("div", { style: "font-size:12px; color:var(--ink-muted); margin-bottom:6px;", text: "플레이어가 낸 증거만 위에서부터 하나씩 나와요. 이 말이 끝나면 그 증거가 터지고 목록에서 사라져요. 다른 증거가 빠져도 자연스럽게 ‘이어서’, ‘마지막으로’ 같은 말은 쓰지 마세요." }),
+              el("table", { class: "clue-matrix-table" }, [
+                el("thead", {}, [el("tr", {}, [
+                  el("th", { text: "증거" }),
+                  el("th", { text: "검사의 말" }),
+                  waitsForStage ? el("th", { text: "먼저 무너져야 할 증언이 버텼을 때 (비우면 왼쪽 말)" }) : null,
+                ])]),
+                el("tbody", {}, [
+                  ...correctIds.map((cid, idx) => el("tr", {}, [
+                    el("td", {}, [el("span", { class: "tag", text: evidenceNames([cid]), title: cid })]),
+                    el("td", {}, clueLineCell(st, "evidence_lines", correctIds.length, idx, "이 증거를 꺼내며 하는 말")),
+                    waitsForStage ? el("td", {}, clueLineCell(st, "fallback_evidence_lines", correctIds.length, idx, "앞 증언이 버텼을 때 대신할 말")) : null,
+                  ])),
+                  ...optionalIds.map((cid, idx) => el("tr", {}, [
+                    el("td", {}, [el("span", { class: "tag", text: evidenceNames([cid]), title: cid })]),
+                    el("td", {}, clueLineCell(st, "optional_evidence_lines", optionalIds.length, idx, "이 증거를 꺼내며 하는 말")),
+                    waitsForStage ? el("td", { text: "왼쪽과 같아요" }) : null,
+                  ])),
+                ]),
+              ]),
+            ]),
             createTextField({
               file: court.file,
               section: st.sub_id,
               prop: "prosecutor_line_broken",
-              label: "검사의 반박 — 증거가 다 있을 때 (prosecutor_line_broken)",
+              label: "증거를 다 꺼낸 뒤 검사의 마무리 말 — 비워 두면 안 나와요 (prosecutor_line_broken)",
               original: st.prosecutor_line_broken,
               shake: Boolean(st.prosecutor_line_broken_shake),
               limit: LIMITS.description,
@@ -7232,7 +7319,7 @@
               file: court.file,
               section: st.sub_id,
               prop: "fallback_prosecutor_line_broken",
-              label: "증거는 다 있는데 먼저 무너져야 할 증언이 버텼을 때 검사의 말 (fallback_prosecutor_line_broken)",
+              label: "증거는 다 있는데 먼저 무너져야 할 증언이 버텼을 때의 마무리 말 — 비워 두면 위 마무리 말 (fallback_prosecutor_line_broken)",
               original: st.fallback_prosecutor_line_broken || "",
               shake: Boolean(st.fallback_prosecutor_line_broken_shake),
               limit: LIMITS.description,
@@ -7248,32 +7335,6 @@
             (() => {
               const clueIds = [...getFieldValue(court.file, st.sub_id, "correct_clue_ids", st.correct_clue_ids || [])];
               if (clueIds.length === 0) return null;
-              const origMiss = st.missing_lines || [];
-              const origMissWrong = st.missing_wrong_lines || [];
-              const origFbMiss = st.fallback_missing_lines || [];
-              const curMiss = [...getFieldValue(court.file, st.sub_id, "missing_lines", origMiss)];
-              const curMissWrong = [...getFieldValue(court.file, st.sub_id, "missing_wrong_lines", origMissWrong)];
-              const curFbMiss = [...getFieldValue(court.file, st.sub_id, "fallback_missing_lines", origFbMiss)];
-              // 표를 그린 뒤 다른 칸을 고쳤을 수 있으니 지금 값에서 시작해요
-              const setArrAt = (prop, orig, idx, val) => {
-                const next = [...getFieldValue(court.file, st.sub_id, prop, orig)];
-                while (next.length < clueIds.length) next.push("");
-                next[idx] = val;
-                setFieldValue(court.file, st.sub_id, prop, next, orig, "string_array", "Array[String]");
-              };
-              const makeCellInput = (prop, arr, orig, idx, ph) => {
-                const ta = el("textarea", { class: "field-input", rows: 2, placeholder: ph, style: "font-size:12px;" });
-                ta.value = arr[idx] || "";
-                ta.addEventListener("change", () => setArrAt(prop, orig, idx, ta.value));
-                const shakeProp = `${prop}_shake`;
-                const origMarks = st[shakeProp] || [];
-                const marksNow = () => getFieldValue(court.file, st.sub_id, shakeProp, origMarks);
-                const shakeCheck = createShakeCheck(`${editKey(court.file, st.sub_id, shakeProp)}|${idx}`, marksNow().includes(idx), (on) => {
-                  const others = marksNow().filter((i) => i !== idx);
-                  setFieldValue(court.file, st.sub_id, shakeProp, (on ? [...others, idx] : others).sort((a, b) => a - b), origMarks, "int_array");
-                });
-                return [ta, shakeCheck];
-              };
               return el("div", { class: "sub-block", style: "background:#faf6ee;" }, [
                 el("div", { class: "field-label", style: "margin-bottom:4px;", text: "증거가 빠졌을 때의 대사 (증거마다 한 줄)" }),
                 el("table", { class: "clue-matrix-table" }, [
@@ -7288,9 +7349,9 @@
                   el("tbody", {}, clueIds.map((cid, idx) =>
                     el("tr", {}, [
                       el("td", {}, [el("span", { class: "tag tag-id", text: `#${idx} ${cid}` })]),
-                      el("td", {}, makeCellInput("missing_lines", curMiss, origMiss, idx, "이 증거가 없을 때 검사의 말")),
-                      el("td", {}, makeCellInput("missing_wrong_lines", curMissWrong, origMissWrong, idx, "이 증거가 없을 때 증인의 반박")),
-                      el("td", {}, makeCellInput("fallback_missing_lines", curFbMiss, origFbMiss, idx, "앞 증언이 버텼을 때 대신할 말")),
+                      el("td", {}, clueLineCell(st, "missing_lines", clueIds.length, idx, "이 증거가 없을 때 검사의 말")),
+                      el("td", {}, clueLineCell(st, "missing_wrong_lines", clueIds.length, idx, "이 증거가 없을 때 증인의 반박")),
+                      el("td", {}, clueLineCell(st, "fallback_missing_lines", clueIds.length, idx, "앞 증언이 버텼을 때 대신할 말")),
                     ])
                   )),
                 ]),
@@ -9054,8 +9115,6 @@
     frag.appendChild(el("div", { class: "card", style: "background:#faf6ee;" }, [
       el("div", { class: "card-body" }, [
         createNumberField({ file: ms.file, section: "__resource__", prop: "blanks_per_paragraph", label: "문단당 빈칸 수 (blanks_per_paragraph)", original: ms.blanks_per_paragraph ?? 3, min: 1, max: 6 }),
-        createTextField({ file: ms.file, section: "__resource__", prop: "wrong_count_text", label: "[기록 확인] 틀린 칸이 있을 때 — {n} 자리에 개수가 들어가요 (wrong_count_text)", original: ms.wrong_count_text, multiline: false }),
-        createTextField({ file: ms.file, section: "__resource__", prop: "no_wrong_text", label: "[기록 확인] 틀린 칸이 없을 때 (no_wrong_text)", original: ms.no_wrong_text, multiline: false }),
         createTextField({ file: ms.file, section: "__resource__", prop: "look_around_text", label: "현장으로 돌아가는 버튼 (look_around_text)", original: ms.look_around_text, multiline: false }),
         createTextField({ file: ms.file, section: "__resource__", prop: "next_text", label: "다음 시간대로 가는 버튼 — 빈칸을 다 채우면 켜져요 (next_text)", original: ms.next_text, multiline: false }),
       ]),
@@ -10300,12 +10359,20 @@
       for (const [prop, name] of [
         ["witness_name", "증인 이름"],
         ["testimony_text", "증인 증언"],
-        ["prosecutor_line_broken", "검사의 반박"],
         ["prosecutor_line_standing", "증거가 부족할 때 검사의 말"],
         ["correct_line", "증인이 무너질 때 하는 말"],
         ["wrong_line", "증인이 버틸 때 하는 말"],
       ]) {
         text(court.file, st.sub_id, prop, st[prop], name, where, nav);
+      }
+      for (const [list, prop] of [["correct_clue_ids", "evidence_lines"], ["optional_clue_ids", "optional_evidence_lines"]]) {
+        const said = get(court.file, st.sub_id, prop, st[prop] || []) || [];
+        (get(court.file, st.sub_id, list, st[list] || []) || []).forEach((id, i) => {
+          const key = `${editKey(court.file, st.sub_id, prop)}|${i}`;
+          const name = `“${evidenceNames([id])}” 증거를 꺼낼 때 검사의 말`;
+          if (visit) visit(key, name, where, nav, said[i]);
+          if (blank(said[i])) add(key, name, where, nav);
+        });
       }
       for (const ev of st.evolutions || []) {
         for (const [prop, name] of [
@@ -10360,8 +10427,6 @@
     const ms = d.manuscript;
     if (ms && ms.exists) {
       const nav = at("manuscript");
-      text(ms.file, "__resource__", "wrong_count_text", ms.wrong_count_text, "틀린 칸 개수 문구", "원고지", nav);
-      text(ms.file, "__resource__", "no_wrong_text", ms.no_wrong_text, "틀린 칸 없음 문구", "원고지", nav);
       text(ms.file, "__resource__", "look_around_text", ms.look_around_text, "현장으로 돌아가는 버튼", "원고지", nav);
       text(ms.file, "__resource__", "next_text", ms.next_text, "다음 시간대 버튼", "원고지", nav);
       for (const para of ms.paragraphs) {

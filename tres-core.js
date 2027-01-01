@@ -1192,6 +1192,9 @@ window.TresCore = (() => {
           testimony_text: sec.getString("testimony_text"),
           prosecutor_line_broken: sec.getString("prosecutor_line_broken"),
           fallback_prosecutor_line_broken: sec.getString("fallback_prosecutor_line_broken"),
+          evidence_lines: sec.getStringArray("evidence_lines")[0],
+          optional_evidence_lines: sec.getStringArray("optional_evidence_lines")[0],
+          fallback_evidence_lines: sec.getStringArray("fallback_evidence_lines")[0],
           missing_lines: sec.getStringArray("missing_lines")[0],
           has_missing_lines: sec.getRaw("missing_lines") !== null,
           missing_wrong_lines: sec.getStringArray("missing_wrong_lines")[0],
@@ -1221,7 +1224,7 @@ window.TresCore = (() => {
             })
             .filter(Boolean),
           ...sec.getShakeFlags("fallback_wrong_line", "call_reason_line", "link_line", "testimony_text", "prosecutor_line_broken", "fallback_prosecutor_line_broken", "prosecutor_line_standing", "correct_line", "wrong_line"),
-          ...sec.getShakeLines("missing_lines", "missing_wrong_lines", "fallback_missing_lines"),
+          ...sec.getShakeLines("evidence_lines", "optional_evidence_lines", "fallback_evidence_lines", "missing_lines", "missing_wrong_lines", "fallback_missing_lines"),
         });
       });
 
@@ -1371,14 +1374,12 @@ window.TresCore = (() => {
       msCandidates.find((p) => (fileMap.get(p) || "").includes('script_class="ManuscriptData"')) ||
       msCandidates[0] ||
       "assets/data/manuscript/eunha_manuscript.tres";
-    const manuscript = { file: msRel, exists: false, blanks_per_paragraph: 3, wrong_count_text: "틀린 칸이 {n}개 있다.", no_wrong_text: "틀린 칸이 없다.", look_around_text: "", next_text: "", paragraphs: [] };
+    const manuscript = { file: msRel, exists: false, blanks_per_paragraph: 3, look_around_text: "", next_text: "", paragraphs: [] };
     const msDoc = getDoc(msRel);
     if (msDoc) {
       manuscript.exists = true;
       const res = msDoc.getResource();
       manuscript.blanks_per_paragraph = res.getInt("blanks_per_paragraph", 3);
-      manuscript.wrong_count_text = res.getString("wrong_count_text", "틀린 칸이 {n}개 있다.");
-      manuscript.no_wrong_text = res.getString("no_wrong_text", "틀린 칸이 없다.");
       manuscript.look_around_text = res.getString("look_around_text");
       manuscript.next_text = res.getString("next_text");
       manuscript.paragraphs = parseGdSubRefs(res.getRaw("paragraphs"))
@@ -1637,6 +1638,7 @@ window.TresCore = (() => {
     for (const st of court.stages) {
       for (const k of [
         "witness_name", "testimony_text", "prosecutor_line_broken", "fallback_prosecutor_line_broken",
+        "evidence_lines", "optional_evidence_lines", "fallback_evidence_lines",
         "missing_lines", "missing_wrong_lines", "fallback_missing_lines",
         "prosecutor_line_standing", "correct_line", "wrong_line", "call_reason_line", "link_line",
         "fallback_wrong_line",
@@ -1676,7 +1678,7 @@ window.TresCore = (() => {
       }
     }
     if (manuscript.exists) {
-      for (const k of ["wrong_count_text", "no_wrong_text", "look_around_text", "next_text"]) mark(manuscript.file, "__resource__", k);
+      for (const k of ["look_around_text", "next_text"]) mark(manuscript.file, "__resource__", k);
       for (const para of manuscript.paragraphs) {
         mark(manuscript.file, para.sub_id, "template");
         for (const ch of para.chips) mark(manuscript.file, ch.sub_id, "text");
@@ -3167,10 +3169,13 @@ window.TresCore = (() => {
       add("법정", court.file, st.sub_id, "witness_name", "", `${stl} 증인명`, st.witness_name);
       if (st.call_reason_line) add("법정", court.file, st.sub_id, "call_reason_line", "", `${stl} 증언 전 한마디`, st.call_reason_line);
       add("법정", court.file, st.sub_id, "testimony_text", "", `${stl} 증언`, st.testimony_text);
-      add("법정", court.file, st.sub_id, "prosecutor_line_broken", "", `${stl} 검사반박(성공)`, st.prosecutor_line_broken);
+      for (const [prop, label] of [["evidence_lines", "증거 꺼내는 말"], ["optional_evidence_lines", "없어도 되는 증거 꺼내는 말"], ["fallback_evidence_lines", "증거 꺼내는 말(대체)"]]) {
+        st[prop].forEach((l, i) => add("법정", court.file, st.sub_id, prop, String(i), `${stl} ${label}[${i + 1}]`, l, "string_array", "Array[String]"));
+      }
+      if (st.prosecutor_line_broken) add("법정", court.file, st.sub_id, "prosecutor_line_broken", "", `${stl} 검사 마무리 말`, st.prosecutor_line_broken);
       st.missing_lines.forEach((l, i) => add("법정", court.file, st.sub_id, "missing_lines", String(i), `${stl} 검사부족[${i + 1}]`, l, "string_array", "Array[String]"));
       (st.missing_wrong_lines || []).forEach((l, i) => add("법정", court.file, st.sub_id, "missing_wrong_lines", String(i), `${stl} 부족시증인반박[${i + 1}]`, l, "string_array", "Array[String]"));
-      if (st.fallback_prosecutor_line_broken) add("법정", court.file, st.sub_id, "fallback_prosecutor_line_broken", "", `${stl} 검사반박(대체)`, st.fallback_prosecutor_line_broken);
+      if (st.fallback_prosecutor_line_broken) add("법정", court.file, st.sub_id, "fallback_prosecutor_line_broken", "", `${stl} 검사 마무리 말(대체)`, st.fallback_prosecutor_line_broken);
       (st.fallback_missing_lines || []).forEach((l, i) => add("법정", court.file, st.sub_id, "fallback_missing_lines", String(i), `${stl} 검사부족대체[${i + 1}]`, l, "string_array", "Array[String]"));
       if (st.fallback_wrong_line) add("법정", court.file, st.sub_id, "fallback_wrong_line", "", `${stl} 증인반박(대체)`, st.fallback_wrong_line);
       add("법정", court.file, st.sub_id, "prosecutor_line_standing", "", `${stl} 검사실패`, st.prosecutor_line_standing);
@@ -3210,8 +3215,6 @@ window.TresCore = (() => {
     }
     if (data.manuscript && data.manuscript.exists) {
       const ms = data.manuscript;
-      add("원고지", ms.file, "__resource__", "wrong_count_text", "", "원고지 틀린 칸 개수 문구", ms.wrong_count_text);
-      add("원고지", ms.file, "__resource__", "no_wrong_text", "", "원고지 틀린 칸 없음 문구", ms.no_wrong_text);
       add("원고지", ms.file, "__resource__", "look_around_text", "", "원고지 화면의 현장으로 돌아가는 버튼", ms.look_around_text);
       add("원고지", ms.file, "__resource__", "next_text", "", "원고지 화면의 다음 시간대 버튼", ms.next_text);
       for (const para of ms.paragraphs) {
