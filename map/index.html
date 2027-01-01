@@ -62,6 +62,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
 .tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-bottom:10px}
 .tabs button{padding-left:4px;padding-right:4px;word-break:keep-all}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:8px}
+.pal input[type=search]{width:100%;margin:4px 0 8px;padding:9px 10px;border-radius:8px;border:1px solid var(--line);background:var(--ink);color:inherit;font:inherit;color-scheme:dark}.paljump{display:flex;flex-wrap:wrap;gap:6px}.paljump button{padding:5px 9px;font-size:12px;min-height:0}
 .grouphead{font-size:12.5px;font-weight:700;margin:12px 0 6px}
 .uploadrow{margin-top:8px}
 .asset{position:relative;background:var(--ink);border:2px solid var(--line);border-radius:10px;padding:6px 4px 4px;display:flex;flex-direction:column;align-items:center;gap:3px;cursor:pointer;min-height:96px}
@@ -692,6 +693,21 @@ function drawEdge(f, ek) {
 function drawEdgeHeights(g, f, ek) {
   const e = unedge(ek); if (isFrontWall(f, e.k)) return;   // see-through: the floor behind keeps its own light
   const H = edgeHeight(f.edges[ek]); g.save(); edgeFacePath(g, e, e.face, H); g.clip(); drawTileHeights(g, f, e.k, cellCenter(e.x, e.y), f.edges[ek], H); g.restore();
+}
+// Where each edge wall comes in the drawing order. A front wall is drawn cell by cell, and a thing standing
+// close behind it reaches over cells farther back than its own feet: those cells still go after it, else it
+// seems to come through the wall (the game compares the wall's line itself, field_scene.gd _ordered_by_overlap).
+function edgeOrders(f) {
+  const things = f.items.filter(it => !isWallItem(it) && itemInPhase(it)).map(it => ({ r: itemRect(it), p: screenToPlan(it.x, it.y), y: drawOrderY(it) })), seen = {};
+  return ek => {
+    if (ek in seen) return seen[ek];
+    const e = unedge(ek), L = faceLine(e, e.face), x0 = Math.min(L.x0, L.x0 + L.dx), x1 = Math.max(L.x0, L.x0 + L.dx); let y = cellCenter(e.x, e.y).y + TH() / 4;
+    if (isFrontWall(f, e.k)) for (const t of things) {
+      const behind = e.face === 'sw' ? t.p.y <= (e.y + 1) * PLAN_CELL : t.p.x <= (e.x + 1) * PLAN_CELL;
+      if (behind && t.y >= y && t.r.x < x1 && t.r.x + t.r.w > x0) y = t.y + 0.0005;
+    }
+    return seen[ek] = y;
+  };
 }
 function outlineEdge(ek, color, lw) { const e = unedge(ek), L = faceLine(e, e.face); ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.beginPath(); ctx.moveTo(L.x0, L.y0); ctx.lineTo(L.x0 + L.dx, L.y0 + L.dy); ctx.stroke(); }
 // Block walls -> edge walls: each block side that touches floor becomes a wall on that side (the same face,
@@ -1683,12 +1699,12 @@ function draw() {
     ctx.stroke();
   }
   // walls + items sorted by y (as Godot y-sort)
-  const ws = [];
+  const ws = [], order = edgeOrders(f);
   for (const [k, id] of Object.entries(f.walls)) { const c = unkey(k), p = cellCenter(c.x, c.y); ws.push({ y: p.y, draw: () => drawTileImg(id, p.x, p.y), heights: g => drawTileHeights(g, f, k, p), wall: k }); }
-  for (const ek of Object.keys(f.edges || {})) { const e = unedge(ek); ws.push({ y: cellCenter(e.x, e.y).y + TH() / 4, draw: () => drawEdge(f, ek), heights: g => { if (!isFrontWall(f, e.k)) drawEdgeHeights(g, f, ek); } }); }   // a front wall is see-through: the light shown there is the floor's
+  for (const ek of Object.keys(f.edges || {})) { const e = unedge(ek); ws.push({ y: order(ek), draw: () => drawEdge(f, ek), heights: g => { if (!isFrontWall(f, e.k)) drawEdgeHeights(g, f, ek); } }); }   // a front wall is see-through: the light shown there is the floor's
   for (const it of f.items) {
-    if (isWallItem(it)) { if (it.wall) { syncWallItem(f, it); const c = unkey(it.wall), on = edgeKey(it.wall, it.face) in (f.edges || {}); const wb = isStanding(it) && windowBehind(f, it), wy = wb ? cellCenter(unkey(wb.wall).x, unkey(wb.wall).y).y : -1e9;   // an upright one over the window behind it
-      ws.push({ y: Math.max(cellCenter(c.x, c.y).y, wy) + (on ? TH() / 4 : 0) + (isStanding(it) ? 0.002 : 0.001), draw: () => drawItem(it), heights: g => { if (!itemFront(f, it)) drawItemHeights(g, it); }, item: it }); } continue; }   // right after its wall block
+    if (isWallItem(it)) { if (it.wall) { syncWallItem(f, it); const c = unkey(it.wall), on = edgeKey(it.wall, it.face) in (f.edges || {}); const wb = isStanding(it) && windowBehind(f, it), wy = wb ? cellCenter(unkey(wb.wall).x, unkey(wb.wall).y).y : -1e9, fy = on && itemFront(f, it) ? Math.max(...itemKeys(it).map(k => edgeKey(k, it.face)).filter(ek => ek in f.edges).map(order)) : -1e9;   // an upright one over the window behind it
+      ws.push({ y: Math.max(Math.max(cellCenter(c.x, c.y).y, wy) + (on ? TH() / 4 : 0), fy) + (isStanding(it) ? 0.002 : 0.001), draw: () => drawItem(it), heights: g => { if (!itemFront(f, it)) drawItemHeights(g, it); }, item: it }); } continue; }   // right after its wall block
     if (!itemInPhase(it)) continue;
     ws.push({ y: drawOrderY(it),   // a prop on another right after it
       draw: () => drawItem(it), heights: g => drawItemHeights(g, it), item: it });
@@ -2803,15 +2819,26 @@ function shownAssets(kind) {
   const shown = a => { const ts = kind === 'prop' && turnSet(a); if (!ts) return true; const cur = Object.values(ts.sibs).find(x => x.id === brush[kind]); return a === (cur || ts.sibs.sw || Object.values(ts.sibs)[0]); };
   return assetsOf(kind).filter(shown);
 }
+let palFind = '';   // what is typed in the list's search box
+const palMatch = a => palFind.trim().toLowerCase().split(/\s+/).every(w => `${a.label} ${groupOf(a)}`.toLowerCase().includes(w));
+function palFilter() {   // without drawing the list again: the box keeps its caret
+  let any = false;
+  sBody.querySelectorAll('.pal .asset:not(.upload)').forEach(c => { const a = asset(c.dataset.asset), ok = !!a && palMatch(a); c.style.display = ok ? '' : 'none'; any = any || ok; });
+  sBody.querySelectorAll('.pal .grouphead').forEach(h => { const ok = [...h.nextElementSibling.children].some(c => c.style.display !== 'none'); h.style.display = h.nextElementSibling.style.display = ok ? '' : 'none'; });
+  const none = sBody.querySelector('.palnone'); if (none) none.style.display = any ? 'none' : '';
+}
 function paletteHTML(kind, pickAttr) {
-  const list = shownAssets(kind), card = a => assetCard(a, brush[kind] === a.id, `data-${pickAttr}="${a.id}"`);
+  const list = shownAssets(kind), card = a => assetCard(turnSet(a) && kind === 'prop' ? { ...a, label: a.label.replace(/ \(정면 [^)]*\)$/, '') } : a, brush[kind] === a.id, `data-asset="${a.id}" data-${pickAttr}="${a.id}"`);
   const upload = `<div class="asset upload" data-up="${kind}">＋ PNG<br>올리기</div>`;
   if (!GROUPS[kind]) return `<div class="grid">${list.map(card).join('')}${upload}</div>`;
-  return groupNames(kind).concat(ETC_GROUP).map(g => {
+  const counts = groupNames(kind).concat(ETC_GROUP).map(g => [g, list.filter(a => groupOf(a) === g).length]).filter(x => x[1]);
+  setTimeout(palFilter);
+  return `<div class="pal"><input type="search" data-palfind value="${esc(palFind)}" placeholder="이름으로 찾기 (${list.length}개)" aria-label="이름으로 찾기" autocomplete="off"><div class="paljump">${counts.map(([g, n]) => `<button data-paljump="${esc(g)}">${esc(g)} ${n}</button>`).join('')}</div><p class="note palnone" style="display:none">그 이름의 그림이 없어요.</p>` + groupNames(kind).concat(ETC_GROUP).map(g => {
     const mine = list.filter(a => groupOf(a) === g);
     return mine.length ? `<div class="grouphead">${esc(g)}</div><div class="grid" data-group="${esc(g)}">${mine.map(card).join('')}</div>` : '';
-  }).join('') + `<div class="grid uploadrow">${upload}</div>`;
+  }).join('') + `</div><div class="grid uploadrow">${upload}</div>`;
 }
+let loadFail = '';   // why the newest map and pictures did not come from GitHub at the start
 let shownSel = '';
 let growN = 4;   // cells the grow buttons add
 function renderSide() {
@@ -2871,6 +2898,7 @@ function renderSide() {
     h += spritePanelHTML(sprTarget);
   } else {
     const tip = { tile: '바닥: 고른 타일로 칠하기·사각 채우기를 해요.', wall: '벽: 칠하기에서 맵 왼쪽 위의 버튼으로 방향 하나를 고른 뒤 칸을 누르거나 끌면, 그 방향에만 얇은 벽이 서요. 사각 채우기는 사각형 둘레에 세우고, 지우기는 벽을 눌러요. 뒤에 바닥이 있는 앞쪽 벽은 반투명하게 보여요.', prop: '바닥에 놓는 물건: 빈 곳을 눌러 놓고, 놓인 물건만 선택·이동할 수 있어요. 네 방향 그림이 있는 물건은 맵 왼쪽 위 버튼(또는 T 키)으로 정면 방향을 골라 놓고, 놓은 물건을 고르면 같은 버튼으로 돌려요.', wallitem: '벽에 붙이는 물건: 벽의 드러난 면을 누르면 그 벽 가운데에 붙어요. 높이는 위·조금 위·가운데·조금 아래·아래 다섯 단계에서 고르고, 문은 늘 바닥에 붙어요. 벽 한 칸보다 넓은 그림은 이어진 벽 여러 칸을 차지해요. 그림은 왼쪽 아래 면 각도로 그리고, 오른쪽 아래 면에서는 좌우반전돼요.' }[tab];
+    if (loadFail) h += `<p class="note" style="color:#ffb3a8"><b>⚠ GitHub에서 최신 맵과 그림을 받지 못했어요.</b> ${esc(loadFail)} 지금 보이는 것은 이 브라우저에 남은 예전 작업이라 새 물건이 빠져 있을 수 있어요. 이 상태로는 커밋하지 마세요.</p>`;
     h += `<p class="note">${tip} 이름·소분류를 고치거나 새 PNG로 바꾸려면 아래 ✎를 눌러요.</p>`;
     if (tab === 'prop') {   // two layers (2026-12-26)
       h += `<div class="row"><span>놓을 층</span><div class="pair"><button data-act="placeLayer" data-top="0" class="${placeOnTop ? '' : 'on'}" aria-pressed="${!placeOnTop}">바닥</button><button data-act="placeLayer" data-top="1" class="${placeOnTop ? 'on' : ''}" aria-pressed="${placeOnTop}">물건 위</button></div></div>`;
@@ -3183,7 +3211,10 @@ function renderAsset() {
   sBody.innerHTML = h;
 }
 let uploadTarget = null;   // {kind} new asset | {replace:id}
+sBody.addEventListener('input', e => { if (e.target.matches('[data-palfind]')) { palFind = e.target.value; palFilter(); } });
 sBody.addEventListener('click', e => {
+  const jump = e.target.closest('[data-paljump]');
+  if (jump) { if (palFind) { palFind = ''; sBody.querySelector('[data-palfind]').value = ''; palFilter(); } [...sBody.querySelectorAll('.pal .grid')].find(g => g.dataset.group === jump.dataset.paljump)?.previousElementSibling.scrollIntoView({ block: 'start' }); return; }
   if (e.target.closest('select[data-personfloor]')) return;
   const sp = e.target.closest('[data-sprpid]');
   if (sp) {   // 8-direction sprite panel (file inputs inside labels open on their own)
@@ -3609,7 +3640,7 @@ mBody.addEventListener('click', async e => {
   }
   if (m === 'ghLoad') {
     const c = ghReadForm(), st = $('ghStatus'); ghSaveCfg(c, $('ghRemember').checked); b.disabled = true; st.style.color = ''; st.textContent = '불러오는 중…';
-    try { const o = await ghLoadProject(c, t => st.textContent = t); if (!o.P || !o.P.floors) throw new Error('프로젝트 파일 모양이 아니에요.'); pushUndo(); P = o.P; await adoptProject(); cur = 0; sel = null; for (const k in brush) brush[k] = assetsOf(k)[0]?.id || null; modal.hidden = true; renderTabs(); changed(); fit(); toast('GitHub에서 불러왔어요 · ' + syncSummary(lastSync)); }
+    try { const o = await ghLoadProject(c, t => st.textContent = t); if (!o.P || !o.P.floors) throw new Error('프로젝트 파일 모양이 아니에요.'); pushUndo(); P = o.P; await adoptProject(); cur = 0; sel = null; for (const k in brush) brush[k] = assetsOf(k)[0]?.id || null; modal.hidden = true; loadFail = ''; renderTabs(); changed(); fit(); toast('GitHub에서 불러왔어요 · ' + syncSummary(lastSync)); }
     catch (err) { st.style.color = '#ff8a7a'; st.textContent = err.message; }
     b.disabled = false;
   }
@@ -3662,6 +3693,7 @@ async function ghApi(c, path, opt = {}) {
   } catch (_) { throw new Error('GitHub에 연결하지 못했어요. 외부 연결이 막힌 환경이라면 브라우저에서 직접 열어 주세요.'); }
   if (!res.ok) {
     let m = ''; try { m = (await res.json()).message || ''; } catch (_) { }
+    if (/rate limit/i.test(m) || res.status === 429) { const at = +res.headers.get('x-ratelimit-reset'); throw new Error('GitHub 요청 한도를 다 썼어요. ' + (at ? `${new Date(at * 1000).toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' })} 뒤에` : '한 시간쯤 뒤에') + ' 다시 열어 주세요.'); }
     if (res.status === 401) throw new Error('토큰이 맞지 않아요 (401). 토큰을 다시 확인해 주세요.');
     if (res.status === 403) throw new Error('권한이 없어요 (403). 토큰에 이 저장소의 Contents 읽기·쓰기 권한이 있어야 해요. ' + m);
     if (res.status === 404) throw new Error('찾지 못했어요 (404). 저장소 이름, 브랜치, 토큰의 저장소 접근 범위를 확인해 주세요.');
@@ -3815,10 +3847,27 @@ function spriteSig(s) {       // "idle_s_0.png:sha|…" of a sprite set as the e
   return out.sort().join('|');
 }
 function spriteUnchanged(s) { return !!(s && s.repoSig && spriteSig(s) === s.repoSig); }
+// Repo pictures kept in this browser by git sha (2027-01-02): a blob never changes, so only pictures that are
+// new here are asked for. Without it every start asked GitHub for 1,300 files, and a few restarts within an hour
+// used up its limit (5,000 requests): the editor then opened an old map without the newer props.
+const BLOB_DB = 'chamgoin-map-editor-art';
+let blobDb = null;
+function blobStore(mode) {
+  blobDb = blobDb || new Promise((res, rej) => { const q = indexedDB.open(BLOB_DB, 1); q.onupgradeneeded = () => q.result.createObjectStore('blobs'); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+  return blobDb.then(d => d.transaction('blobs', mode).objectStore('blobs'));
+}
+const reqDone = q => new Promise((res, rej) => { q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+async function blobB64(c, sha) {
+  try { const b = await reqDone((await blobStore('readonly')).get(sha)); if (b) return b; } catch (_) { }
+  const b = (await ghApi(c, `/git/blobs/${sha}`)).content;
+  try { (await blobStore('readwrite')).put(b, sha); } catch (_) { }   // no room or private window: asked for again next time
+  return b;
+}
+async function dropOldBlobs(shas) { try { const old = (await reqDone((await blobStore('readonly')).getAllKeys())).filter(k => !shas.has(k)); if (old.length) { const st = await blobStore('readwrite'); old.forEach(k => st.delete(k)); } } catch (_) { } }
 // Pull assets/art from the repo tree into project Pj. Returns what changed.
 async function syncArt(c, tree, Pj, onStep) {
   const files = new Map(tree.filter(x => x.type === 'blob' && x.path.startsWith('assets/art/')).map(x => [x.path, x.sha]));
-  const fetchB64 = async sha => (await ghApi(c, `/git/blobs/${sha}`)).content;
+  const fetchB64 = sha => blobB64(c, sha);
   const rep = { updated: [], added: [], sprites: [], conflicts: [] }, jobs = [];
   Pj.assets = Pj.assets || [];
   // 1) pictures the project already has (and their normal / opening / height maps)
@@ -3884,6 +3933,7 @@ async function syncArt(c, tree, Pj, onStep) {
   }
   if (jobs.length) await runPool(jobs, 4, (d, n) => onStep && onStep(`저장소 그림 받는 중 ${d}/${n}`));
   for (const a of Pj.assets) if (!a.w && a.data) { const d = await imgDims(a.data); a.w = d.w; a.h = d.h; }
+  dropOldBlobs(new Set(files.values()));
   return rep;
 }
 async function ghTree(c) {
@@ -3914,7 +3964,7 @@ async function prepareCommit(c, withProject, onStep) {
   onStep && onStep('저장소 확인 중');
   const tree = await ghTree(c), repoSha = new Map(tree.filter(x => x.type === 'blob').map(x => [x.path, x.sha]));
   const proj = repoSha.get(projPath());
-  if (proj && loadedProjSha && proj !== loadedProjSha && !overwriteOk) {
+  if (proj && (loadedProjSha || loadFail) && proj !== loadedProjSha && !overwriteOk) {
     overwriteOk = true;
     throw new Error('그사이 다른 곳에서 맵(프로젝트 파일)이 바뀌었어요. 이대로 커밋하면 그 변경을 덮어써요. 메뉴의 "GitHub에서 프로젝트 불러오기"로 최신 맵을 받거나, 덮어써도 되면 커밋하기를 한 번 더 누르세요.');
   }
@@ -4195,9 +4245,7 @@ $('exportBtn').onclick = () => {
         renderTabs(); renderSide(); fit(); save();
         toast('GitHub에서 최신 게임 맵을 불러왔어요 · ' + syncSummary(lastSync));
       }
-    } catch (_) {
-      if (loaded) toast('지난번 브라우저 작업을 불러왔어요');
-    }
+    } catch (err) { loadFail = err.message || String(err); renderSide(); toast('GitHub에서 최신 맵을 받지 못했어요', 6000); }
   } else if (loaded) {
     toast('지난번 작업을 불러왔어요');
   }
