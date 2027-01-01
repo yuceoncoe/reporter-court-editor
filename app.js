@@ -3530,7 +3530,8 @@
         );
       }
       for (const cs of tl.cutscenes) {
-        if (!matchesSearch(cs.speaker, cs.lines, cs.photo_card_caption, cs.sub_id)) continue;
+        const sceneShots = shotsForScene(cs);
+        if (!matchesSearch(cs.speaker, cs.lines, cs.photo_card_caption, cs.sub_id, ...sceneShots.flatMap((sh) => [sh.success_line, sh.monologue_lines]))) continue;
         frag.appendChild(
           el("div", { class: "card" }, [
             el("div", { class: "card-header" }, [
@@ -3540,6 +3541,9 @@
               ]),
             ]),
             el("div", { class: "card-body" }, [
+              (cs.picture_urls || []).length
+                ? el("div", { style: "display:flex; gap:8px; flex-wrap:wrap; margin-bottom:8px;" }, cs.picture_urls.map((src, i) => el("img", { class: "opening-thumb", style: "flex:1 1 140px; max-width:280px; height:auto; aspect-ratio:16/9; image-rendering:pixelated;", src, alt: `대사 ${i + 1}의 전체 화면 그림` })))
+                : null,
               createTextField({
                 file: tl.file,
                 section: cs.sub_id,
@@ -3559,15 +3563,19 @@
             ids: cs.lines_ids || [],
             idPrefix: `${cs.sub_id}-l`,
               }),
-              createTextField({
-                file: tl.file,
-                section: cs.sub_id,
-                prop: "photo_card_caption",
-                label: "촬영 카드에 적힌 글 (photo_card_caption)",
-                original: cs.photo_card_caption,
-                multiline: false,
-                limit: LIMITS.dialogue,
-              }),
+              // 장면이 끝나고 직접 찍는 사진이 있으면 카드 글은 그 사진의 것
+              sceneShots.length
+                ? null
+                : createTextField({
+                    file: tl.file,
+                    section: cs.sub_id,
+                    prop: "photo_card_caption",
+                    label: "촬영 카드에 적힌 글 (photo_card_caption)",
+                    original: cs.photo_card_caption,
+                    multiline: false,
+                    limit: LIMITS.dialogue,
+                  }),
+              ...sceneShots.map((sh) => renderPhotoShotBlock(sh, true)),
             ]),
           ])
         );
@@ -3885,6 +3893,11 @@
     const shots = (state.data.photo_shots || { shots: [] }).shots;
     const ids = new Set(obj.phase_states.map((s) => s.photo_shot_id).filter(Boolean));
     return shots.filter((sh) => sh.object_id === obj.id || ids.has(sh.object_id));
+  }
+
+  // 장면이 끝나면 바로 찍는 사진
+  function shotsForScene(cs) {
+    return cs.photo_shot_id ? (state.data.photo_shots || { shots: [] }).shots.filter((sh) => sh.object_id === cs.photo_shot_id) : [];
   }
 
   function renderPhotoShotBlock(sh, showWhich) {
@@ -9468,7 +9481,14 @@
       }
     });
     for (const cs of d.field.timeline.cutscenes) {
-      more(d.field.timeline.file, cs.sub_id, "photo_card_caption", cs.photo_card_caption, "촬영 카드에 적힌 글", `장면 · ${cs.speaker}`, { tab: "field", fieldSubTab: "timeline" });
+      const where = `장면 · ${cs.speaker}`;
+      const nav = { tab: "field", fieldSubTab: "timeline" };
+      const shots = shotsForScene(cs);
+      if (!shots.length) more(d.field.timeline.file, cs.sub_id, "photo_card_caption", cs.photo_card_caption, "촬영 카드에 적힌 글", where, nav);
+      for (const sh of shots) {
+        for (const st of sh.stages) more(d.photo_shots.file, st.sub_id, "label", st.label, "찍을 때 뜨는 이름", where, nav);
+        more(d.photo_shots.file, sh.sub_id, "success_line", sh.success_line, "잘 찍었을 때", where, nav);
+      }
     }
     for (const entry of d.extra_texts || []) {
       for (const sec of entry.sections || []) {
@@ -9929,6 +9949,7 @@
       const where = `장면 · ${cs.sub_id}`;
       text(tl.file, cs.sub_id, "speaker", cs.speaker, "말하는 사람", where, tlNav);
       lines(tl.file, cs.sub_id, "lines", cs.lines, "장면 대사", where, tlNav);
+      for (const sh of shotsForScene(cs)) lines(d.photo_shots.file, sh.sub_id, "monologue_lines", sh.monologue_lines, "찍고 난 뒤 혼잣말", where, tlNav, true);
     }
     for (const t of d.acquire_texts || []) {
       if (ACQUIRE_OPTIONAL_PROPS.has(t.prop)) continue;

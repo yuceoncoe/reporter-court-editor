@@ -858,6 +858,8 @@ window.TresCore = (() => {
             lines_shake: sec.getIntArray("lines_shake"),
             lines_ids: sec.getStringArray("lines_ids")[0],
             photo_card_caption: sec.getString("photo_card_caption"),
+            photo_shot_id: sec.getStringName("photo_shot_id"),
+            picture_urls: Array.from((sec.getRaw("pictures") || "").matchAll(/ExtResource\("[^"]+"\)/g), (m) => urlOf(tlDoc.resolveExtPath(m[0]))),
           });
         }
       });
