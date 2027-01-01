@@ -12,6 +12,11 @@
     clueFilter: "photo", // photo | person | recording | memo | other
     fieldSubTab: "floor1", // floor1 | floor2 | floor3 | timeline
     fieldKindFilter: "all", // all | people | objects
+    objectFilter: "has", // 사물 대사: has | none | all
+    objectPlace: "", // 맵 이름, ""은 모든 곳
+    objectQuery: "",
+    objectShowWalls: false, // 대사 없는 창문·유리벽도 보기
+    objectOpen: "", // 펼친 사물의 아이디
     interviewSubTab: 0, // session index or "attitude"
     courtSubTab: "stages", // stages | endings | investigation
     courtRound: 1, // 법정 화면에 보이는 회차
@@ -3818,58 +3823,7 @@
         const objShots = shotsForObject(obj);
         const shotTexts = objShots.flatMap((sh) => [sh.success_line, ...sh.monologue_lines, ...sh.stages.flatMap((t) => [t.label, t.pass_line])]);
         if (!matchesSearch(obj.display_name, obj.id, obj.lines, obj.repeat_line, stTexts, shotTexts)) continue;
-        const body = el("div", { class: "card-body" }, [
-          createTextField({
-            file: floor.file,
-            section: obj.sub_id,
-            prop: "display_name",
-            label: "사물 이름 (display_name)",
-            original: obj.display_name,
-            multiline: false,
-            limit: LIMITS.short,
-          }),
-          createArrayField({
-            file: floor.file,
-            section: obj.sub_id,
-            prop: "lines",
-            label: "조사했을 때 (lines)",
-            original: obj.lines,
-            shake: obj.lines_shake,
-            ids: obj.lines_ids || [],
-            idPrefix: `${obj.id}-l`,
-          }),
-          createTextField({
-            file: floor.file,
-            section: obj.sub_id,
-            prop: "repeat_line",
-            label: "다시 조사했을 때 (repeat_line)",
-            original: obj.repeat_line,
-            multiline: true,
-            shake: obj.repeat_line_shake,
-          }),
-          obj.has_empty_refill_line
-            ? createTextField({
-                file: floor.file,
-                section: obj.sub_id,
-                prop: "empty_refill_line",
-                label: "필름이 떨어졌다고 하면 하는 말 (empty_refill_line)",
-                original: obj.empty_refill_line,
-                multiline: true,
-                shake: obj.empty_refill_line_shake,
-              })
-            : null,
-          createClueEvidencePicker({
-            file: floor.file,
-            section: obj.sub_id,
-            cluePathOriginal: obj.clue_path || "",
-            evidenceIdOriginal: "",
-            allowRecorder: false,
-          }),
-        ]);
-
-        body.appendChild(renderObjectScenes(floor, obj));
-
-        for (const sh of objShots) body.appendChild(renderPhotoShotBlock(sh, objShots.length > 1));
+        const body = renderObjectBody(floor, obj);
 
         frag.appendChild(
           el("div", { class: "card" }, [
@@ -3877,6 +3831,7 @@
               el("div", { class: "card-title-group" }, [
                 el("span", { class: "tag", text: "사물" }),
                 el("h3", { class: "card-title", text: obj.display_name, title: obj.id }),
+                el("code", { class: "obj-id-small", text: obj.id }),
               ]),
             ]),
             body,
@@ -3885,6 +3840,293 @@
       }
     }
 
+    return frag;
+  }
+
+  // 사물 하나의 대사를 고치는 칸 전부 (현장 취재의 사물 카드와 사물 대사 화면이 함께 씀)
+  function renderObjectBody(floor, obj) {
+    const objShots = shotsForObject(obj);
+    const body = el("div", { class: "card-body" }, [
+      createTextField({
+        file: floor.file,
+        section: obj.sub_id,
+        prop: "display_name",
+        label: "사물 이름 (display_name)",
+        original: obj.display_name,
+        multiline: false,
+        limit: LIMITS.short,
+      }),
+      createArrayField({
+        file: floor.file,
+        section: obj.sub_id,
+        prop: "lines",
+        label: "조사했을 때 (lines)",
+        original: obj.lines,
+        shake: obj.lines_shake,
+        ids: obj.lines_ids || [],
+        idPrefix: `${obj.id}-l`,
+      }),
+      createTextField({
+        file: floor.file,
+        section: obj.sub_id,
+        prop: "repeat_line",
+        label: "다시 조사했을 때 (repeat_line)",
+        original: obj.repeat_line,
+        multiline: true,
+        shake: obj.repeat_line_shake,
+      }),
+      obj.has_empty_refill_line
+        ? createTextField({
+            file: floor.file,
+            section: obj.sub_id,
+            prop: "empty_refill_line",
+            label: "필름이 떨어졌다고 하면 하는 말 (empty_refill_line)",
+            original: obj.empty_refill_line,
+            multiline: true,
+            shake: obj.empty_refill_line_shake,
+          })
+        : null,
+      createClueEvidencePicker({
+        file: floor.file,
+        section: obj.sub_id,
+        cluePathOriginal: obj.clue_path || "",
+        evidenceIdOriginal: "",
+        allowRecorder: false,
+      }),
+    ]);
+
+    body.appendChild(renderObjectScenes(floor, obj));
+
+    for (const sh of objShots) body.appendChild(renderPhotoShotBlock(sh, objShots.length > 1));
+    return body;
+  }
+
+  // -------------------------------------------------------------------------
+  // 사물 대사: 맵에 놓인 사물을 아이디로 찾아 대사를 만들고, 고치고, 지우는 화면
+  // -------------------------------------------------------------------------
+  const objectNav = (o) => ({ tab: "objects", objectOpen: o.id, objectFilter: "has", objectPlace: "", objectQuery: "" });
+  // 대사 없는 것 중에 평소에는 감춰 두는 벽 그림
+  const isPlainWall = (it) => it.kind === "wall_item" && /창문|창턱|유리/.test(it.name);
+
+  // 아이디마다 한 줄: { id, name, places, kind, stacked, copies, fl, o } (o가 없으면 대사가 없는 사물)
+  function objectRows() {
+    const { places, items } = state.data.map_items;
+    const placeOf = new Map(places.map((p) => [p.map, p]));
+    const rows = new Map();
+    for (const it of items) {
+      const row = rows.get(it.id);
+      if (row) {
+        row.copies++;
+        if (!row.places.some((p) => p.map === it.map)) row.places.push(placeOf.get(it.map));
+      } else rows.set(it.id, { id: it.id, name: it.name, kind: it.kind, copies: 1, first_phase: it.first_phase, last_phase: it.last_phase, places: [placeOf.get(it.map)] });
+    }
+    for (const fl of state.data.field.floors) {
+      for (const o of fl.objects) {
+        const row = rows.get(o.id) || { id: o.id, kind: "", copies: 0, places: [] };
+        rows.set(o.id, Object.assign(row, { fl, o, name: getFieldValue(fl.file, o.sub_id, "display_name", o.display_name) }));
+      }
+    }
+    // 문은 누르면 지나가므로, 이미 대사가 있는 문만 보여요. door_1처럼 방마다 되풀이되는 아이디도 여기서 빠져요.
+    return [...rows.values()].filter((r) => r.o || r.kind !== "door");
+  }
+
+  // 지우면 게임이 막히는 까닭 (있으면 지울 수 없음)과, 지우면 사라지는 증거
+  function objectDeleteEffects(fl, o) {
+    const before = getEvidenceAvailability();
+    const problemsBefore = new Set(sceneRequiredProblems(before));
+    const at = fl.objects.indexOf(o);
+    fl.objects.splice(at, 1);
+    const after = getEvidenceAvailability();
+    const stuck = sceneRequiredProblems(after).filter((t) => !problemsBefore.has(t)).map((t) => (t.match(/^“.+?”/) || [t])[0]);
+    const locks = stuck.length ? [`지우면 얻을 수 없어 게임이 막혀요: ${stuck.join(", ")}.`] : [];
+    fl.objects.splice(at, 0, o);
+    if (o.film_refill) locks.push("여기서 필름을 받아요.");
+    if (o.opens_from_phase || o.outline_door) locks.push("다른 곳으로 가는 문이에요.");
+    return { locks, lost: [...before.keys()].filter((id) => !after.has(id)) };
+  }
+
+  function createObjectDialogue(row) {
+    const floors = state.data.field.floors;
+    const fl = floors.find((f) => f.floor_id === row.places[0].floor_id) || floors[0];
+    const used = floors.flatMap((f) => f.objects.map((x) => x.sub_id));
+    const subId = used.includes(`obj_${row.id}`) ? nextUniqueSubId(`obj_${row.id}`, used) : `obj_${row.id}`;
+    fl.objects.push({
+      sub_id: subId, id: row.id, display_name: row.name, lines: [""], lines_shake: [], lines_ids: [],
+      repeat_line: "", repeat_line_shake: false, empty_refill_line: "", empty_refill_line_shake: false, has_empty_refill_line: false,
+      clue_path: "", needs_photo: false, film_refill: 0, outline_door: "", opens_from_phase: 0, opens_with_clue: "", phase_states: [],
+    });
+    pushStructuralOp({ op: "add_field_object", file: fl.file, sub_id: subId, id: row.id, display_name: row.name });
+    Object.assign(state, { objectOpen: row.id, objectFilter: state.objectFilter === "none" ? "has" : state.objectFilter });
+    renderWorkspace();
+    showToast(`${row.id}에 대사 칸을 만들었어요. ‘조사했을 때’를 적어 주세요.`, "ok");
+    requestAnimationFrame(() => {
+      const target = $(`.obj-row[data-id="${CSS.escape(row.id)}"]`);
+      if (target) target.scrollIntoView({ block: "start" });
+    });
+  }
+
+  function deleteObjectDialogue(fl, o) {
+    armUndo(`${o.id}의 대사를 지웠어요.`);
+    const sections = new Set([o.sub_id, ...o.phase_states.map((s) => s.sub_id), ...effectiveStates(fl, o).map((s) => s.sub_id)]);
+    for (const id of sections) dropSectionEdits(fl.file, id);
+    const isNew = state.structuralOps.some((op) => op.op === "add_field_object" && op.file === fl.file && op.sub_id === o.sub_id);
+    // 저장된 사물을 지웠다가 새로 만든 경우에는 먼저 적힌 삭제를 그대로 둬요
+    state.structuralOps = state.structuralOps.filter(
+      (op) => !(op.file === fl.file && op.sub_id === o.sub_id && ["add_field_object", "set_object_states"].includes(op.op))
+    );
+    if (!isNew) state.structuralOps.push({ op: "remove_field_object", file: fl.file, sub_id: o.sub_id });
+    fl.objects.splice(fl.objects.indexOf(o), 1);
+    state.objectOpen = "";
+    updateDirtyUI();
+    renderWorkspace();
+  }
+
+  function renderObjectDelete(fl, o) {
+    const { locks, lost } = objectDeleteEffects(fl, o);
+    return el("div", { class: "obj-delete" }, [
+      locks.length ? el("div", { class: "timing-note", text: `이 사물은 지울 수 없어요. ${locks.join(" ")}` }) : null,
+      !locks.length && lost.length ? timingWarning(`⚠ 지우면 ${lost.map((id) => `“${evidenceNames([id])}”`).join(", ")} 증거를 얻을 수 없어요.`) : null,
+      locks.length
+        ? null
+        : el("button", {
+            type: "button",
+            class: "btn btn-danger-ghost btn-sm",
+            text: "이 사물의 대사 삭제",
+            title: "그림은 맵에 그대로 남고, 눌러도 아무 일도 일어나지 않아요.",
+            onClick: () => deleteObjectDialogue(fl, o),
+          }),
+    ]);
+  }
+
+  function renderObjectRow(row) {
+    const { fl, o } = row;
+    const open = Boolean(o) && state.objectOpen === row.id;
+    const states = o ? effectiveStates(fl, o) : [];
+    const say = (sub, prop, orig) => getFieldValue(fl.file, sub, prop, orig);
+    const spoken = o
+      ? [...(say(o.sub_id, "lines", o.lines) || []), say(o.sub_id, "repeat_line", o.repeat_line), ...states.flatMap((s) => [say(s.sub_id, "line", s.line), ...(say(s.sub_id, "result_lines", s.result_lines) || [])])]
+          .map((t) => String(t || "").trim()).filter(Boolean)
+      : [];
+    const gives = o ? [...getEvidenceOfObject(fl, o, states)] : [];
+    const where = row.places.map((p) => p.label).join(", ");
+    const isNew = Boolean(o) && state.structuralOps.some((op) => op.op === "add_field_object" && op.file === fl.file && op.sub_id === o.sub_id);
+    const edited = Boolean(o) && !isNew && (timingOp(fl, o) || [...state.pendingEdits.values()].some((e) => e.file === fl.file && (e.section === o.sub_id || states.some((s) => s.sub_id === e.section))));
+    const blocked = o ? "" : !/^[A-Za-z0-9_]+$/.test(row.id) ? "아이디에는 영어, 숫자, _만 쓸 수 있어요." : row.copies > 1 ? "같은 아이디가 맵에 여러 개 있어요. 맵 편집기에서 아이디를 다르게 바꿔 주세요." : "";
+    const toggle = () => {
+      state.objectOpen = open ? "" : row.id;
+      renderWorkspace();
+    };
+    const head = el(o ? "button" : "div", { class: "obj-head", ...(o ? { type: "button", "aria-expanded": open ? "true" : "false", onClick: toggle } : {}) }, [
+      el("span", { class: "obj-arrow", text: o ? (open ? "▾" : "▸") : "" }),
+      el("span", { class: "obj-main" }, [
+        el("span", { class: "obj-title" }, [
+          el("code", { class: "obj-id", text: row.id }),
+          el("span", { class: "obj-name", text: row.name || "(이름 없음)" }),
+          isNew ? el("span", { class: "tag tag-ev", text: "새로 만듦" }) : edited ? el("span", { class: "tag tag-ev", text: "고침" }) : null,
+          states.length ? el("span", { class: "tag", text: `상황 ${states.length}` }) : null,
+          row.first_phase > 1 || row.last_phase ? el("span", { class: "tag", text: `맵에 보임 · ${phaseRange(row.first_phase || 1, row.last_phase)}` }) : null,
+          gives.length ? el("span", { class: "tag", text: `증거 ${gives.length}`, title: evidenceNames(gives) }) : null,
+        ]),
+        o ? el("span", { class: "obj-preview", text: spoken[0] || "(대사가 비어 있어요)" }) : null,
+        row.places.length || !state.data.map_items.items.length ? null : el("span", { class: "obj-warn", text: "⚠ 맵에 이 아이디가 없어서 게임에 나오지 않아요. 맵 편집기에서 사물의 아이디를 확인해 주세요." }),
+        blocked ? el("span", { class: "obj-warn", text: `⚠ ${blocked}` }) : null,
+      ]),
+    ]);
+    return el("div", { class: `obj-row${open ? " is-open" : ""}`, dataset: { id: row.id, text: [row.id, row.name, where, ...spoken].join("\n").toLowerCase() } }, [
+      el("div", { class: "obj-line" }, [
+        head,
+        o || blocked ? null : el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "+ 대사 만들기", "aria-label": `${row.id} 대사 만들기`, onClick: () => createObjectDialogue(row) }),
+      ]),
+      open ? renderObjectBody(fl, o) : null,
+      open ? renderObjectDelete(fl, o) : null,
+    ]);
+  }
+
+  // 이 사물에서 얻는 증거의 아이디
+  function getEvidenceOfObject(fl, o, states) {
+    const hasEvidenceScene = states.some((s) => s.gives_evidence);
+    const out = new Set();
+    const rest = phaseNumbers().some((p) => !states.some((s) => !s.required_clue && coversPhase(s, p)));
+    for (const s of states) cluesGiven(fl, o, s.gives_evidence, s.photo_shot_id, hasEvidenceScene).forEach((id) => out.add(id));
+    if (rest) cluesGiven(fl, o, true, "", hasEvidenceScene).forEach((id) => out.add(id));
+    return out;
+  }
+
+  function renderObjectsTab() {
+    const frag = document.createDocumentFragment();
+    const all = objectRows();
+    const places = state.data.map_items.places;
+    const inPlace = (r) => !state.objectPlace || r.places.some((p) => p.map === state.objectPlace);
+    const has = all.filter((r) => r.o && inPlace(r));
+    const none = all.filter((r) => !r.o && inPlace(r) && (state.objectShowWalls || !isPlainWall(r)));
+    const shown = state.objectFilter === "has" ? has : state.objectFilter === "none" ? none : [...has, ...none];
+
+    frag.appendChild(
+      el("div", { class: "section-header" }, [
+        el("div", {}, [
+          el("h2", { text: "사물 대사" }),
+          el("p", { class: "section-desc", text: "맵에 놓인 사물을 아이디로 찾아 대사를 고쳐요. 아이디는 맵 편집기에서 사물을 눌렀을 때 보이는 것과 같아요. 대사가 없는 사물에 대사를 만들면 게임에서 눌러 조사할 수 있고 이름표도 떠요. 다만 가구 뒤나 창밖처럼 기자가 다가갈 수 없는 자리의 사물은 대사를 넣어도 조사할 수 없어요." }),
+        ]),
+      ])
+    );
+    if (!places.length) frag.appendChild(el("div", { class: "timing-note", text: "맵 파일(assets/maps)을 읽지 못했어요. 이미 대사가 있는 사물만 보여요." }));
+    const pick = (id, text) =>
+      el("button", {
+        type: "button",
+        class: `pill${state.objectFilter === id ? " active" : ""}`,
+        text,
+        onClick: () => {
+          state.objectFilter = id;
+          renderWorkspace();
+        },
+      });
+    frag.appendChild(el("div", { class: "pill-bar" }, [pick("has", `대사 있음 (${has.length})`), pick("none", `대사 없음 (${none.length})`), pick("all", "모두")]));
+
+    const placeSelect = el("select", { class: "field-input", "aria-label": "장소", dataset: { fkey: "objects:place" } }, [
+      el("option", { value: "", text: "모든 장소" }),
+      ...places.map((p) => el("option", { value: p.map, text: p.label, selected: p.map === state.objectPlace })),
+    ]);
+    placeSelect.addEventListener("change", () => {
+      state.objectPlace = placeSelect.value;
+      renderWorkspace();
+    });
+    const query = el("input", { class: "field-input", type: "search", placeholder: "아이디, 이름, 대사로 찾기", "aria-label": "사물 찾기", value: state.objectQuery, dataset: { fkey: "objects:query" } });
+    const walls = el("input", { type: "checkbox", checked: state.objectShowWalls });
+    walls.addEventListener("change", () => {
+      state.objectShowWalls = walls.checked;
+      renderWorkspace();
+    });
+    frag.appendChild(
+      el("div", { class: "obj-tools" }, [query, placeSelect, state.objectFilter === "has" ? null : el("label", { class: "obj-walls" }, [walls, "창문·유리벽도 보기"])])
+    );
+
+    const groups = [...places, { map: "", label: places.length ? "맵에 없는 아이디" : "사물" }].map((p) => {
+      const rows = shown.filter((r) => (r.places.length ? (state.objectPlace || r.places[0].map) === p.map : p.map === "")).sort((a, b) => Number(!a.o) - Number(!b.o) || a.id.localeCompare(b.id));
+      return rows.length ? el("div", { class: "obj-group" }, [el("h3", { class: "obj-place", text: p.label }), ...rows.map(renderObjectRow)]) : null;
+    }).filter(Boolean);
+    const empty = el("div", { class: "empty-state", text: "찾는 사물이 없어요. ‘모두’를 누르면 대사가 없는 사물도 찾아요." });
+    // 한글을 적는 동안 화면을 다시 그리지 않도록, 찾기는 줄을 감추기만 해요
+    const applyQuery = () => {
+      const q = state.objectQuery.trim().toLowerCase();
+      let found = 0;
+      for (const g of groups) {
+        let any = false;
+        for (const r of $$(".obj-row", g)) {
+          const match = !q || r.dataset.text.includes(q);
+          r.hidden = !match;
+          any = any || match;
+          if (match) found++;
+        }
+        g.hidden = !any;
+      }
+      empty.hidden = found > 0;
+    };
+    query.addEventListener("input", () => {
+      state.objectQuery = query.value;
+      applyQuery();
+    });
+    applyQuery();
+    frag.appendChild(el("div", { class: "obj-list" }, [...groups, empty]));
     return frag;
   }
 
@@ -9242,6 +9484,7 @@
         tab: "field",
       },
     ];
+    story.push({ icon: "📦", label: "사물 대사", count: d.field.floors.reduce((n, f) => n + f.objects.length, 0), tab: "objects", child: true });
     if (d.manuscript) {
       story.push({ icon: "📝", label: "원고지", count: d.manuscript.paragraphs.length, tab: "manuscript", child: true });
     }
@@ -9360,6 +9603,7 @@
     const sub =
       t === "clues" ? state.clueFilter
       : t === "field" ? `${state.fieldSubTab}/${state.fieldKindFilter}`
+      : t === "objects" ? `${state.objectFilter}/${state.objectPlace}`
       : t === "interviews" ? state.interviewSubTab
       : t === "court" ? `${state.courtSubTab}/${state.courtRound}`
       : "";
@@ -9443,8 +9687,8 @@
       more(d.opening.file, st.sub_id, "note", st.note, "연출 메모", `오프닝 · #${st.index}`, { tab: "opening", selectedOpeningSubId: st.sub_id, dialogueViewMode: "node" });
     }
     for (const fl of d.field.floors) {
-      const nav = { tab: "field", fieldSubTab: fl.floor_id, fieldKindFilter: "all" };
       for (const o of fl.objects) {
+        const nav = objectNav(o);
         const where = `${fl.floor_label} · ${o.display_name || o.id}`;
         for (const sh of shotsForObject(o)) {
           const file = d.photo_shots.file;
@@ -9656,6 +9900,9 @@
           break;
         case "field":
           content = renderFieldTab();
+          break;
+        case "objects":
+          content = renderObjectsTab();
           break;
         case "interviews":
           content = renderInterviewsTab();
@@ -9910,6 +10157,7 @@
         }
       }
       for (const o of fl.objects) {
+        const nav = objectNav(o);
         const where = `${fl.floor_label} · ${o.display_name || o.id}`;
         text(f, o.sub_id, "display_name", o.display_name, "사물 이름", where, nav);
         // 모든 때가 한마디 상황이면 "조사했을 때" 대사는 나오지 않으니 비어 있어도 돼요 (2층 비상계단 문)
@@ -10674,6 +10922,11 @@
       clueFilter: state.clueFilter,
       fieldSubTab: state.fieldSubTab,
       fieldKindFilter: state.fieldKindFilter,
+      objectFilter: state.objectFilter,
+      objectPlace: state.objectPlace,
+      objectQuery: state.objectQuery,
+      objectShowWalls: state.objectShowWalls,
+      objectOpen: state.objectOpen,
       interviewSubTab: state.interviewSubTab,
       courtSubTab: state.courtSubTab,
       courtRound: state.courtRound,
@@ -10696,7 +10949,7 @@
   function applyUiState(ui) {
     if (!ui) return;
     const keys = [
-      "activeTab", "clueFilter", "fieldSubTab", "fieldKindFilter", "interviewSubTab", "courtSubTab", "courtRound",
+      "activeTab", "clueFilter", "fieldSubTab", "fieldKindFilter", "objectFilter", "objectPlace", "objectQuery", "objectShowWalls", "objectOpen", "interviewSubTab", "courtSubTab", "courtRound",
       "dialogueViewMode", "selectedOpeningSubId", "selectedInterviewNode", "selectedCourtStageSubId",
       "selectedPhotoClueId", "selectedRegionIdx", "photoBgOpacity",
     ];

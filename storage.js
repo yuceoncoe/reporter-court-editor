@@ -294,6 +294,16 @@ window.EditorStorage = (() => {
         // assets/art optional
       }
 
+      try {
+        // 맵에 놓인 사물의 아이디 (사물 대사 화면). 읽기만 한다.
+        const mapDir = await this._getDir("assets/maps", false);
+        await this._walkDir(mapDir, "assets/maps", async (rel, handle) => {
+          if (rel.endsWith(".tscn")) this.fileMap.set(rel, await (await handle.getFile()).text());
+        });
+      } catch {
+        // assets/maps optional
+      }
+
       for (const rel of ["src/clues/clue.gd", "src/photo/photo_print.gd"]) {
         try {
           const fh = await this._getHandle(rel, false);
@@ -519,6 +529,7 @@ window.EditorStorage = (() => {
         (item) =>
           item.type === "blob" &&
           ((item.path.startsWith("assets/data/") && item.path.endsWith(".tres")) ||
+            (item.path.startsWith("assets/maps/") && item.path.endsWith(".tscn")) || // 사물 대사 화면의 아이디. 읽기만
             item.path === "src/clues/clue.gd" ||
             item.path === "src/photo/photo_print.gd")
       );

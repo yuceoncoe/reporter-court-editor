@@ -643,6 +643,44 @@ window.TresCore = (() => {
   // -------------------------------------------------------------------------
   // Domain Builder (matches server.py /api/data schema 1:1)
   // -------------------------------------------------------------------------
+  // 맵 편집기가 내보낸 씬(assets/maps/*.tscn)에 놓인 것들의 아이디. 빛, 계단, 인물은 뺀다.
+  // place는 작가가 아는 이름: 층은 층 이름, 방은 그 방으로 들어가는 문의 이름.
+  function readMapItems(fileMap, floors) {
+    const maps = new Map();
+    for (const [rel, text] of fileMap) {
+      const m = rel.match(/^assets\/maps\/(\w+)\.tscn$/);
+      if (!m) continue;
+      const nodes = [];
+      for (const chunk of text.split(/^(?=\[)/m)) {
+        if (!chunk.startsWith("[node ")) continue;
+        const meta = (key) => {
+          const found = chunk.match(new RegExp(`^metadata/${key} = &?"((?:[^"\\\\]|\\\\.)*)"`, "m"));
+          return found ? found[1] : "";
+        };
+        const num = (key) => Number((chunk.match(new RegExp(`^metadata/${key} = (\\d+)`, "m")) || [0, 0])[1]);
+        if (meta("id")) nodes.push({ id: meta("id"), kind: meta("kind"), name: meta("display_name"), first_phase: num("first_phase"), last_phase: num("last_phase"), target: meta("target_map") });
+      }
+      maps.set(m[1], nodes);
+    }
+    const places = new Map();
+    for (const fl of floors) if (maps.has(fl.floor_id)) places.set(fl.floor_id, { map: fl.floor_id, label: fl.floor_label, floor_id: fl.floor_id });
+    const queue = [...places.keys()];
+    while (queue.length) {
+      const from = queue.shift();
+      for (const n of maps.get(from)) {
+        if (!n.target || places.has(n.target) || !maps.has(n.target)) continue;
+        places.set(n.target, { map: n.target, label: n.name.replace(/ 문$/, "") || n.target, floor_id: places.get(from).floor_id });
+        queue.push(n.target);
+      }
+    }
+    for (const id of maps.keys()) if (!places.has(id)) places.set(id, { map: id, label: id, floor_id: floors.length ? floors[0].floor_id : "" });
+    const items = [];
+    for (const [id, place] of places) {
+      for (const n of maps.get(id)) if (!["light", "stairs", "person"].includes(n.kind)) items.push({ id: n.id, kind: n.kind, name: n.name, first_phase: n.first_phase, last_phase: n.last_phase, map: place.map });
+    }
+    return { places: [...places.values()], items };
+  }
+
   function buildDomainData(fileMap, resolveAssetUrl) {
     const getDoc = (rel) => (fileMap.has(rel) ? new TresDocument(fileMap.get(rel)) : null);
     const urlOf = (resPath) => (resPath && resPath.startsWith("res://") ? resolveAssetUrl(resPath.slice(6)) : "");
@@ -807,6 +845,8 @@ window.TresCore = (() => {
             has_empty_refill_line: osec.getRaw("empty_refill_line") !== null,
             clue_path: doc.resolveExtPath(osec.getRaw("clue")),
             needs_photo: osec.getBool("needs_photo", false),
+            film_refill: osec.getInt("film_refill", 0),
+            outline_door: osec.getStringName("outline_door"),
             opens_from_phase: osec.getInt("opens_from_phase", 0),
             opens_with_clue: osec.getStringName("opens_with_clue"),
             phase_states,
@@ -1721,6 +1761,7 @@ window.TresCore = (() => {
       clues,
       opening,
       field: { floors, timeline },
+      map_items: readMapItems(fileMap, floors),
       interviews: { sessions, attitude_tuning: attitude },
       court,
       rediscovery,
@@ -2123,6 +2164,30 @@ window.TresCore = (() => {
         const ids = parseGdSubRefs(psec.getRaw("questions"));
         if (!ids.includes(op.sub_id)) ids.push(op.sub_id);
         psec.setRaw("questions", formatSubRefArray(qExt, ids));
+        break;
+      }
+      // 사물 대사 화면: 맵에 놓인 사물에 대사를 새로 만들고, 지운다. 자리와 그림은 맵의 같은 아이디에서 온다.
+      case "add_field_object": {
+        const oExt = findScriptExtId(doc, "field_object.gd", "res://src/field/field_object.gd", "6_obj");
+        doc.addSubResource(op.sub_id, [
+          `script = ExtResource("${oExt}")`,
+          `id = ${formatGdStringName(op.id)}`,
+          `display_name = ${formatGdString(op.display_name || "")}`,
+          `lines = ${formatGdStringArray([""], "PackedStringArray")}`,
+        ]);
+        const res = doc.getResource();
+        const ids = parseGdSubRefs(res.getRaw("objects"));
+        if (!ids.includes(op.sub_id)) ids.push(op.sub_id);
+        res.setRaw("objects", formatSubRefArray(oExt, ids));
+        break;
+      }
+      case "remove_field_object": {
+        const oExt = findScriptExtId(doc, "field_object.gd", "res://src/field/field_object.gd", "6_obj");
+        const osec = doc.getSubResource(op.sub_id);
+        for (const id of osec ? parseGdSubRefs(osec.getRaw("phase_states")) : []) doc.removeSubResource(id);
+        doc.removeSubResource(op.sub_id);
+        const res = doc.getResource();
+        res.setRaw("objects", formatSubRefArray(oExt, parseGdSubRefs(res.getRaw("objects")).filter((id) => id !== op.sub_id)));
         break;
       }
       case "remove_field_question": {
