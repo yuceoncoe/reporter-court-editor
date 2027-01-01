@@ -751,6 +751,25 @@ function growMap(f, side, n) {
   f.cols = Math.min(300, f.cols + dx); f.rows = Math.min(300, f.rows + dy);
   const o = f.planOffset || { x: 0, y: 0 }; f.planOffset = { x: o.x + dx * PLAN_CELL, y: o.y + dy * PLAN_CELL };
 }
+// A map that shows the same place as another from elsewhere (the street under the emergency stairs, 2027-01-02):
+// f.mirror = { from: map key, dx, dy (cells), skip: [ids] }. Its ground, walls, things and lights are that map's, moved;
+// what is its own (the stairs, their doors) stays. Copied again at every change, so the two never differ.
+// Mirrored things carry `mirrored` and are picked and changed only on the map they come from.
+function syncMirrors() {
+  for (const f of P.floors) {
+    const m = f.mirror, src = m && P.floors.find(x => x.key === m.from); if (!src || src === f) continue;
+    const mv = k => { const c = unkey(k); return key({ x: c.x + m.dx, y: c.y + m.dy }); }, mvEdge = ek => { const e = unedge(ek); return edgeKey(mv(e.k), e.face); };
+    const sx = (m.dx - m.dy) * TW() / 2, sy = (m.dx + m.dy) * TH() / 2, had = m.had || {}, now = {}, skip = new Set(m.skip || []);
+    for (const [layer, way] of [['ground', mv], ['walls', mv], ['edges', mvEdge]]) {
+      const own = f[layer] = f[layer] || {}; for (const k of had[layer] || []) delete own[k];
+      now[layer] = []; for (const [k, v] of Object.entries(src[layer] || {})) { const to = way(k); own[to] = v; now[layer].push(to); }
+    }
+    m.had = now;
+    const copy = o => ({ ...JSON.parse(JSON.stringify(o)), uid: 'm-' + o.uid, id: 'es_' + o.id, x: o.x + sx, y: o.y + sy, mirrored: true, ...(o.wall ? { wall: mv(o.wall) } : {}) });
+    for (const list of ['items', 'lights']) f[list] = (f[list] || []).filter(o => !o.mirrored).concat((src[list] || []).filter(o => !skip.has(o.id)).map(copy));
+    f.cols = Math.max(f.cols, src.cols + m.dx); f.rows = Math.max(f.rows, src.rows + m.dy);
+  }
+}
 // An upright wall item (asset.stands: a plant on a window sill): its picture is as seen, not slanted along the wall. It
 // slides along the wall freely; before a window it stands on that window's sill, hides its glass and shades its light
 // (SunShadowBake.is_hidden).
@@ -1487,7 +1506,7 @@ function flattenOldProject() {
   return true;
 }
 // Every way a project is opened: bring it up to date, measure the pictures, then snap the wall items.
-async function adoptProject() { flattenOldProject(); upgradeProject(); cleanOmitted(); cleanStairs(); uniqueUids(); await measureAll(); snapWallItems(); }
+async function adoptProject() { flattenOldProject(); upgradeProject(); cleanOmitted(); cleanStairs(); uniqueUids(); await measureAll(); syncMirrors(); snapWallItems(); }
 // Older saves can hold two things with one uid on a map (picking one picked the other).
 function uniqueUids() {
   for (const f of P.floors) { const seen = new Set(); for (const it of f.items) { if (seen.has(it.uid)) it.uid = nextId('i', f.items); seen.add(it.uid); } }
@@ -2075,7 +2094,7 @@ function drawLightMarker(L, selected) {
   ctx.restore();
 }
 function lightUid(f) { let n = 1; while (f.lights.some(l => l.uid === 'l' + n)) n++; return 'l' + n; }
-function hitLight(m) { const f = F(), r = 16 / view.s; for (let i = f.lights.length - 1; i >= 0; i--) { const L = f.lights[i]; if (Math.hypot(m.x - L.x, m.y - L.y) <= r) return L; } return null; }
+function hitLight(m) { const f = F(), r = 16 / view.s; for (let i = f.lights.length - 1; i >= 0; i--) { const L = f.lights[i]; if (!L.mirrored && Math.hypot(m.x - L.x, m.y - L.y) <= r) return L; } return null; }
 function placeLight(m) {
   const pr = LIGHT_PRESETS[lightBrush] || LIGHT_PRESETS.fluorescent; pushUndo(); const f = F();
   const uid = lightUid(f);
@@ -2174,7 +2193,7 @@ $('dirBar').onclick = e => {
 function hitItem(m, onlyKind = null) {
   const f = F(); const list = [...f.items].sort((a, b) => isStanding(b) - isStanding(a) || drawOrderY(b) - drawOrderY(a));   // front first, as drawn
   for (const it of list) {
-    if (onlyKind && asset(it.asset)?.kind !== onlyKind) continue;
+    if (it.mirrored || (onlyKind && asset(it.asset)?.kind !== onlyKind)) continue;
     const r = itemRect(it), pad = 4 / view.s;
     if (m.x >= r.x - pad && m.x <= r.x + r.w + pad && m.y >= r.y - pad && m.y <= r.y + r.h + pad) return it;
   }
@@ -2913,6 +2932,8 @@ function renderSide() {
   }
   const fm = F(), room = isRoom(fm);
   h += `<div class="h">${room ? '이 방' : '이 층'} (${esc(fm.name)}) <span class="badge">${esc(fm.key)}</span></div><div class="row"><span>${room ? '방 이름' : '층 이름'}</span><input type="text" data-floor="name" value="${esc(fm.name)}"></div>`;
+  const from = fm.mirror && P.floors.find(x => x.key === fm.mirror.from);
+  if (from) h += `<p class="note"><b>거리와 건물은 "${esc(from.name)}" 맵을 그대로 따라와요.</b> 그쪽에서 고치면 여기도 같이 바뀌고, 여기서는 계단과 계단 문만 고쳐요.</p>`;
   if (room) {
     h += `<div class="row"><span>영문 키</span><input type="text" data-room="slug" value="${esc(fm.key.slice(ROOM_PREFIX.length))}" autocapitalize="off" title="내보내기 파일 assets/maps/room_<영문>.tscn"></div>`;
     h += `<div class="row"><span>속한 층</span><select data-room="parent">${floorMaps().map(fl => `<option value="${esc(fl.key)}" ${fl.key === fm.parent ? 'selected' : ''}>${esc(fl.name)} (${esc(fl.key)})</option>`).join('')}</select></div>`;
@@ -3564,7 +3585,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') { sel = null; renderSide(); dirty = true; }
 });
 document.addEventListener('keyup', e => { if (e.key === ' ') panKey = false; });
-function changed() { pruneOmitted(); dirty = true; geomRev++; renderSide(); renderTabs(); save(); }
+function changed() { syncMirrors(); pruneOmitted(); dirty = true; geomRev++; renderSide(); renderTabs(); save(); }
 
 // ================= modal: menu / export =================
 const modal = $('modal'), mBody = $('modalBody');
