@@ -10817,7 +10817,9 @@
     if (!old || !fresh || typeof old !== "object") return;
     if (Array.isArray(old)) {
       for (const item of old) {
-        if (item && typeof item === "object") fillMissingKeys(item, fresh.find((f) => (item.sub_id ? f.sub_id === item.sub_id && f.id === item.id : f.file === item.file)));
+        // 짝을 알 수 있는 것만 채워요
+        if (!item || typeof item !== "object" || !(item.sub_id || item.file) || !Array.isArray(fresh)) continue;
+        fillMissingKeys(item, fresh.find((f) => f && (item.sub_id ? f.sub_id === item.sub_id && f.id === item.id : f.file === item.file)));
       }
       return;
     }
@@ -10847,15 +10849,20 @@
         const data = JSON.parse(dataJson);
         // 새로 받은 데이터의 부가 정보(사진 이름 등)는 최신 것을 씀
         if (freshJson && freshJson.meta) data.meta = freshJson.meta;
-        // Story 257: 예전 보관본에는 필수 증거와 얻는 시간대 값이 없어서, 새로 읽은 값으로 채워요.
-        if (freshJson && data.field.timeline.phases.some((ph) => !ph.required_clues)) fillMissingKeys(data.field, freshJson.field);
-        state.data = data;
+        // 보관본의 데이터는 그때의 것이라, 그사이 바뀐 게임 데이터를 가려요(생긴 칸이 비어 보여 저장을 막음).
+        // 글만 고쳤으면 새로 읽은 데이터에 수정만 얹고, 추가·삭제·순서 변경이 있으면 보관본에 새로 생긴 칸을 채워요.
+        const structural = (rec.dirty.structuralOps || []).length + (rec.dirty.newClues || []).length > 0;
+        if (freshJson && structural) fillMissingKeys(data, freshJson);
+        state.data = freshJson && !structural ? freshJson : data;
         // Story 128: 예전 보관본에 남은 구절 수정은 버려서 없앤 속성이 다시 저장되지 않게 해요.
         state.pendingEdits = new Map((rec.dirty.pendingEdits || []).filter(([, edit]) => !isClauseEdit(edit)));
         state.structuralOps = (rec.dirty.structuralOps || []).filter((op) => !op.op.endsWith("_interview_clause"));
         state.newClues = rec.dirty.newClues || [];
-        state.photoRegionsDraft = rec.dirty.photoRegionsDraft || state.photoRegionsDraft;
-        state.photoRegionsOriginalJson = rec.dirty.photoRegionsOriginalJson || state.photoRegionsOriginalJson;
+        const regions = rec.dirty.photoRegionsDraft;
+        if (regions && JSON.stringify(regions) !== rec.dirty.photoRegionsOriginalJson) {
+          state.photoRegionsDraft = regions;
+          state.photoRegionsOriginalJson = rec.dirty.photoRegionsOriginalJson || state.photoRegionsOriginalJson;
+        }
         restoredCount = getDirtyCount();
       } catch (e) {
         restoredCount = 0;
