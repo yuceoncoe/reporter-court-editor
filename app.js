@@ -6897,48 +6897,26 @@
   }
 
   // 법정 화면(속기록 종이) 맨 위에 적히는 글. 모든 회차가 같이 써요
-  function renderTranscriptCard() {
+  // 모든 회차가 같이 쓰는 글: [화면 글 칸들, 증거 카드 이름 칸들]
+  function courtScreenFields() {
     const court = state.data.court;
-    const field = (prop, label) =>
-      createTextField({ file: court.file, section: "__resource__", prop, label, original: court[prop], multiline: false, limit: LIMITS.short });
-    return el("div", { class: "card" }, [
-      el("div", { class: "card-header" }, [
-        el("div", { class: "card-title-row" }, [el("span", { class: "card-title", text: "속기록 종이 맨 위" })]),
-        el("span", { class: "card-subtitle", text: "모든 회차가 같이 써요" }),
-      ]),
-      el("div", { class: "card-body" }, [
-        field("transcript_title", "속기록 제목 (transcript_title)"),
-        field("transcript_round_format", "제목 아래 회차 줄 — %d 자리에 회차 숫자가 들어가요 (transcript_round_format)"),
-      ]),
-    ]);
-  }
-
-  // 펼친 서류철의 글. 왼쪽 장(제출 기록)과 발동 블록에 나와요
-  function renderCourtScreenCard() {
-    const screen = state.data.court.screen;
-    const field = (section, prop, label, original, multiline = false) =>
-      createTextField({ file: screen.file, section, prop, label, original, multiline, limit: multiline ? LIMITS.dialogue : LIMITS.short });
-    const clueName = (id) => {
-      const clue = state.data.clues.find((c) => c.id === id);
-      return clue ? clue.display_name : id;
-    };
-    const card = (title, subtitle, body) =>
-      el("div", { class: "card" }, [
-        el("div", { class: "card-header" }, [
-          el("div", { class: "card-title-row" }, [el("span", { class: "card-title", text: title })]),
-          el("span", { class: "card-subtitle", text: subtitle }),
-        ]),
-        el("div", { class: "card-body" }, body),
-      ]);
-    return el("div", {}, [
-      card("서류철 화면의 글", "모든 회차가 같이 써요",
-        window.TresCore.COURT_SCREEN_TEXTS.map(([prop, label]) => field("__resource__", prop, `${label} (${prop})`, screen.texts[prop]))),
-      card("증거 카드의 짧은 이름", "카드 한 줄은 한글 7자쯤이에요",
-        screen.cards.flatMap((c) => [
-          field(c.sub_id, "card_name", `${clueName(c.clue_id)} — 짧은 이름`, c.card_name),
-          field(c.sub_id, "fact_line", `${clueName(c.clue_id)} — 발동 블록 한 줄. 비워 두면 증거의 설명을 써요`, c.fact_line, true),
-        ])),
-    ]);
+    const screen = court.screen;
+    const field = (file, section, prop, label, original, multiline = false) =>
+      createTextField({ file, section, prop, label, original, multiline, limit: multiline ? LIMITS.dialogue : LIMITS.short });
+    return [
+      [
+        field(court.file, "__resource__", "transcript_title", "속기록 제목 (transcript_title)", court.transcript_title),
+        field(court.file, "__resource__", "transcript_round_format", "속기록 회차 줄. %d 자리에 회차 숫자가 들어가요 (transcript_round_format)", court.transcript_round_format),
+        ...window.TresCore.COURT_SCREEN_TEXTS.map(([prop, label]) => field(screen.file, "__resource__", prop, `${label} (${prop})`, screen.texts[prop])),
+      ],
+      screen.cards.map((c) =>
+        el("div", { class: "court-card-name" }, [
+          el("div", { class: "court-evidence-name", text: evidenceNames([c.clue_id]), title: c.clue_id }),
+          field(screen.file, c.sub_id, "card_name", "짧은 이름. 한글 7자쯤 (card_name)", c.card_name),
+          field(screen.file, c.sub_id, "fact_line", "터질 때 나오는 한 줄. 비우면 증거의 설명 (fact_line)", c.fact_line, true),
+        ])
+      ),
+    ];
   }
 
   // 피고인이 자백하는 조건: 피고인의 증거 + 먼저 무너져야 하는 증언의 증거 (저장 전 화면의 값)
@@ -6991,12 +6969,13 @@
   }
 
   // 증거마다 한 줄인 칸 하나(글과 흔들림 체크). 줄 번호가 증거 목록의 순서예요
-  function clueLineCell(st, prop, count, idx, placeholder) {
+  function clueLineCell(st, prop, count, idx) {
     const file = state.data.court.file;
     const orig = st[prop] || [];
-    const ta = el("textarea", { class: "field-input", rows: 2, placeholder, style: "font-size:12px;" });
+    const now = (getFieldValue(file, st.sub_id, prop, orig) || [])[idx] || "";
+    const ta = el("textarea", { class: "field-textarea", rows: Math.min(6, Math.max(2, Math.ceil(now.length / 42))) });
     ta.dataset.fkey = `${editKey(file, st.sub_id, prop)}|${idx}`;
-    ta.value = (getFieldValue(file, st.sub_id, prop, orig) || [])[idx] || "";
+    ta.value = now;
     ta.addEventListener("change", () => {
       // 표를 그린 뒤 다른 칸을 고쳤을 수 있으니 지금 값에서 시작해요
       const next = [...getFieldValue(file, st.sub_id, prop, orig)];
@@ -7038,11 +7017,146 @@
     }
   }
 
+  // 법정 증언 하나를 게임에 나오는 순서대로: 증언 → 증거마다 검사의 말 → 무너질 때 → 버틸 때. 설정은 맨 아래에 접어 둠
+  function renderCourtScript(st) {
+    const court = state.data.court;
+    const value = (prop, orig) => getFieldValue(court.file, st.sub_id, prop, orig);
+    const name = value("witness_name", st.witness_name) || "(이름 없음)";
+    const defendant = Boolean(value("is_key_witness", Boolean(st.is_key_witness)));
+    const correctIds = [...(value("correct_clue_ids", st.correct_clue_ids) || [])];
+    const optionalIds = [...(value("optional_clue_ids", st.optional_clue_ids || []) || [])];
+    const before = court.stages[Number(value("requires_broken_stage", st.requires_broken_stage ?? -1))] || null;
+    const beforeName = before ? getFieldValue(court.file, before.sub_id, "witness_name", before.witness_name) || "앞 증인" : "";
+    const last = beforeName.charCodeAt(beforeName.length - 1) - 0xac00;
+    const beforeWho = `${beforeName}${last >= 0 && last % 28 === 0 ? "가" : "이"}`;
+    const fold = (key, title, summary, children, tone = "") => createFoldSection({ key: `court:${st.sub_id}:${key}`, title, summary, children, tone });
+    const said = (who, field) => el("div", { class: "court-line" }, [el("span", { class: `court-who who-${who}`, text: { witness: name, prosecutor: "검사", defense: "변호사" }[who] }), field]);
+    const text = (who, prop, label, extra = {}) =>
+      said(who, createTextField({ file: court.file, section: st.sub_id, prop, label: `${label} (${prop})`, original: st[prop] || "", shake: Boolean(st[`${prop}_shake`]), ...extra }));
+    const clueText = (who, prop, count, idx, label) =>
+      said(who, el("div", { class: "field-row" }, [el("div", { class: "field-label-bar" }, [fieldLabel(`${label} (${prop})`)]), ...clueLineCell(st, prop, count, idx)]));
+    const step = (title, hint, children, tone = "") =>
+      el("section", { class: `court-step${tone ? ` ${tone}` : ""}` }, [el("h3", { class: "court-step-title", text: title }), hint ? el("p", { class: "court-step-hint", text: hint }) : null, ...children]);
+
+    // 증거가 감정서로 바뀌는 장면 (스토리 136)
+    const report = (ev) => {
+      const source = getFieldValue(court.file, ev.sub_id, "clue_id", ev.clue_id);
+      const ids = [...new Set([...correctIds, ...optionalIds, ...(source ? [source] : [])])];
+      const field = (prop, label, extra = {}) => createTextField({ file: court.file, section: ev.sub_id, prop, label: `${label} (${prop})`, original: ev[prop], ...extra });
+      return el("div", { class: "court-report", dataset: { evolution: ev.sub_id } }, [
+        el("div", { class: "court-report-title", text: `↓ 감정서로 바뀌어요: ${getFieldValue(court.file, ev.sub_id, "display_name", ev.display_name) || "(이름 없음)"}` }),
+        field("content_line", "감정서에 적힌 한 줄"),
+        said("prosecutor", field("prosecutor_line", "감정서가 나온 뒤", { shake: Boolean(ev.prosecutor_line_shake) })),
+        fold(`report:${ev.sub_id}`, "감정서 이름과 나오는 조건", "", [
+          field("display_name", "감정서 이름", { multiline: false, limit: LIMITS.short }),
+          createSelectField({ file: court.file, section: ev.sub_id, prop: "clue_id", label: "감정서로 바뀌는 증거 (clue_id)", original: ev.clue_id, options: ids.map((id) => ({ value: id, label: evidenceNames([id]) })), onAfterChange: () => renderWorkspace() }),
+          createEvidenceListField({ file: court.file, section: ev.sub_id, prop: "required_clue_ids", label: "함께 냈어야 하는 증거. 하나라도 안 냈으면 감정서로 안 바뀌어요 (required_clue_ids)", original: ev.required_clue_ids, addText: "+ 필요한 증거 추가" }),
+        ]),
+      ]);
+    };
+    const reports = st.evolutions || [];
+    const reportOf = (id) => reports.filter((ev) => getFieldValue(court.file, ev.sub_id, "clue_id", ev.clue_id) === id);
+    const orphans = reports.filter((ev) => ![...correctIds, ...optionalIds].includes(getFieldValue(court.file, ev.sub_id, "clue_id", ev.clue_id)));
+
+    const evidence = (id, idx, optional) =>
+      el("div", { class: "court-evidence" }, [
+        el("div", { class: "court-evidence-head" }, [
+          el("span", { class: "court-evidence-num", text: String((optional ? correctIds.length : 0) + idx + 1) }),
+          el("span", { class: "court-evidence-name", text: evidenceNames([id]), title: id }),
+          optional ? el("span", { class: "tag", text: "없어도 무너짐" }) : null,
+        ]),
+        clueText("prosecutor", optional ? "optional_evidence_lines" : "evidence_lines", optional ? optionalIds.length : correctIds.length, idx, "이 증거를 꺼내며"),
+        ...reportOf(id).map(report),
+        optional
+          ? null
+          : fold(`missing:${id}`, "이 증거를 안 냈을 때", ((value("missing_lines", st.missing_lines || []) || [])[idx] || "").slice(0, 40), [
+              clueText("prosecutor", "missing_lines", correctIds.length, idx, "증거가 없어 막힐 때. 비우면 아래 ‘버틸 때’의 말"),
+              clueText("witness", "missing_wrong_lines", correctIds.length, idx, "검사가 막힌 뒤. 비우면 아래 ‘버틸 때’의 말"),
+            ]),
+        optional || !before
+          ? null
+          : fold(`fallback:${id}`, `${beforeWho} 버텼을 때만 다르게`, [value("fallback_evidence_lines", st.fallback_evidence_lines || [])[idx], value("fallback_missing_lines", st.fallback_missing_lines || [])[idx]].find((t) => (t || "").trim())?.slice(0, 40) || "", [
+              clueText("prosecutor", "fallback_evidence_lines", correctIds.length, idx, "이 증거를 꺼내며. 비우면 위의 말"),
+              clueText("prosecutor", "fallback_missing_lines", correctIds.length, idx, "이 증거를 안 내서 막힐 때. 비우면 위의 말"),
+            ]),
+      ]);
+
+    const keyBox = el("input", { type: "checkbox", checked: defendant });
+    keyBox.addEventListener("change", () => {
+      setFieldValue(court.file, st.sub_id, "is_key_witness", keyBox.checked, Boolean(st.is_key_witness), "bool");
+      renderWorkspace();
+    });
+    const settings = fold("settings", "설정", "이름, 회차, 필요한 증거, 삭제", [
+      createTextField({ file: court.file, section: st.sub_id, prop: "witness_name", label: "이름 (witness_name)", original: st.witness_name, multiline: false, limit: LIMITS.short }),
+      createSelectField({ file: court.file, section: st.sub_id, prop: "round_number", label: "몇 회차에 나오는지 (round_number)", original: st.round_number, options: [1, 2, 3, 4].map((n) => ({ value: n, label: `${n}회차` })), kind: "int", onAfterChange: () => renderWorkspace() }),
+      el("label", { class: "checkbox-row" }, [keyBox, el("span", { text: "피고인이에요" })]),
+      createEvidenceListField({
+        file: court.file, section: st.sub_id, prop: "correct_clue_ids", label: "모두 내야 무너지는 증거 (correct_clue_ids)", original: st.correct_clue_ids,
+        onAfterChange: () => {
+          realignClueLines(st, "correct_clue_ids", correctIds, ["evidence_lines", "fallback_evidence_lines", "missing_lines", "missing_wrong_lines", "fallback_missing_lines"]);
+          renderWorkspace();
+        },
+      }),
+      createEvidenceListField({
+        file: court.file, section: st.sub_id, prop: "optional_clue_ids", label: "없어도 무너지는 증거 (optional_clue_ids)", original: st.optional_clue_ids || [], addText: "+ 증거 추가",
+        onAfterChange: () => {
+          realignClueLines(st, "optional_clue_ids", optionalIds, ["optional_evidence_lines"]);
+          renderWorkspace();
+        },
+      }),
+      createSelectField({
+        file: court.file, section: st.sub_id, prop: "requires_broken_stage", label: "먼저 무너져야 하는 사람. 그 사람이 버티면 이 사람도 버텨요 (requires_broken_stage)", original: st.requires_broken_stage ?? -1, kind: "int",
+        options: [{ value: -1, label: "없음" }, ...court.stages.map((other, i) => ({ value: i, label: `${other.round_number}회차 · ${other.witness_name || "이름 없음"}` }))],
+        onAfterChange: () => renderWorkspace(),
+      }),
+      el("button", {
+        type: "button", class: "btn btn-danger-ghost btn-sm", text: "이 증인 삭제",
+        onClick: () => {
+          if (!confirm(`"${name}"의 증언을 삭제할까요?`)) return;
+          court.stages.splice(court.stages.indexOf(st), 1);
+          state.selectedCourtStageSubId = null;
+          pushStructuralOp({ op: "remove_court_stage", file: court.file, sub_id: st.sub_id });
+          renderWorkspace();
+        },
+      }),
+    ]);
+
+    return el("div", { class: "court-script" }, [
+      defendant ? renderConfessionWarning() : null,
+      step("1. 증언", "", [
+        text(defendant ? "prosecutor" : "defense", "call_reason_line", "이 사람을 부르며. 비우면 안 나와요"),
+        text("witness", "testimony_text", "증언"),
+      ]),
+      step("2. 검사가 증거를 하나씩 꺼내요", correctIds.length + optionalIds.length ? "플레이어가 낸 증거만 이 순서로 나와요. 다른 증거가 빠져도 말이 되게 ‘이어서’, ‘마지막으로’ 같은 말은 피해 주세요." : "필요한 증거가 없어요. 맨 아래 ‘설정’에서 골라 주세요.", [
+        ...correctIds.map((id, i) => evidence(id, i, false)),
+        ...optionalIds.map((id, i) => evidence(id, i, true)),
+        ...orphans.map(report),
+      ]),
+      step("3. 증거를 다 냈으면 무너져요", "", [
+        text("prosecutor", "prosecutor_line_broken", "마지막으로 덧붙이는 말. 비우면 안 나와요"),
+        text("witness", "correct_line", "무너지며"),
+        // 피고인 뒤에는 게임에 나오지 않는 말이에요
+        defendant ? null : text("prosecutor", "link_line", "이 증언이 피고인과 무슨 상관인지. 비우면 안 나와요"),
+      ], "is-broken"),
+      step("4. 증거가 빠졌으면 버텨요", "증거마다 적은 ‘안 냈을 때’의 말이 있으면 그 말이 먼저 나와요.", [
+        text("prosecutor", "prosecutor_line_standing", "증거가 없어 막힐 때"),
+        text("witness", "wrong_line", "버티며"),
+      ], "is-standing"),
+      before
+        ? step(`5. 증거는 다 냈는데 ${beforeWho} 버텼으면 빠져나가요`, "", [
+            text("prosecutor", "fallback_prosecutor_line_broken", "마지막으로 덧붙이는 말. 비우면 3번의 덧붙이는 말"),
+            text("witness", "fallback_wrong_line", "빠져나가며. 비우면 4번의 버티는 말"),
+          ], "is-standing")
+        : null,
+      settings,
+    ]);
+  }
+
   function renderCourtTab() {
     const court = state.data.court;
     const frag = document.createDocumentFragment();
     const courtTitle = {
-      stages: [`법정 ${state.courtRound}회차`, "증인의 증언과, 그 증언을 무너뜨리는 증거, 검사와 증인의 대사예요."],
+      stages: [`법정 ${state.courtRound}회차`, "게임에 나오는 순서 그대로예요. 증인을 고르고 글을 바로 고치면 돼요."],
       endings: ["엔딩", "엔딩마다 나오는 조건과 본문이에요."],
       investigation: ["수사 발표", "면담이 끝나고 경찰이 누구를 지목하는지, 그때 무엇이라고 발표하는지 정해요."],
     }[state.courtSubTab];
@@ -7052,458 +7166,82 @@
           el("h2", { text: courtTitle[0] }),
           el("p", { class: "section-desc", text: courtTitle[1] }),
         ]),
-        state.courtSubTab === "stages" ? createViewModeSwitcher() : null,
       ])
     );
 
     if (state.courtSubTab === "stages") {
       const allEvOpts = getAllEvidenceOptions();
-      frag.appendChild(renderTranscriptCard());
-      frag.appendChild(renderCourtScreenCard());
+      const addWitness = () => {
+        const subId = nextUniqueSubId("Stage", court.stages.map((s) => s.sub_id));
+        const lastRound = state.courtRound;
+        const firstEv = allEvOpts[0] ? [allEvOpts[0].id] : [];
+        const newStage = {
+          sub_id: subId,
+          round_number: lastRound,
+          witness_name: "새 증인",
+          call_reason_line: "",
+          testimony_text: "",
+          prosecutor_line_broken: "",
+          evidence_lines: [],
+          optional_evidence_lines: [],
+          fallback_evidence_lines: [],
+          missing_lines: [],
+          has_missing_lines: false,
+          prosecutor_line_standing: "",
+          correct_line: "",
+          link_line: "",
+          wrong_line: "",
+          correct_clue_ids: firstEv,
+        };
+        court.stages.push(newStage);
+        pushStructuralOp({
+          op: "add_court_stage",
+          file: court.file,
+          sub_id: subId,
+          round_number: lastRound,
+          witness_name: newStage.witness_name,
+          testimony_text: "",
+          correct_clue_ids: firstEv,
+          prosecutor_line_broken: "",
+          prosecutor_line_standing: "",
+          correct_line: "",
+          wrong_line: "",
+        });
+        state.selectedCourtStageSubId = subId;
+        renderWorkspace();
+        showToast("새 증인을 맨 뒤에 추가했어요.", "ok");
+      };
+      const value = (st, prop, orig) => getFieldValue(court.file, st.sub_id, prop, orig);
+      const isDefendant = (st) => Boolean(value(st, "is_key_witness", Boolean(st.is_key_witness)));
+      const stages = court.stages.filter((st) => courtRoundOf(st) === state.courtRound);
+      const selected = stages.find((st) => st.sub_id === state.selectedCourtStageSubId) || stages[0] || null;
+
+      // 증인 고르기: 나오는 순서대로
       frag.appendChild(
-        el("div", { style: "display:flex; gap:8px; margin-bottom:14px;" }, [
-          el("button", {
-            class: "btn btn-primary btn-sm",
-            text: "+ 증인 추가",
-            onClick: () => {
-              const subId = nextUniqueSubId("Stage", court.stages.map((s) => s.sub_id));
-              const lastRound = state.courtRound;
-              const firstEv = allEvOpts[0] ? [allEvOpts[0].id] : [];
-              const newStage = {
-                sub_id: subId,
-                round_number: lastRound,
-                witness_name: "새 증인",
-                call_reason_line: "",
-                testimony_text: "",
-                prosecutor_line_broken: "",
-                evidence_lines: [],
-                optional_evidence_lines: [],
-                fallback_evidence_lines: [],
-                missing_lines: [],
-                has_missing_lines: false,
-                prosecutor_line_standing: "",
-                correct_line: "",
-                link_line: "",
-                wrong_line: "",
-                correct_clue_ids: firstEv,
-              };
-              court.stages.push(newStage);
-              pushStructuralOp({
-                op: "add_court_stage",
-                file: court.file,
-                sub_id: subId,
-                round_number: lastRound,
-                witness_name: newStage.witness_name,
-                testimony_text: "",
-                correct_clue_ids: firstEv,
-                prosecutor_line_broken: "",
-                prosecutor_line_standing: "",
-                correct_line: "",
-                wrong_line: "",
-              });
-              state.selectedCourtStageSubId = subId;
-              renderWorkspace();
-              showToast("새 증인을 맨 아래에 추가했어요.", "ok");
-            },
-          }),
+        el("div", { class: "pill-bar" }, [
+          ...stages.map((st, i) =>
+            el("button", {
+              type: "button",
+              class: `pill${st === selected ? " active" : ""}`,
+              text: `${i + 1}. ${value(st, "witness_name", st.witness_name) || "(이름 없음)"}${isDefendant(st) ? " (피고인)" : ""}${hasSectionDirty(court.file, [st.sub_id, ...(st.evolutions || []).map((ev) => ev.sub_id)]) ? " ●" : ""}`,
+              onClick: () => {
+                state.selectedCourtStageSubId = st.sub_id;
+                renderWorkspace();
+              },
+            })
+          ),
+          el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "+ 증인 추가", onClick: addWitness }),
         ])
       );
-
-      const roundOpts = [1, 2, 3, 4].map((n) => ({ value: n, label: `${n}회차` }));
-
-      const visibleStages = court.stages.filter((st) =>
-        courtRoundOf(st) === state.courtRound &&
-        matchesSearch(
-          st.witness_name,
-          st.call_reason_line,
-          st.link_line,
-          st.testimony_text,
-          st.prosecutor_line_broken,
-          st.evidence_lines,
-          st.optional_evidence_lines,
-          st.fallback_evidence_lines,
-          st.prosecutor_line_standing,
-          st.correct_line,
-          st.wrong_line,
-          st.missing_lines,
-          st.correct_clue_ids,
-          st.optional_clue_ids,
-          st.fallback_wrong_line,
-          ...(st.evolutions || []).flatMap((ev) => [ev.display_name, ev.content_line, ev.prosecutor_line])
-        )
+      frag.appendChild(selected ? renderCourtScript(selected) : el("div", { class: "empty-state", text: "이 회차에는 증인이 없어요." }));
+      const [screenTexts, cardNames] = courtScreenFields();
+      frag.appendChild(
+        el("div", { class: "fold-stack court-shared" }, [
+          el("h3", { class: "court-shared-title", text: "모든 회차가 같이 쓰는 글" }),
+          createFoldSection({ key: "court:screen-texts", title: "화면에 늘 나오는 글", summary: "제목, 도장 글자, 단추", children: screenTexts }),
+          createFoldSection({ key: "court:card-names", title: "증거 카드 이름", summary: "왼쪽 목록의 짧은 이름과 한 줄", children: cardNames }),
+        ])
       );
-
-      // 증거가 감정서로 바뀌는 장면 (스토리 136)
-      function renderEvolutionBlock(st, ev) {
-        const boardIds = [
-          ...(getFieldValue(court.file, st.sub_id, "correct_clue_ids", st.correct_clue_ids) || []),
-          ...(getFieldValue(court.file, st.sub_id, "optional_clue_ids", st.optional_clue_ids || []) || []),
-        ];
-        const source = getFieldValue(court.file, ev.sub_id, "clue_id", ev.clue_id);
-        if (source && !boardIds.includes(source)) boardIds.push(source);
-        const name = getFieldValue(court.file, ev.sub_id, "display_name", ev.display_name);
-        const line = (prop, label, extra = {}) =>
-          createTextField({ file: court.file, section: ev.sub_id, prop, label, original: ev[prop], ...extra });
-        return el("div", { class: "sub-block", style: "background:#faf6ee;", dataset: { evolution: ev.sub_id } }, [
-          el("div", { class: "field-label", style: "margin-bottom:4px;", text: `감정서: ${name || "(이름 없음)"} — 증거가 터진 뒤 감정서로 바뀌며 한 번 더 터져요` }),
-          createSelectField({
-            file: court.file,
-            section: ev.sub_id,
-            prop: "clue_id",
-            label: "감정서로 바뀌는 증거 (clue_id)",
-            original: ev.clue_id,
-            options: boardIds.map((id) => ({ value: id, label: `${evidenceNames([id])} (${id})` })),
-          }),
-          createEvidenceListField({
-            file: court.file,
-            section: ev.sub_id,
-            prop: "required_clue_ids",
-            label: "함께 냈어야 하는 증거 — 하나라도 안 냈으면 원래 증거로만 터져요. 비워 두면 조건이 없어요 (required_clue_ids)",
-            original: ev.required_clue_ids,
-            addText: "+ 필요한 증거 추가",
-          }),
-          line("display_name", "감정서 이름 (display_name)", { multiline: false, limit: LIMITS.short }),
-          line("content_line", "감정서 내용 한 줄 (content_line)"),
-          line("prosecutor_line", "감정서가 터진 뒤 검사의 말 (prosecutor_line)", { shake: Boolean(ev.prosecutor_line_shake) }),
-        ]);
-      }
-
-      function renderCourtStageCard(st) {
-        const curRound = Number(getFieldValue(court.file, st.sub_id, "round_number", st.round_number));
-        const curWitness = getFieldValue(court.file, st.sub_id, "witness_name", st.witness_name);
-        const curClues = getFieldValue(court.file, st.sub_id, "correct_clue_ids", st.correct_clue_ids);
-        const curKeyWitness = Boolean(getFieldValue(court.file, st.sub_id, "is_key_witness", Boolean(st.is_key_witness)));
-        const correctIds = [...(curClues || [])];
-        const optionalIds = [...(getFieldValue(court.file, st.sub_id, "optional_clue_ids", st.optional_clue_ids || []) || [])];
-        const waitsForStage = Number(getFieldValue(court.file, st.sub_id, "requires_broken_stage", st.requires_broken_stage ?? -1)) >= 0;
-        const kwCb = el("input", { type: "checkbox", checked: curKeyWitness });
-        kwCb.addEventListener("change", () => {
-          setFieldValue(court.file, st.sub_id, "is_key_witness", kwCb.checked, Boolean(st.is_key_witness), "bool");
-          renderWorkspace();
-        });
-
-        return el("div", { class: "card" }, [
-          el("div", { class: "card-header" }, [
-            el("div", { class: "card-title-group" }, [
-              el("span", { class: "tag tag-ev", text: `${curRound}회차` }),
-              curKeyWitness ? el("span", { class: "tag tag-warn", text: "⭐ 핵심 증인" }) : null,
-              el("h3", { class: "card-title", text: `${curKeyWitness ? "피고인" : "증인"}: ${curWitness || "(이름 없음)"}` }),
-              el("span", { class: "tag tag-id", text: evidenceNames(curClues) || "증거 안 정함", title: curClues.join(", ") }),
-            ]),
-            el("button", {
-              class: "btn btn-danger-ghost btn-sm",
-              text: "증인 삭제",
-              onClick: () => {
-                if (!confirm(`"${curWitness}" 증언(${st.sub_id})을 삭제할까요?`)) return;
-                const idx = court.stages.indexOf(st);
-                if (idx >= 0) court.stages.splice(idx, 1);
-                if (state.selectedCourtStageSubId === st.sub_id) state.selectedCourtStageSubId = null;
-                pushStructuralOp({ op: "remove_court_stage", file: court.file, sub_id: st.sub_id });
-                renderWorkspace();
-              },
-            }),
-          ]),
-          el("div", { class: "card-body" }, [
-            el("label", { class: "checkbox-row", style: "font-size:12px; color:var(--ink-soft);" }, [
-              kwCb,
-              el("span", { text: "⭐ 핵심 증인 — 법정에 피고인으로 나와요" }),
-            ]),
-            createSelectField({
-              file: court.file,
-              section: st.sub_id,
-              prop: "round_number",
-              label: "법정 회차 (round_number)",
-              original: st.round_number,
-              options: roundOpts,
-              kind: "int",
-              onAfterChange: () => renderWorkspace(),
-            }),
-            createTextField({
-              file: court.file,
-              section: st.sub_id,
-              prop: "witness_name",
-              label: "증인 이름 (witness_name)",
-              original: st.witness_name,
-              multiline: false,
-              limit: LIMITS.short,
-            }),
-            createEvidenceListField({
-              file: court.file,
-              section: st.sub_id,
-              prop: "correct_clue_ids",
-              label: "이 증언을 무너뜨리는 증거 (correct_clue_ids)",
-              original: st.correct_clue_ids,
-              onAfterChange: () => {
-                realignClueLines(st, "correct_clue_ids", correctIds, ["evidence_lines", "fallback_evidence_lines", "missing_lines", "missing_wrong_lines", "fallback_missing_lines"]);
-                renderWorkspace();
-              },
-            }),
-            createEvidenceListField({
-              file: court.file,
-              section: st.sub_id,
-              prop: "optional_clue_ids",
-              label: "없어도 무너지는 증거 — 냈으면 위 증거 뒤에 발동해요. 안 냈으면 카드만 '미제출'이에요 (optional_clue_ids)",
-              original: st.optional_clue_ids || [],
-              onAfterChange: () => {
-                realignClueLines(st, "optional_clue_ids", optionalIds, ["optional_evidence_lines"]);
-                renderWorkspace();
-              },
-            }),
-            ...(st.evolutions || []).map((ev) => renderEvolutionBlock(st, ev)),
-            curKeyWitness ? renderConfessionWarning() : null,
-            createTextField({
-              file: court.file,
-              section: st.sub_id,
-              prop: "call_reason_line",
-              label: `증언 전 ${curKeyWitness ? "검사" : "변호사"}의 한마디 — 이 사람을 왜 부르는지 말해요. 비워 두면 안 나와요 (call_reason_line)`,
-              original: st.call_reason_line,
-              shake: Boolean(st.call_reason_line_shake),
-            }),
-            createTextField({
-              file: court.file,
-              section: st.sub_id,
-              prop: "testimony_text",
-              label: "증인 증언 (testimony_text)",
-              original: st.testimony_text,
-              shake: Boolean(st.testimony_text_shake),
-            }),
-            correctIds.length + optionalIds.length === 0 ? null : el("div", { class: "sub-block", style: "background:#faf6ee;" }, [
-              el("div", { class: "field-label", style: "margin-bottom:4px;", text: "증거를 꺼낼 때 검사의 말 (증거마다 한 줄)" }),
-              el("div", { style: "font-size:12px; color:var(--ink-muted); margin-bottom:6px;", text: "플레이어가 낸 증거만 위에서부터 하나씩 나와요. 이 말이 끝나면 그 증거가 터지고 목록에서 사라져요. 다른 증거가 빠져도 자연스럽게 ‘이어서’, ‘마지막으로’ 같은 말은 쓰지 마세요." }),
-              el("table", { class: "clue-matrix-table" }, [
-                el("thead", {}, [el("tr", {}, [
-                  el("th", { text: "증거" }),
-                  el("th", { text: "검사의 말" }),
-                  waitsForStage ? el("th", { text: "먼저 무너져야 할 증언이 버텼을 때 (비우면 왼쪽 말)" }) : null,
-                ])]),
-                el("tbody", {}, [
-                  ...correctIds.map((cid, idx) => el("tr", {}, [
-                    el("td", {}, [el("span", { class: "tag", text: evidenceNames([cid]), title: cid })]),
-                    el("td", {}, clueLineCell(st, "evidence_lines", correctIds.length, idx, "이 증거를 꺼내며 하는 말")),
-                    waitsForStage ? el("td", {}, clueLineCell(st, "fallback_evidence_lines", correctIds.length, idx, "앞 증언이 버텼을 때 대신할 말")) : null,
-                  ])),
-                  ...optionalIds.map((cid, idx) => el("tr", {}, [
-                    el("td", {}, [el("span", { class: "tag", text: evidenceNames([cid]), title: cid })]),
-                    el("td", {}, clueLineCell(st, "optional_evidence_lines", optionalIds.length, idx, "이 증거를 꺼내며 하는 말")),
-                    waitsForStage ? el("td", { text: "왼쪽과 같아요" }) : null,
-                  ])),
-                ]),
-              ]),
-            ]),
-            createTextField({
-              file: court.file,
-              section: st.sub_id,
-              prop: "prosecutor_line_broken",
-              label: "증거를 다 꺼낸 뒤 검사의 마무리 말 — 비워 두면 안 나와요 (prosecutor_line_broken)",
-              original: st.prosecutor_line_broken,
-              shake: Boolean(st.prosecutor_line_broken_shake),
-              limit: LIMITS.description,
-            }),
-            createSelectField({
-              file: court.file,
-              section: st.sub_id,
-              prop: "requires_broken_stage",
-              label: "먼저 무너져야 하는 증언 — 그 증언이 버티면 이 사람도 버텨요 (requires_broken_stage)",
-              original: st.requires_broken_stage ?? -1,
-              kind: "int",
-              options: [
-                { value: -1, label: "없음 (-1)" },
-                ...court.stages.map((cst, idx) => ({
-                  value: idx,
-                  label: `법정 ${cst.round_number}회차 · ${cst.witness_name || "이름 없음"}`,
-                })),
-              ],
-              onAfterChange: () => renderWorkspace(),
-            }),
-            createTextField({
-              file: court.file,
-              section: st.sub_id,
-              prop: "fallback_prosecutor_line_broken",
-              label: "증거는 다 있는데 먼저 무너져야 할 증언이 버텼을 때의 마무리 말 — 비워 두면 위 마무리 말 (fallback_prosecutor_line_broken)",
-              original: st.fallback_prosecutor_line_broken || "",
-              shake: Boolean(st.fallback_prosecutor_line_broken_shake),
-              limit: LIMITS.description,
-            }),
-            createTextField({
-              file: court.file,
-              section: st.sub_id,
-              prop: "fallback_wrong_line",
-              label: "그 검사의 말에 빠져나가는 대답 — 비워 두면 '버틸 때 하는 말'이 나와요 (fallback_wrong_line)",
-              original: st.fallback_wrong_line || "",
-              shake: Boolean(st.fallback_wrong_line_shake),
-            }),
-            (() => {
-              const clueIds = [...getFieldValue(court.file, st.sub_id, "correct_clue_ids", st.correct_clue_ids || [])];
-              if (clueIds.length === 0) return null;
-              return el("div", { class: "sub-block", style: "background:#faf6ee;" }, [
-                el("div", { class: "field-label", style: "margin-bottom:4px;", text: "증거가 빠졌을 때의 대사 (증거마다 한 줄)" }),
-                el("table", { class: "clue-matrix-table" }, [
-                  el("thead", {}, [
-                    el("tr", {}, [
-                      el("th", { text: "빠진 증거" }),
-                      el("th", { text: "검사의 말" }),
-                      el("th", { text: "증인의 반박" }),
-                      el("th", { text: "먼저 무너져야 할 증언이 버텼을 때" }),
-                    ]),
-                  ]),
-                  el("tbody", {}, clueIds.map((cid, idx) =>
-                    el("tr", {}, [
-                      el("td", {}, [el("span", { class: "tag tag-id", text: `#${idx} ${cid}` })]),
-                      el("td", {}, clueLineCell(st, "missing_lines", clueIds.length, idx, "이 증거가 없을 때 검사의 말")),
-                      el("td", {}, clueLineCell(st, "missing_wrong_lines", clueIds.length, idx, "이 증거가 없을 때 증인의 반박")),
-                      el("td", {}, clueLineCell(st, "fallback_missing_lines", clueIds.length, idx, "앞 증언이 버텼을 때 대신할 말")),
-                    ])
-                  )),
-                ]),
-              ]);
-            })(),
-            createTextField({
-              file: court.file,
-              section: st.sub_id,
-              prop: "prosecutor_line_standing",
-              label: "검사의 말 — 증거가 부족할 때 (prosecutor_line_standing)",
-              original: st.prosecutor_line_standing,
-              shake: Boolean(st.prosecutor_line_standing_shake),
-            }),
-            createTextField({
-              file: court.file,
-              section: st.sub_id,
-              prop: "correct_line",
-              label: "증인이 무너질 때 하는 말 (correct_line)",
-              original: st.correct_line,
-              shake: Boolean(st.correct_line_shake),
-            }),
-            // 피고인 뒤에는 게임에 나오지 않는 말이에요
-            curKeyWitness ? null : createTextField({
-              file: court.file,
-              section: st.sub_id,
-              prop: "link_line",
-              label: "증인이 무너진 뒤 검사의 한마디 — 이 증언이 피고인과 무슨 상관인지 말해요. 비워 두면 안 나와요 (link_line)",
-              original: st.link_line,
-              shake: Boolean(st.link_line_shake),
-            }),
-            createTextField({
-              file: court.file,
-              section: st.sub_id,
-              prop: "wrong_line",
-              label: "증인이 버틸 때 하는 말 (wrong_line)",
-              original: st.wrong_line,
-              shake: Boolean(st.wrong_line_shake),
-            }),
-          ]),
-        ]);
-      }
-
-      if (state.dialogueViewMode === "list") {
-        for (const st of visibleStages) {
-          frag.appendChild(renderCourtStageCard(st));
-        }
-      } else {
-        // Node-Flow + Bottom Inspector mode (grouped by round)
-        const roundMap = new Map();
-        for (const st of visibleStages) {
-          const r = Number(getFieldValue(court.file, st.sub_id, "round_number", st.round_number)) || 1;
-          if (!roundMap.has(r)) roundMap.set(r, []);
-          roundMap.get(r).push(st);
-        }
-        const sortedRounds = Array.from(roundMap.keys()).sort((a, b) => a - b);
-        const orderedStages = sortedRounds.flatMap((r) => roundMap.get(r));
-        const selectedStage = orderedStages.find((s) => s.sub_id === state.selectedCourtStageSubId) || null;
-        const selectedIdx = selectedStage ? orderedStages.indexOf(selectedStage) : -1;
-
-        const roundFlow = el("div", { class: "node-flow" });
-        sortedRounds.forEach((roundNum, rIdx) => {
-          if (rIdx > 0) roundFlow.appendChild(el("div", { class: "node-arrow", "aria-hidden": "true" }));
-          const stList = roundMap.get(roundNum);
-          const grid = el("div", { class: "node-round-stack" });
-          for (const st of stList) {
-            const isSelected = selectedStage && selectedStage.sub_id === st.sub_id;
-            const curWitness = getFieldValue(court.file, st.sub_id, "witness_name", st.witness_name);
-            const curTestimony = getFieldValue(court.file, st.sub_id, "testimony_text", st.testimony_text);
-            const curClues = getFieldValue(court.file, st.sub_id, "correct_clue_ids", st.correct_clue_ids) || [];
-            const curKeyWitness = Boolean(getFieldValue(court.file, st.sub_id, "is_key_witness", Boolean(st.is_key_witness)));
-            const dirty = hasSectionDirty(court.file, st.sub_id);
-
-            grid.appendChild(
-              el(
-                "button",
-                {
-                  type: "button",
-                  class: `node-block${isSelected ? " selected" : ""}`,
-                  dataset: { nodeSub: st.sub_id },
-                  onClick: () => {
-                    state.selectedCourtStageSubId = isSelected ? null : st.sub_id;
-                    renderWorkspace();
-                  },
-                },
-                [
-                  el("div", { class: "node-block-head" }, [
-                    el("span", { class: "tag tag-ev", text: `${roundNum}회차` }),
-                    el("span", { class: "node-block-title", text: curWitness || "(증인 안 정함)" }),
-                    curKeyWitness ? el("span", { class: "tag tag-warn", text: "⭐ 핵심" }) : null,
-                    dirty ? el("span", { class: "node-dirty-dot", title: "수정됨" }) : null,
-                  ]),
-                  el("div", {
-                    class: `node-block-preview${curTestimony ? "" : " empty"}`,
-                    text: curTestimony || "(증언 비어 있음)",
-                  }),
-                  el("div", { class: "node-block-meta" }, [
-                    el("span", {
-                      class: `node-pill ${curClues.length > 0 ? "pill-accent" : ""}`,
-                      text: curClues.length > 0 ? `🗂 정답 증거 ${curClues.length}개: ${evidenceNames(curClues)}` : "증거 안 정함",
-                    }),
-                  ]),
-                ]
-              )
-            );
-          }
-
-          roundFlow.appendChild(
-            el("div", { class: "node-round-group" }, [
-              el("div", { class: "node-round-title", text: `⚖️ ${roundNum}회차 (${stList.length}명)` }),
-              grid,
-            ])
-          );
-        });
-
-        const inspector = createBottomInspector({
-          title: selectedStage
-            ? `${getFieldValue(court.file, selectedStage.sub_id, "round_number", selectedStage.round_number)}회차 — ${getFieldValue(court.file, selectedStage.sub_id, "is_key_witness", Boolean(selectedStage.is_key_witness)) ? "피고인" : "증인"}: ${getFieldValue(court.file, selectedStage.sub_id, "witness_name", selectedStage.witness_name) || "(이름 없음)"}`
-            : "",
-          badges: selectedStage ? [el("span", { class: "tag tag-id", text: selectedStage.sub_id })] : [],
-          content: selectedStage ? renderCourtStageCard(selectedStage) : null,
-          onPrev:
-            selectedIdx > 0
-              ? () => {
-                  state.selectedCourtStageSubId = orderedStages[selectedIdx - 1].sub_id;
-                  renderWorkspace();
-                }
-              : null,
-          onNext:
-            selectedIdx >= 0 && selectedIdx < orderedStages.length - 1
-              ? () => {
-                  state.selectedCourtStageSubId = orderedStages[selectedIdx + 1].sub_id;
-                  renderWorkspace();
-                }
-              : null,
-          onClose: () => {
-            state.selectedCourtStageSubId = null;
-            renderWorkspace();
-          },
-        });
-
-        frag.appendChild(
-          el("div", { class: `node-workspace${inspector.classList.contains("is-empty") ? "" : " has-selection"}` }, [
-            createNodeCanvas(`court:stages:${state.courtRound}`, [
-              el("div", { class: "node-section-label", text: `⚖️ 증언 순서 (증인 ${visibleStages.length}명 — 누르면 아래에서 편집)` }),
-              visibleStages.length > 0
-                ? roundFlow
-                : el("div", { class: "empty-state", style: "padding:24px;", text: "이 회차에는 증인이 없어요." }),
-            ]),
-            inspector,
-          ])
-        );
-      }
     } else if (state.courtSubTab === "endings") {
       frag.appendChild(
         el("div", { class: "card", style: "background:#faf6ee;" }, [
@@ -10752,6 +10490,7 @@
     const emptyFields = findRequiredTextProblems();
     if (linkProblems.length || emptyFields.length) {
       closeModal("modal-diff");
+      checkEditorVersion();
       showSaveBlockedModal(linkProblems, emptyFields);
       return;
     }
@@ -11135,6 +10874,29 @@
     const ws = $("#workspace");
     if (ws) ws.addEventListener("scroll", () => scheduleSnapshot(), { passive: true, capture: true });
   }
+
+  // 열어 둔 사이 편집기가 새로 나왔으면 알려 줘요. 옛 편집기는 새 데이터의 칸을 몰라서 없는 빈칸을 이유로 저장을 막기도 해요.
+  // 저장 전 수정은 새로고침한 뒤 되살아나요 (restoreSnapshot)
+  async function checkEditorVersion() {
+    const versionIn = (text) => (String(text).match(/app\.js\?v=([\w-]+)/) || [])[1] || "";
+    const mine = versionIn(($$("script[src]").find((n) => n.src.includes("app.js")) || {}).src);
+    try {
+      const res = await fetch(`./index.html?t=${Date.now()}`, { cache: "no-store" });
+      const latest = res.ok ? versionIn(await res.text()) : "";
+      if (!mine || !latest || mine === latest || $(".version-notice")) return;
+      document.body.appendChild(
+        el("div", { class: "version-notice", role: "alert" }, [
+          el("span", { text: "편집기가 새로 바뀌었어요. 새로고침해야 저장이 제대로 돼요." }),
+          el("button", { type: "button", class: "btn btn-primary btn-sm", text: "새로고침", onClick: () => location.replace(`${location.pathname}?v=${latest}`) }),
+        ])
+      );
+    } catch {
+      // 인터넷이 끊겼으면 다음에 다시 봐요
+    }
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) checkEditorVersion();
+  });
 
   async function loadData(opts = {}) {
     if (!state.backend) return;
