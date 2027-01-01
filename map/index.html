@@ -1285,6 +1285,7 @@ function walkInfo(f) {
     const a = asset(it.asset); if (!a || (a.kind !== 'prop' && a.kind !== 'person')) continue;
     const person = a.kind === 'person', small = person ? [] : footSubCells(it);
     const rect = small.length ? squaresRect(small, SUB) : squaresRect([footCell(it)], PLAN_CELL);
+    if (!person && eventData && !eventData.some(e => e.id === it.id)) continue;   // scenery: nobody has to walk up to it (2027-01-02)
     if (!approachable(rect)) warns.push({ text: `${person ? '인물' : '물건'} ${it.name || it.id} (${it.id}): 걸어서 옆에 설 칸이 없어요`, uid: it.uid });
   }
   return { walk, blocked, people, reached, doors, stairs, warns, start: seeds.length ? 'points' : 'largest' };
@@ -2687,10 +2688,11 @@ function parseEventData(texts) {
   for (const p of photos) if (p.shots.some(s => needed.has(shots.get(s)))) found.get(p.id).required = true;
   return found.size ? [...found.values()] : null;
 }
-/** Ids the game can place: things on any map except doors. A wall picture counts, since one with an object's id becomes that object in the game. */
+/** Ids the game can place: things on any map. A wall picture or a door with an object's id is that object in the game
+ * (the emergency stairs' doors are both a clue and a way through, 2027-01-02). */
 function placedIds(skip = new Set()) {
   const out = new Set();
-  for (const f of P.floors) for (const it of f.items) { const a = asset(it.asset); if (a && !isDoorAsset(a) && !skip.has(it)) out.add(it.id); }   // a wall picture with an object's id is that object in the game (2026-12-28)
+  for (const f of P.floors) for (const it of f.items) { if (asset(it.asset) && !skip.has(it)) out.add(it.id); }
   return out;
 }
 /** Events on no map, split into the ones to warn about and the ones left out on purpose. */
