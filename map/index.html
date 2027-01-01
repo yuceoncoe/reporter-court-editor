@@ -571,6 +571,13 @@ const WALL_DRAG_DEAD = 0.4;   // cells from a cell's middle: a drag does not bui
 const isWallItem = it => asset(it.asset)?.kind === 'wallitem';
 // A prop, wall item or door may be there only in some time phases (first_phase..last_phase, 0 = open; FieldScene.drop_out_of_phase). The light preview shows its phase, else all are drawn.
 const phaseMeta = it => [...(+it.first_phase > 0 ? [`metadata/first_phase = ${+it.first_phase}`] : []), ...(+it.last_phase > 0 ? [`metadata/last_phase = ${+it.last_phase}`] : [])];
+// One thing may look different from a time phase on (it.later: picture id, it.later_from): a shop that lowers its
+// shutter, a door left ajar. Two things on one spot did this before, and one was easily deleted (2027-01-02).
+const laterMeta = it => { const b = asset(it.later); return b && +it.later_from > 0 ? [`metadata/later_from_phase = ${+it.later_from}`, `metadata/later_offset = Vector2(0, ${+((b.stands ? 0 : b.w / 2 * TH() / TW()) - b.h / 2).toFixed(2)})`] : []; };
+const asShown = it => lightPreview && asset(it.later) && +it.later_from > 0 && previewPhase >= +it.later_from ? { ...it, asset: it.later } : it;
+const laterRow = it => { const mine = asset(it.asset), list = assetsOf('wallitem').filter(b => b.id !== it.asset && b.w === mine?.w && !b.window === !mine?.window), b = asset(it.later);
+  return `<div class="row"><span>나중 그림</span><select data-it="later"><option value="">바뀌지 않음</option>${list.map(x => `<option value="${x.id}" ${x.id === it.later ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select></div>`
+    + (b ? `<div class="row"><span>바뀌는 시간대</span><select data-it="later_from">${[2, 3, 4].map(n => `<option value="${n}" ${n === +it.later_from ? 'selected' : ''}>${['', '아침', '낮', '오후', '저녁'][n]}부터</option>`).join('')}</select></div><div class="preview"><img alt="" src="${b.data}"><div class="note">${esc(b.label)}. 조명 미리보기에서 시간대를 바꾸면 맵에서 보여요.</div></div>` : ''); };
 const phaseRow = (it, note) => `<div class="row"><span>시간대</span><div class="pair"><input type="number" data-it="first_phase" value="${it.first_phase || 0}" min="0" max="9"><input type="number" data-it="last_phase" value="${it.last_phase || 0}" min="0" max="9"></div></div><p class="note">${note}</p>`;
 const itemInPhase = it => !lightPreview || ((!(+it.first_phase > 0) || previewPhase >= +it.first_phase) && (!(+it.last_phase > 0) || previewPhase <= +it.last_phase));
 function faceLine(c, face) {   // the face's floor edge, left end (x0, y0) to right end (x0 + dx, y0 + dy)
@@ -1859,6 +1866,7 @@ function updateWalkBadge() {
 }
 function setWalkView(on) { walkView = !!on; updateWalkBadge(); dirty = true; if (!sel) renderSide(); }
 function drawItem(it) {
+  it = asShown(it);
   // A person with 8-direction sprites shows its idle picture for its facing (mirrored when the
   // direction is filled from the opposite side); otherwise the single asset picture as before.
   const ps = personSprite(it), im = ps ? sprImg(ps.fr) : img(it.asset), r = itemRect(it), wi = isWallItem(it);
@@ -2066,6 +2074,7 @@ function drawTileHeights(g, f, k, p, id = f.walls[k], cap = wallTop(f, k)) {
 }
 const figureMarks = new Map();
 function drawItemHeights(g, it) {
+  it = asShown(it);
   const ps = personSprite(it), a = asset(it.asset), im = ps ? sprImg(ps.fr) : img(it.asset); if (!im || !a) return;
   const r = itemRect(it), wi = isWallItem(it);
   if (a.kind === 'person' && FIGURE_FLOOR_LIGHT) {
@@ -2834,7 +2843,7 @@ function selValid() {
   return false;
 }
 function assetCard(a, on, attrs) { const uses = useCount(a.id); return `<div class="asset ${on ? 'on' : ''}" ${attrs}><span class="n">${uses || ''}</span><img alt="" src="${a.data}"><span>${esc(a.label)}</span></div>`; }
-function useCount(id) { let n = 0; for (const f of P.floors) { for (const v of Object.values(f.ground)) if (v === id) n++; for (const v of Object.values(f.walls)) if (v === id) n++; for (const v of Object.values(f.edges || {})) if (v === id) n++; for (const i of f.items) if (i.asset === id) n++; if (stairTile()?.id === id) for (const s of stairsOf(f)) n += s.w * s.h; } return n; }
+function useCount(id) { let n = 0; for (const f of P.floors) { for (const v of Object.values(f.ground)) if (v === id) n++; for (const v of Object.values(f.walls)) if (v === id) n++; for (const v of Object.values(f.edges || {})) if (v === id) n++; for (const i of f.items) if (i.asset === id || i.later === id) n++; if (stairTile()?.id === id) for (const s of stairsOf(f)) n += s.w * s.h; } return n; }
 /** The pictures of a kind as the lists show them: a four-way prop is one card (its brush direction, else sw). */
 function shownAssets(kind) {
   const shown = a => { const ts = kind === 'prop' && turnSet(a); if (!ts) return true; const cur = Object.values(ts.sibs).find(x => x.id === brush[kind]); return a === (cur || ts.sibs.sw || Object.values(ts.sibs)[0]); };
@@ -3112,7 +3121,8 @@ function renderItem() {
     else if (a.stands) h += `<p class="note">벽을 따라 자유롭게 옮겨져요. 창문 앞에 두면 창턱에 올라서고, 유리와 바닥에 떨어지는 빛을 제 모양대로 가려요.</p>`;
     else h += `<div class="row"><span>높이</span><div class="levels">${WALL_LEVELS.map(l => `<button data-act="level" data-level="${l.id}" class="${it.level === l.id ? 'on' : ''}" aria-pressed="${it.level === l.id}">${l.label}</button>`).join('')}</div></div>`;
     if (a && a.window) h += `<p class="note">창문 · 벽에 뚫린 구멍이에요. 해가 이 벽 뒤쪽에서 오는 시간대에 그 구멍으로 햇빛이 들어와 바닥과 물건에 맺혀요(조명 미리보기에서 시간대별로 보여요). 높이 붙일수록, 해가 낮을수록 햇빛이 벽에서 멀리 떨어져요.</p>`;
-    h += phaseRow(it, isDoorAsset(a) ? '이 시간대에만 문이 있어요(0 = 늘). 닫혀 있는 시간대에는 같은 자리에 조사할 수 있는 벽 물건을 둬요(예: 사진관의 암실 문).' : '이 시간대에만 있어요(0 = 늘).');
+    h += phaseRow(it, isDoorAsset(a) ? '이 시간대에만 문이 있어요(0 = 늘). 처음엔 조사만 하다가 나중에 열리는 문(사진관 암실 문)은 겹쳐 놓지 말고 문 하나에 사물 id를 주고, 아래에서 나중 그림을 골라요.' : '이 시간대에만 있어요(0 = 늘).');
+    h += laterRow(it);
     h += `<div class="btns"><button data-act="dupItem">복제</button><button data-act="delItem" class="danger">삭제</button><button data-act="deselect">닫기</button></div>`;
     sBody.innerHTML = h; return;
   }
@@ -3354,7 +3364,7 @@ sBody.addEventListener('click', e => {
     const run = () => {
       pushUndo(); const a = asset(id); allData.set(id, a.data);
       if (a.file && KIND_DIR[a.kind]) P.artIgnore = [...new Set([...(P.artIgnore || []), artBase(a)])];   // repo sync will not bring it back
-      for (const f of P.floors) { for (const L of [f.ground, f.walls, edgesOf(f)]) for (const k of Object.keys(L)) if (L[k] === id) delete L[k]; f.items = f.items.filter(i => i.asset !== id); }
+      for (const f of P.floors) { for (const L of [f.ground, f.walls, edgesOf(f)]) for (const k of Object.keys(L)) if (L[k] === id) delete L[k]; f.items = f.items.filter(i => i.asset !== id); for (const i of f.items) if (i.later === id) { delete i.later; delete i.later_from; } }
       P.assets = P.assets.filter(x => x.id !== id); for (const k in brush) if (brush[k] === id) brush[k] = assetsOf(k)[0]?.id || null;
       sel = null; changed(); toast('이미지를 지웠어요');
     };
@@ -3381,6 +3391,8 @@ sBody.addEventListener('change', e => {
       it.id = nid; changed(); return;
     }
     if ((k === 'flip' || k === 'scale') && Array.isArray(it.footCells) && !it.footAt) it.footAt = { flip: !!it.flip, scale: it.scale || 1 };
+    if (k === 'later') { it.later = t.value; it.later_from = +it.later_from || 3; if (!it.later) { delete it.later; delete it.later_from; } changed(); return; }
+    if (k === 'later_from') { it.later_from = +t.value; changed(); return; }
     if (k === 'raise') { it.raise = Math.max(0, Math.min(1200, Math.round(+t.value) || 0)); if (!it.raise) delete it.raise; changed(); return; }
     if (k === 'lift') { it.lift = Math.max(0, Math.min(400, Math.round(+t.value) || 0)); changed(); return; }   // the picture moves up or down; the floor point under it stays
     if (k === 'blocks') it.blocks = t.checked; else if (k === 'flip') it.flip = t.checked; else if (k === 'x' || k === 'y' || k === 'scale') it[k] = +t.value; else it[k] = k === 'id' ? slug(t.value) || it.id : t.value;
@@ -4071,7 +4083,7 @@ function cellBytes(L) {
 const gdColor = h => { const [r, g, b] = hexRgb(h); const f = v => +(v / 255).toFixed(4); return `Color(${f(r)}, ${f(g)}, ${f(b)}, 1)`; };
 function sceneText(f) {
   floorLights(f);
-  const used = [...new Set([...f.items.map(i => i.asset), ...stairsOf(f).map(s => stairsPicture(f, s)?.id).filter(Boolean)])].map(asset).filter(Boolean);
+  const used = [...new Set([...f.items.map(i => i.asset), ...f.items.map(i => i.later), ...stairsOf(f).map(s => stairsPicture(f, s)?.id).filter(Boolean)])].map(asset).filter(Boolean);
   const hasLights = f.lights.length > 0;
   const out = [`[gd_scene load_steps=${used.length + 2 + (hasLights ? 1 : 0)} format=3]`, '', `[ext_resource type="TileSet" path="${tilesetPath()}" id="ts"]`];
   if (hasLights) out.push(`[ext_resource type="Texture2D" path="${LIGHT_TEX_PATH}" id="light_tex"]`);
@@ -4106,6 +4118,7 @@ function sceneText(f) {
         const ac = doorArrivalCell(it), pl = planOfCell(ac);
         out.push(`metadata/target_map = ${JSON.stringify(it.target_map || '')}`, `metadata/target_door = ${JSON.stringify(it.target_door || '')}`, `metadata/arrival = Vector2(${pl.x}, ${pl.y})`);
       }
+      const later = laterMeta(it); if (later.length) out.push(...later, `metadata/later_texture = ExtResource("${tid.get(it.later)}")`);
       out.push(...phaseMeta(it));   // a door that opens only in the evening (the darkroom's, 2026-12-30)
       out.push('');
       continue;
@@ -4208,7 +4221,7 @@ function makeZip(files) {
 const b64bytes = d => { const s = atob(d.split(',')[1]); const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; };
 function exportFiles() {
   const files = [];
-  const usedIds = new Set(); P.floors.forEach(f => { Object.values(f.ground).forEach(i => usedIds.add(i)); Object.values(f.walls).forEach(i => usedIds.add(i)); Object.values(f.edges || {}).forEach(i => usedIds.add(i)); f.items.forEach(i => usedIds.add(i.asset)); });
+  const usedIds = new Set(); P.floors.forEach(f => { Object.values(f.ground).forEach(i => usedIds.add(i)); Object.values(f.walls).forEach(i => usedIds.add(i)); Object.values(f.edges || {}).forEach(i => usedIds.add(i)); f.items.forEach(i => { usedIds.add(i.asset); usedIds.add(i.later); }); });
   for (const a of P.assets) if (usedIds.has(a.id) || a.kind === 'tile' || a.kind === 'wall') {
     files.push({ name: artPath(a).replace('res://', ''), data: b64bytes(a.data) });
     if (a.normal) files.push({ name: artPath(a).replace('res://', '').replace(/\.png$/, '_n.png'), data: b64bytes(a.normal) });   // LitTexture picks it up
