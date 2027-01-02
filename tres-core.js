@@ -897,7 +897,6 @@ window.TresCore = (() => {
             lines: sec.getStringArray("lines")[0],
             lines_shake: sec.getIntArray("lines_shake"),
             lines_ids: sec.getStringArray("lines_ids")[0],
-            photo_card_caption: sec.getString("photo_card_caption"),
             photo_shot_id: sec.getStringName("photo_shot_id"),
             picture_urls: Array.from((sec.getRaw("pictures") || "").matchAll(/ExtResource\("[^"]+"\)/g), (m) => urlOf(tlDoc.resolveExtPath(m[0]))),
           });
@@ -1598,7 +1597,7 @@ window.TresCore = (() => {
     }
     mark(timeline.file, "__resource__", "final_lines");
     for (const cs of timeline.cutscenes) {
-      for (const k of ["speaker", "lines", "photo_card_caption"]) mark(timeline.file, cs.sub_id, k);
+      for (const k of ["speaker", "lines"]) mark(timeline.file, cs.sub_id, k);
     }
     for (const t of acquire_texts) mark(t.file, t.section, t.prop);
     for (const sh of photo_shots.shots) {
@@ -3126,7 +3125,6 @@ window.TresCore = (() => {
     for (const cs of tl.cutscenes) {
       add("현장-장면", tl.file, cs.sub_id, "speaker", "", `장면(${cs.sub_id}) 화자`, cs.speaker);
       cs.lines.forEach((l, i) => add("현장-장면", tl.file, cs.sub_id, "lines", String(i), `장면(${cs.sub_id}) 대사[${i + 1}]`, l, "string_array"));
-      add("현장-장면", tl.file, cs.sub_id, "photo_card_caption", "", `장면(${cs.sub_id}) 사진캡션`, cs.photo_card_caption);
     }
     for (const sess of data.interviews.sessions) {
       const sl = sess.title;

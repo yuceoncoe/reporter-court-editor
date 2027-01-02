@@ -1262,6 +1262,8 @@
 
   function createClueEvidencePicker({ file, section, cluePathOriginal, evidenceIdOriginal, allowRecorder = true }) {
     const wrapper = el("div", { class: "sub-block", style: "background:#f6f1e7;" });
+    // 사진은 직접 찍어야만 얻어요. 여기서 고르면 게임이 주지 않으니 목록에서 빼요
+    const isPhoto = (c) => Number(getFieldValue(c.file, "__resource__", "kind", c.kind)) === 2;
 
     function render() {
       wrapper.innerHTML = "";
@@ -1283,7 +1285,7 @@
           setFieldValue(file, section, "clue", "", cluePathOriginal || "", "ext_resource");
           if (allowRecorder) setFieldValue(file, section, "evidence_id", "", evidenceIdOriginal || "", "string_name", "PackedStringArray", { delete_if_empty: true });
         } else if (nextMode === "clue") {
-          const firstClue = state.data.clues[0];
+          const firstClue = state.data.clues.find((c) => !isPhoto(c));
           const targetPath = curCluePath || (firstClue ? `res://${firstClue.file}` : "");
           setFieldValue(file, section, "clue", targetPath, cluePathOriginal || "", "ext_resource");
           if (allowRecorder) setFieldValue(file, section, "evidence_id", "", evidenceIdOriginal || "", "string_name", "PackedStringArray", { delete_if_empty: true });
@@ -1304,7 +1306,7 @@
 
       if (mode === "clue") {
         const labels = getClueKindLabels();
-        const clueOpts = state.data.clues.map((c) => {
+        const clueOpts = state.data.clues.filter((c) => !isPhoto(c)).map((c) => {
           const k = Number(getFieldValue(c.file, "__resource__", "kind", c.kind));
           const name = getFieldValue(c.file, "__resource__", "display_name", c.display_name) || c.id;
           return { value: `res://${c.file}`, label: `[${labels[k] || "물증"}] ${name} (${c.id})` };
@@ -3536,7 +3538,7 @@
       }
       for (const cs of tl.cutscenes) {
         const sceneShots = shotsForScene(cs);
-        if (!matchesSearch(cs.speaker, cs.lines, cs.photo_card_caption, cs.sub_id, ...sceneShots.flatMap((sh) => [sh.success_line, sh.monologue_lines]))) continue;
+        if (!matchesSearch(cs.speaker, cs.lines, cs.sub_id, ...sceneShots.flatMap((sh) => [sh.success_line, sh.monologue_lines]))) continue;
         frag.appendChild(
           el("div", { class: "card" }, [
             el("div", { class: "card-header" }, [
@@ -3568,18 +3570,6 @@
             ids: cs.lines_ids || [],
             idPrefix: `${cs.sub_id}-l`,
               }),
-              // 장면이 끝나고 직접 찍는 사진이 있으면 카드 글은 그 사진의 것
-              sceneShots.length
-                ? null
-                : createTextField({
-                    file: tl.file,
-                    section: cs.sub_id,
-                    prop: "photo_card_caption",
-                    label: "촬영 카드에 적힌 글 (photo_card_caption)",
-                    original: cs.photo_card_caption,
-                    multiline: false,
-                    limit: LIMITS.dialogue,
-                  }),
               ...sceneShots.map((sh) => renderPhotoShotBlock(sh, true)),
             ]),
           ])
@@ -9526,7 +9516,6 @@
       const where = `장면 · ${cs.speaker}`;
       const nav = { tab: "field", fieldSubTab: "timeline" };
       const shots = shotsForScene(cs);
-      if (!shots.length) more(d.field.timeline.file, cs.sub_id, "photo_card_caption", cs.photo_card_caption, "촬영 카드에 적힌 글", where, nav);
       for (const sh of shots) {
         for (const st of sh.stages) more(d.photo_shots.file, st.sub_id, "label", st.label, "찍을 때 뜨는 이름", where, nav);
         more(d.photo_shots.file, sh.sub_id, "success_line", sh.success_line, "잘 찍었을 때", where, nav);
