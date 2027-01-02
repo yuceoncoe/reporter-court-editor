@@ -927,7 +927,7 @@ window.TresCore = (() => {
       ["수첩 알림", startFloor && startFloor.file, "clue_notice_format", "증거를 얻었을 때 (%s = 증거 이름)", false],
       ["수첩 알림", startFloor && startFloor.file, "person_notice_format", "인물이 수첩에 적힐 때 (%s = 인물 이름)", false],
       ["수첩 알림", startFloor && startFloor.file, "film_notice_format", "필름을 구했을 때 (%d = 장 수)", false],
-      ["소지품", boardRel, "sheet_title", "소지품 버튼과 화면 제목", false],
+      ["소지품", boardRel, "sheet_title", "소지품 버튼 이름 (화면에는 그림만, 화면 읽기 기능이 읽어요)", false],
       ["소지품", boardRel, "tab_notebook_text", "수첩 탭 이름", false],
       ["소지품", boardRel, "tab_recorder_text", "녹음기 탭 이름", false],
       ["소지품", boardRel, "tab_photo_text", "사진첩 탭 이름", false],

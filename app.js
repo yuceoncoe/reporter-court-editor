@@ -9830,7 +9830,7 @@
     floor_label: "층 이름",
     wrong_point_line: "대목이 틀렸을 때 되묻는 말",
     blocked_line: "선행 조건 전 반응",
-    button_text: "설정 버튼 문구",
+    button_text: "설정 버튼 이름 (화면에는 그림만, 화면 읽기 기능이 읽어요)",
     panel_title: "설정 창 제목",
     master_label: "전체음량 이름",
     music_label: "배경음량 이름",
